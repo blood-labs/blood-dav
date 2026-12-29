@@ -1,6 +1,7 @@
 """Real HTTP contract tests, shared by memory and temporary disk collections."""
 from digest_client import Digest
 import concurrent.futures
+from contextlib import closing
 import http.client
 from email.utils import parsedate_to_datetime
 import socket
@@ -72,8 +73,38 @@ class Contract:
         dt = parsedate_to_datetime(headers["Last-Modified"])
         for stamp in [dt.strftime("%A, %d-%b-%y %H:%M:%S GMT"), dt.ctime()]:
             self.expect(304, "GET", "/timed", **{"If-Modified-Since": stamp})
-            self.assertEqual(self.expect(206, "GET", "/timed", Range="bytes=0-0",
-                                         **{"If-Range": stamp})[1], b"d")
+            self.assertEqual(self.expect(200, "GET", "/timed", Range="bytes=0-0",
+                                         **{"If-Range": stamp})[1], b"dated")
+
+    def test_resume_requires_strong_validator(self):
+        first, _ = self.expect(201, "PUT", "/partial", b"version1")
+        second, _ = self.expect(204, "PUT", "/partial", b"updated2")
+        for value in (first["Last-Modified"], second["Last-Modified"], first["ETag"],
+                      "W/" + second["ETag"], "not-a-validator"):
+            reply, data = self.expect(200, "GET", "/partial", Range="bytes=3-",
+                                      **{"If-Range": value})
+            self.assertIsNone(reply.get("Content-Range"))
+            self.assertEqual(data, b"updated2")
+        reply, data = self.expect(206, "GET", "/partial", Range="ByTeS=3-",
+                                  **{"If-Range": second["ETag"]})
+        self.assertEqual((reply["Content-Range"], data), ("bytes 3-7/8", b"ated2"))
+
+    def test_repeated_list_headers(self):
+        headers, _ = self.expect(201, "PUT", "/multi", b"body")
+        for header, other, status in [
+            ("If-None-Match", headers["ETag"], 304), ("If-Match", headers["ETag"], 200),
+            ("If-Match", '"stale"', 412), ("Accept", "text/plain", 200),
+            ("Content-Type", "text/plain", 400), ("Depth", "0", 400),
+        ]:
+            with self.subTest(field=header), closing(
+                    http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)) as c:
+                c.putrequest("GET", "/multi")
+                c.putheader(header, '"old"' if header.startswith('If') else other)
+                c.putheader(header.lower(), other)
+                c.endheaders()
+                with c.getresponse() as reply:
+                    self.assertEqual(reply.status, status)
+                    reply.read()
 
     def test_absolute_request_and_authority(self):
         uri = "http://dav.test:8080/file"

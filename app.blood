@@ -72,7 +72,7 @@ priv fn validators(item: dav.Entry) -> str {
     out
 }
 
-priv fn download(files: dav.storage.Store, props: dav.properties.Store, item: dav.Entry, r: dav.Request) -> dav.Response needs { std.sys.Fs, std.sys.Clock } {
+priv fn download(files: dav.storage.Store, props: dav.properties.Store, item: dav.Entry, r: dav.Request) -> dav.Response needs { std.sys.Fs } {
     let headers = validators(item)
     headers.push(dav.properties.representation_headers(props, item.path))
     headers.push("Accept-Ranges: bytes\r\n")
