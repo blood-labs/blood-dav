@@ -116,9 +116,18 @@ priv fn discover(state: State, item: dav.Entry, r: dav.Request, now: u64) -> dav
     let i: u64 = 0
     while i < entries.len() && depth != "0" {
         if entries[i].dir {
-            for child in move dav.storage.list(state.files, entries[i].path) {
-                if entries.len() >= 50000 { return status(507) }
-                entries.push(child)
+            match try dav.storage.list(state.files, entries[i].path) {
+                .Ok(children) => {
+                    for child in move children {
+                        if entries.len() >= 50000 { return status(507) }
+                        entries.push(child)
+                    }
+                },
+                .Err(err) => {
+                    let code = dav.storage.status(err)
+                    if i == 0 { return status(code) }
+                    entries[i].listing_error = code
+                },
             }
         }
         if depth == "1" { break }

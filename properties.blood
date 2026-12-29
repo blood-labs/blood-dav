@@ -125,6 +125,10 @@ priv fn append_once(mut list: Vec<Name>, name: Name) {
 }
 
 priv fn describe(entry: dav.Entry, dead: [Property], query: Selection) -> str {
+    if entry.listing_error != 0 {
+        let code = entry.listing_error
+        return "<D:response>${href(entry)}<D:status>HTTP/1.1 ${code} ${dav.server.reason(code)}</D:status></D:response>"
+    }
     let wanted = Vec.new<Name>()
     if query.all || query.names {
         for local in ["displayname", "resourcetype", "getetag", "getcontentlength", "getcontenttype",
