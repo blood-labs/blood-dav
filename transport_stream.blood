@@ -57,6 +57,10 @@ priv fn exchange(fd: std.os.Fd, mut buf: std.bytes.Bytes, app: std.sync.Mutex<da
     defer { if !path.is_empty() { std.sys.Fs.remove(path) ?? () } }
     head.request.staged = path.clone()
     head.request.body = body_of(fd, mut buf, head)?
+    if (try dav.protocol.prepare_body(mut head.request)) is .Err(dav.protocol.Rejected { status }) {
+        send(fd, dav.Response { status }, close, is_head)?
+        return close
+    }
     let (reply, source) = app.with { mut state => prepare(mut state, head.request) }
     defer { if move source is .Some(file) { std.sys.Fs.close_quiet(move file) } }
     send(fd, reply, close, is_head)?

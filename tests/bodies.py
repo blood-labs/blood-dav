@@ -1,0 +1,124 @@
+"""Request-body semantics for RFC 4918 sections 8.4 and 19."""
+import codecs
+import http.client
+import sys
+import tempfile
+import unittest
+import xml.etree.ElementTree as ET
+
+from files import Server
+from loopback import DAV, TIMEOUT
+
+
+FIND = '<propfind xmlns="DAV:" xmlns:p="urn:example"><prop><p:note/></prop></propfind>'
+PATCH = ('<propertyupdate xmlns="DAV:" xmlns:p="urn:example"><set><prop>'
+         '<p:note>Ω &amp; 🖋<p:em>例</p:em></p:note></prop></set></propertyupdate>')
+LOCK = ('<lockinfo xmlns="DAV:"><lockscope><exclusive/></lockscope>'
+        '<locktype><write/></locktype><owner>Ω 🖋</owner></lockinfo>')
+
+
+class BodyContract:
+    def test_xml_encodings(self):
+        variants = (
+            ("utf-8", b"", "text/xml; charset=utf-8"),
+            ("utf-8", codecs.BOM_UTF8, "application/xml"),
+            ("utf-16le", codecs.BOM_UTF16_LE, 'text/xml; charset="UTF-16"'),
+            ("utf-16be", codecs.BOM_UTF16_BE, "application/xml"),
+            ("utf-16le", b"", "Application/XML; Charset=UTF-16LE"),
+            ("utf-16be", b"", "text/xml; charset=utf-16be"),
+        )
+        for i, (codec, bom, media) in enumerate(variants):
+            with self.subTest(codec=codec, bom=bom):
+                path = f"/doc-{i}"
+                label = "utf-16" if bom and codec.startswith("utf-16") else codec
+
+                def encode(text):
+                    return bom + (f'<?xml version="1.0" encoding="{label}"?>' + text).encode(codec)
+
+                headers = {"Content-Type": media}
+                self.expect(201, "PUT", path, b"file")
+                self.expect(207, "PROPPATCH", path, encode(PATCH), **headers)
+                reply, data = self.expect(207, "PROPFIND", path, encode(FIND), Depth="0", **headers)
+                self.assertEqual(reply.get_content_charset(), "utf-8")
+                note = ET.fromstring(data).find(".//{urn:example}note")
+                self.assertEqual(note.text, "Ω & 🖋")
+                self.assertEqual(note.findtext("{urn:example}em"), "例")
+                lock, xml = self.expect(200, "LOCK", path, encode(LOCK), **headers)
+                self.assertEqual(ET.fromstring(xml).findtext(f".//{DAV}owner"), "Ω 🖋")
+                self.expect(204, "UNLOCK", path, **{"Lock-Token": lock["Lock-Token"]})
+
+    def test_invalid_xml_encoding(self):
+        for data, media, code in (
+            (FIND.encode("utf-16le"), "application/xml; charset=utf-16", 400),
+            (codecs.BOM_UTF8, "text/xml", 400),
+            (codecs.BOM_UTF16_LE, "text/xml", 400),
+            (codecs.BOM_UTF16_BE + b"\x00", "text/xml", 400),
+            (codecs.BOM_UTF16_LE + b"\x00\xd8", "application/xml", 400),
+            (codecs.BOM_UTF16_BE + b"\xdc\x00", "application/xml", 400),
+            (FIND.encode().replace(b"note", b"n\xff"), "text/xml", 400),
+            (FIND.encode().replace(b"note", b"n\x00"), "text/xml", 400),
+            (FIND.encode(), "text/plain", 415),
+            (FIND.encode(), "text/xml; charset=iso-8859-2", 415),
+            (b'<?xml version="1.0" encoding="iso-8859-2"?>' + FIND.encode(), "application/xml", 415),
+        ):
+            with self.subTest(media=media, prefix=data[:12]):
+                self.expect(code, "PROPFIND", "/", data, **{"Content-Type": media})
+        self.expect(415, "PROPFIND", "/", FIND.encode(), **{"Content-Encoding": "gzip"})
+        self.expect(400, "LOCK", "/missing", codecs.BOM_UTF16_LE + b"\x00\xd8")
+        self.expect(404, "GET", "/missing")
+        self.expect(400, "PROPPATCH", "/", PATCH.encode().replace("Ω".encode(), b"\xff"))
+        _, data = self.expect(207, "PROPFIND", "/", FIND.encode(), Depth="0")
+        self.assertIn("404", ET.fromstring(data).findtext(f".//{DAV}status"))
+
+    def test_method_bodies(self):
+        file = codecs.BOM_UTF16_LE + b"\x00\xd8"
+        self.expect(201, "PUT", "/file", file, **{"Content-Type": "application/xml"})
+        for method in ("OPTIONS", "GET", "HEAD", "MKCOL", "DELETE", "COPY", "MOVE"):
+            with self.subTest(method=method):
+                path = "/new" if method == "MKCOL" else "/file"
+                headers = {"Destination": "/copy"} if method in ("COPY", "MOVE") else {}
+                self.expect(415, method, path, b"unexpected", **headers)
+        self.assertEqual(self.expect(200, "GET", "/file")[1], file)
+        self.expect(404, "GET", "/copy")
+        self.expect(404, "PROPFIND", "/new")
+        lock, _ = self.expect(200, "LOCK", "/file", LOCK.encode())
+        token = lock["Lock-Token"]
+        self.expect(415, "UNLOCK", "/file", b"unexpected", **{"Lock-Token": token})
+        self.expect(423, "PUT", "/file", b"blocked")
+        self.expect(200, "LOCK", "/file", If=f"({token})")
+        self.expect(204, "UNLOCK", "/file", **{"Lock-Token": token})
+        self.expect(207, "PROPFIND", "/file")
+        self.expect(400, "PROPPATCH", "/file")
+        self.expect(405, "UNKNOWN", "/file", b"unknown")
+
+    def test_chunked_body_keeps_next_exchange_aligned(self):
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=TIMEOUT)
+        try:
+            conn.request("OPTIONS", "/", iter((b"one", b"two")), encode_chunked=True)
+            with conn.getresponse() as reply:
+                self.assertEqual(reply.status, 415)
+                self.assertFalse(reply.will_close)
+                reply.read()
+            raw = codecs.BOM_UTF16_BE + FIND.encode("utf-16be")
+            conn.request("PROPFIND", "/", iter((raw[:1], raw[1:])), encode_chunked=True)
+            with conn.getresponse() as reply:
+                self.assertEqual(reply.status, 207)
+                self.assertEqual(ET.fromstring(reply.read()).tag, DAV + "multistatus")
+        finally:
+            conn.close()
+
+
+class Memory(BodyContract, Server):
+    pass
+
+
+class Disk(BodyContract, Server):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.arguments = [directory.name]
+        super().setUp()
+
+
+if __name__ == "__main__":
+    unittest.main(argv=sys.argv[:1], verbosity=2)

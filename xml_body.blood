@@ -1,0 +1,117 @@
+namespace dav.protocol
+
+// Normalize once, before XML scanning. All offsets used to preserve a property
+// or lock owner then refer to the same UTF-8 byte buffer.
+priv fn xml_charset(media: str) -> str fails { Rejected } {
+    if media.is_empty() { return "" }
+    let parts = media.split(";")
+    let kind = parts[0].trim()
+    if !kind.eq_ignore_ascii_case("text/xml") && !kind.eq_ignore_ascii_case("application/xml") {
+        fail Rejected { status: 415 }
+    }
+    let charset = ""
+    let i: u64 = 1
+    while i < parts.len() {
+        let field = parts[i].trim()
+        i += 1
+        let .Ok(pair) = try field.split_once("=") else { continue }
+        if !pair.before.trim().eq_ignore_ascii_case("charset") { continue }
+        if !charset.is_empty() { fail Rejected { status: 400 } }
+        let value = pair.after.trim()
+        if value.len() >= 2 && value.starts_with("\"") && value.ends_with("\"") {
+            value = value[1..value.len()-1].clone()
+        }
+        if value.is_empty() { fail Rejected { status: 400 } }
+        charset = value.lower()
+    }
+    charset
+}
+
+priv fn utf16_body(raw: [u8], little: bool) -> Vec<u8> fails { Rejected } {
+    if raw.len % 2 != 0 { fail Rejected { status: 400 } }
+    let units = Vec.with_capacity<u16>(raw.len / 2)
+    let i: u64 = 0
+    while i < raw.len {
+        let unit = if little { std.bytes.load_u16_le(raw, i) } else { std.bytes.load_u16_be(raw, i) }
+        units.push(unit)
+        i += 2
+    }
+    let .Ok(s) = try std.utf16.utf16_to_utf8_strict(units) else { fail Rejected { status: 400 } }
+    std.bytes.Bytes.into_vec(std.text.into_bytes(move s))
+}
+
+// RFC 7303 section 3.2 gives a byte order mark priority over HTTP charset.
+// With neither present, an XML declaration may specify an alternate encoding.
+priv fn declared_charset(raw: [u8]) -> str fails { Rejected } {
+    if !std.bytes.starts_with(raw, "<?xml") || raw.len < 6 { return "" }
+    let c = raw[5]
+    if c != 32 && c != 9 && c != 10 && c != 13 { return "" }
+    let end = std.bytes.find(raw, 5, raw.len, "?>")
+    if end == raw.len { fail Rejected { status: 400 } }
+    let decl = std.text.from_utf8_slice(raw[5..end]) ?? ""
+    let .Ok(enc) = try decl.split_once("encoding") else { return "" }
+    let .Ok(after) = try enc.after.trim().strip_prefix("=") else { fail Rejected { status: 400 } }
+    let value = after.trim()
+    if !value.starts_with("\"") && !value.starts_with("'") { fail Rejected { status: 400 } }
+    let limit = value.find_from(value[..1], 1) ?? 0
+    if limit <= 1 { fail Rejected { status: 400 } }
+    value[1..limit].lower()
+}
+
+priv fn normalize_xml(mut body: Vec<u8>, media: str) fails { Rejected } {
+    if body.len() > 1_048_576 { fail Rejected { status: 413 } }
+    let charset = xml_charset(media)?
+    let bom = if body.len() >= 2 { std.bytes.load_u16_be(body, 0) } else { 0u16 }
+    if bom == 0xfffe || bom == 0xfeff {
+        body = utf16_body(body[2..], bom == 0xfffe)?
+    } else if std.bytes.starts_with(body, [0xefu8, 0xbbu8, 0xbfu8]) {
+        body.consume(3)
+    } else if charset == "utf-16le" || charset == "utf-16be" {
+        body = utf16_body(body, charset == "utf-16le")?
+    } else {
+        if charset.is_empty() { charset = declared_charset(body)? }
+        if charset == "utf-16" || charset == "utf-16le" || charset == "utf-16be" {
+            fail Rejected { status: 400 }
+        }
+        if charset == "us-ascii" {
+            for b in body { if b >= 128 { fail Rejected { status: 400 } } }
+        } else if !charset.is_empty() && charset != "utf-8" && charset != "utf8" {
+            fail Rejected { status: 415 }
+        }
+    }
+    // Never turn a BOM-only request into an empty PROPFIND or LOCK refresh.
+    if body.is_empty() || !std.bytes.is_valid_utf8(body) { fail Rejected { status: 400 } }
+    if body.len() > 1_048_576 { fail Rejected { status: 413 } }
+}
+
+pub fn prepare_body(mut r: dav.Request) fails { Rejected } {
+    if r.body.is_empty() || r.method == "PUT" { return }
+    let method = r.method
+    if method == "PROPFIND" || method == "PROPPATCH" || method == "LOCK" {
+        let encoding = r.headers.get("content-encoding") ?? "identity"
+        if !encoding.eq_ignore_ascii_case("identity") { fail Rejected { status: 415 } }
+        normalize_xml(mut r.body, r.headers.get("content-type") ?? "")?
+    } else if method == "OPTIONS" || method == "GET" || method == "HEAD" ||
+        method == "MKCOL" || method == "DELETE" || method == "COPY" || method == "MOVE" || method == "UNLOCK" {
+        // RFC 4918 section 8.4. Keep unsupported methods on the 405 path.
+        fail Rejected { status: 415 }
+    }
+}
+
+test "the XML byte order mark takes precedence over a conflicting HTTP charset" {
+    let text = "<propfind xmlns='DAV:'><propname/></propfind>"
+    let wire = std.bytes.Bytes.new()
+    wire.push_u16_be(0xfeff)
+    for unit in std.utf16.utf8_to_utf16(text) { wire.push_u16_be(unit) }
+    let body = std.bytes.Bytes.into_vec(move wire)
+    normalize_xml(mut body, "application/xml; charset=utf-8")?
+    assert std.text.from_utf8_slice(body)? == text
+}
+
+test "reject ambiguous or unsupported charset information without a byte order mark" {
+    let body = std.bytes.of_str("<propfind xmlns='DAV:'/>")
+    assert (try normalize_xml(mut body, "text/xml; charset=utf-16")) is .Err(Rejected { status: 400 })
+    assert (try normalize_xml(mut body, "text/xml; charset=utf-8; charset=utf-8")) is .Err(Rejected { status: 400 })
+    assert (try normalize_xml(mut body, "text/xml; charset=other")) is .Err(Rejected { status: 415 })
+    normalize_xml(mut body, "text/xml; charset=us-ascii")?
+}
