@@ -10,3 +10,25 @@ test "IMF-fixdate uses GMT" {
     assert format(0) == "Thu, 01 Jan 1970 00:00:00 GMT"
     assert format(784111777) == "Sun, 06 Nov 1994 08:49:37 GMT"
 }
+
+/// Ignore invalid HTTP dates rather than treating them as epoch zero.
+pub fn parse(value: str) -> Option<u64> {
+    let words = value.split_whitespace()
+    if words.len() != 6 || words[5] != "GMT" || words[3].len() != 4 { return .None }
+    let months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+    let i: u64 = 0
+    while i < 12 && months[i] != words[2] { i += 1 }
+    if i == 12 { return .None }
+    let pad = if i < 9 { "0" } else { "" }
+    let iso = "${words[3]}-${pad}${i + 1}-${words[1]}T${words[4]}Z"
+    let .Ok(stamp) = try std.time.parse_rfc3339(iso) else { return .None }
+    if stamp.ns < 0 { return .Some(0) }
+    let seconds = stamp.ns.to_u64() / 1000000000
+    if format(seconds) != value { return .None }
+    .Some(seconds)
+}
+
+test "parse modification date and ignore invalid input" {
+    assert parse(format(784111777)) is .Some(t) && t == 784111777
+    assert parse("invalid").is_none()
+}
