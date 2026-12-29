@@ -1,14 +1,14 @@
-"""Verify a hosted benchmark's summaries and print one Markdown table."""
+"""Verify a hosted benchmark and render the archive or comparison tables."""
 
+import argparse
 import hashlib
 import json
-import sys
 from pathlib import Path
 
 from ci import METRICS, SERVERS, require, summary
 
 
-def table(path):
+def verified(path):
     report = json.loads(path.read_bytes())
     driver = Path(__file__).with_name("ci.py")
     require(report["schema"] == 1 and report["valid"], "incomplete report")
@@ -16,7 +16,7 @@ def table(path):
             "use the driver at the measured revision")
     n = report["cycles"]
     arch = report["architecture"]
-    rows = []
+    servers = {}
     for name in SERVERS:
         result = report["results"][name]
         trials = result["samples"]
@@ -32,15 +32,45 @@ def table(path):
         basic = (checks["duplicate_status"] == checks["mismatch_status"] == 412
                  and checks["first_preserved"] and checks["mismatch_preserved"])
         verdict = "Pass" if checks["passed"] else "Incomplete" if basic and not checks["strong_etag"] else "Fail"
-        rows.append(f"| {arch} | {name} | {ready:.2f} | {total:.2f} | {p95:.2f} | {cpu:.2f} "
-                    f"| {idle / 2**20:.2f} | {peak / 2**20:.2f} | {n}/{n} | {verdict} |")
-    return rows
+        servers[name] = {
+            "Full run (ms)": f"{total:.2f}", "Full run, p95 (ms)": f"{p95:.2f}",
+            "Ready (ms)": f"{ready:.2f}", "Server CPU (ms)": f"{cpu:.2f}",
+            "Ready RSS (MiB)": f"{idle / 2**20:.2f}", "Peak RSS (MiB)": f"{peak / 2**20:.2f}",
+            "Runs passed": f"{n}/{n}", "Conditional": verdict,
+        }
+    return arch, servers
+
+
+def columns(arch, servers):
+    platform = {"x86_64": "x86-64", "aarch64": "Arm64"}.get(arch, arch)
+    print(f"\n### {platform}\n")
+    print("| Benchmark | 🩸 **blood-dav** | Apache | rclone |")
+    print("| :--- | ---: | ---: | ---: |")
+    for label, value in servers["blood-dav"].items():
+        if label != "Conditional":
+            print(f"| {label} | **{value}** | {servers['apache'][label]} | {servers['rclone'][label]} |")
+    print("\nUntimed conditional writes · " + " · ".join(
+        f"{name} {data['Conditional'].lower()}" for name, data in servers.items()))
+
+
+def archive(reports):
+    print("| CPU | Server | Ready ms | Total ms | Total p95 ms | CPU ms | Ready MiB | Peak MiB | Runs | Conditional |")
+    print("| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |")
+    for arch, servers in reports:
+        for name, data in servers.items():
+            values = [data[key] for key in ("Ready (ms)", "Full run (ms)", "Full run, p95 (ms)",
+                      "Server CPU (ms)", "Ready RSS (MiB)", "Peak RSS (MiB)", "Runs passed", "Conditional")]
+            print("| " + " | ".join([arch, name, *values]) + " |")
 
 
 if __name__ == "__main__":
-    if len(sys.argv) < 2:
-        sys.exit("usage: python3 benchmarks/ci_table.py REPORT.json [...]")
-    rows = [row for path in sys.argv[1:] for row in table(Path(path))]
-    print("| CPU | Server | Ready ms | Total ms | Total p95 ms | CPU ms | Ready MiB | Peak MiB | Runs | Conditional |")
-    print("| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |")
-    print(*rows, sep="\n")
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--columns", action="store_true", help="show servers across the top for each CPU")
+    parser.add_argument("reports", type=Path, nargs="+")
+    args = parser.parse_args()
+    reports = [verified(path) for path in args.reports]
+    if args.columns:
+        for platform, results in reports:
+            columns(platform, results)
+    else:
+        archive(reports)
