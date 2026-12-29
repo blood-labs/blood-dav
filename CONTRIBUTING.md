@@ -1,6 +1,6 @@
 # Development workflow
 
-[Issue #1](https://github.com/eonist/blood-dav/issues/1) tracks the release. Each phase owns task sub-issues. Start from the task's acceptance checks. Link new findings to the affected phase with evidence and a way to verify the fix. If evidence invalidates an assumption, close the obsolete task as **not planned**, explain why and link its replacement. Recheck the phase after each merge.
+[Issue #1](https://github.com/blood-labs/blood-dav/issues/1) tracks the release. Each phase owns task sub-issues. Start from the task's acceptance checks. Link new findings to the affected phase with evidence and a way to verify the fix. If evidence invalidates an assumption, close the obsolete task as **not planned**, explain why and link its replacement. Recheck the phase after each merge.
 
 1. Branch from `integration` for independent work. Base a dependent branch and its PR on the previous branch in the stack.
 2. Name the task in the PR and record the checks run. Use `make check` and exercise changed behavior. For native changes build with `make release` too.

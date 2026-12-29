@@ -2,13 +2,13 @@
 
 The development listener binds IPv4 loopback only. Run one process per private, disposable directory. With no arguments it makes the current directory writable to other local processes. Prefer an explicit, empty directory or `--memory --port 0`. Use `--read-only` to block PUT, DELETE, MKCOL, COPY, MOVE, PROPPATCH, LOCK and UNLOCK. A read-only listener can still reveal data. Never forward this port or serve sensitive files.
 
-The default has no identity checks. For isolated client tests, an ephemeral `BLOOD_DAV_AUTH` value containing a test username and password separated by a colon selects HTTP Basic. One account shares all files, locks and properties. The connection is unencrypted. A local process with access to the environment or traffic could read those credentials. Discard them after the test. The [authentication and transport review](https://github.com/eonist/blood-dav/issues/47) remains open. There is no multi-user authorization or TLS listener. See [conformance](conformance.md) for the scope of the development DAV header.
+The default has no identity checks. For isolated client tests, an ephemeral `BLOOD_DAV_AUTH` value containing a test username and password separated by a colon selects HTTP Basic. One account shares all files, locks and properties. The connection is unencrypted. A local process with access to the environment or traffic could read those credentials. Discard them after the test. The [authentication and transport review](https://github.com/blood-labs/blood-dav/issues/47) remains open. There is no multi-user authorization or TLS listener. See [conformance](conformance.md) for the scope of the development DAV header.
 
 The root reserves `.blood-dav` for stages and properties. Keep other processes from changing the served tree. The filesystem backend uses paths and assumes an exclusive writer, stable directory components and unambiguous names. Avoid case and Unicode aliases. Locks are in memory for the life of the server. A disk restart preserves published files and dead properties. See [recovery](property-recovery.md) before intervening after an interrupted operation.
 
 ## Client results
 
-Tested on macOS 27.2.1 arm64 against the release build of [b2d2c4d](https://github.com/eonist/blood-dav/commit/b2d2c4d). All connections were anonymous, over loopback, using disposable data. The test creates a new server for each backend and uses independent HTTP reads to verify client-visible changes.
+Tested on macOS 27.2.1 arm64 against the release build of [b2d2c4d](https://github.com/blood-labs/blood-dav/commit/b2d2c4d). All connections were anonymous, over loopback, using disposable data. The test creates a new server for each backend and uses independent HTTP reads to verify client-visible changes.
 
 | Client | Disk | Memory | Exercise |
 | --- | --- | --- | --- |
