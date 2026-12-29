@@ -5,6 +5,7 @@ import http.client
 import socket
 import sys
 import tempfile
+from pathlib import Path
 import threading
 import unittest
 
@@ -77,6 +78,32 @@ class Contract:
         self.expect(412, "PUT", "/doc", b"late", **{"If-Match": "*"})
         self.expect(404, "GET", "/doc")
 
+    def test_delete_against_replacement_and_recreation(self):
+        self.expect(201, "PUT", "/control", b"same")
+        for i in range(6):
+            self.expect(201, "PUT", "/race", b"original")
+            tag = self.expect(200, "GET", "/race")[0]["ETag"]
+            barrier = threading.Barrier(2, timeout=loopback.TIMEOUT)
+
+            def mutate(method):
+                barrier.wait()
+                return self.call(method, "/race", b"replacement" if method == "PUT" else None,
+                                 **{"If-Match": tag})[0]
+
+            with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+                put, delete = pool.map(mutate, ["PUT", "DELETE"])
+            self.assertEqual(sorted([put, delete]), [204, 412])
+            if put == 204:
+                self.assertEqual(self.expect(200, "GET", "/race")[1], b"replacement")
+                self.expect(204, "DELETE", "/race")
+            self.expect(404, "GET", "/race")
+            self.expect(201, "PUT", "/race", b"original")
+            new = self.expect(200, "GET", "/race")[0]["ETag"]
+            self.assertNotEqual(tag, new)
+            self.expect(412, "DELETE", "/race", **{"If-Match": tag})
+            self.expect(204, "DELETE", "/race", **{"If-Match": new})
+        self.assertEqual(self.expect(200, "GET", "/control")[1], b"same")
+
     def test_one_winner_per_revision(self):
         self.expect(201, "PUT", "/sibling", b"control")
         for i in range(6):
@@ -115,10 +142,35 @@ class ReadOnly(Server):
 
     def test_access(self):
         auth = "Basic " + base64.b64encode(b"example:test").decode()
-        self.expect(401, "PROPFIND", "/")
+        headers, _ = self.expect(401, "PROPFIND", "/")
+        self.assertIn("Basic", headers["WWW-Authenticate"])
+        self.expect(401, "GET", "/", Authorization="Basic bWlzc2luZw==")
         self.expect(207, "PROPFIND", "/", Authorization=auth, Depth="0")
-        self.expect(403, "PUT", "/doc", b"x", Authorization=auth)
+        opts = self.expect(200, "OPTIONS", "/", Authorization=auth)[0]
+        self.assertEqual(set(opts["Allow"].split(", ")), {"OPTIONS", "HEAD", "GET", "PROPFIND"})
+        self.assertIsNone(opts.get("DAV"))
+        for verb in ["PUT", "DELETE", "MKCOL", "COPY", "MOVE", "PROPPATCH", "LOCK", "UNLOCK"]:
+            with self.subTest(verb=verb):
+                self.expect(401, verb, "/doc")
+                self.expect(403, verb, "/doc", Authorization=auth)
         self.expect(404, "GET", "/doc", Authorization=auth)
+
+
+class ReadOnlyDisk(ReadOnly):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.file = Path(directory.name) / "saved"
+        self.file.write_bytes(b"persistent")
+        self.arguments = [directory.name, "--read-only"]
+        super().setUp()
+
+    def test_read_existing(self):
+        auth = "Basic " + base64.b64encode(b"example:test").decode()
+        self.assertEqual(self.expect(200, "GET", "/saved", Authorization=auth)[1], b"persistent")
+        self.expect(403, "PUT", "/saved", b"denied", Authorization=auth)
+        self.assertEqual(self.file.read_bytes(), b"persistent")
+        self.assertEqual(list(self.file.parent.iterdir()), [self.file])
 
 
 if __name__ == "__main__":
