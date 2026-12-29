@@ -16,7 +16,7 @@ priv fn status(code: u16) -> dav.Response {
     dav.Response { status: code }
 }
 
-// Authorize once, before Expect: 100-continue and before any PUT staging.
+// Authorize once, before Expect: 100-continue and before staging uploads.
 pub fn authorize(mut server: Server, mut r: dav.Request, mut selected: Option<u64>) -> Option<dav.Response>
     needs { std.sys.Clock, std.sys.Random } {
     if dav.auth.authorize(mut server.auth, mut r) is .Some(refusal) { return .Some(move refusal) }
@@ -30,7 +30,7 @@ pub fn authorize(mut server: Server, mut r: dav.Request, mut selected: Option<u6
     // routing selects the effective origin (RFC 9112 section 3.2.2).
     if !dav.paths.route(mut r) { return .Some(status(400)) }
     if server.roots[index].blocked { return .Some(status(503)) }
-    if server.roots[index].read_only && r.method == "PUT" { return .Some(status(403)) }
+    if server.roots[index].read_only && (r.method == "PUT" || r.method == "PATCH") { return .Some(status(403)) }
     .None
 }
 
@@ -43,6 +43,7 @@ priv fn methods(state: State, path: str, existing: Option<dav.Entry>) -> str {
     if all || existing.is_some() { base.push(", PROPFIND") }
     if !state.read_only {
         if all || existing.is_none() || (existing is .Some(item) && !item.dir) { base.push(", PUT") }
+        if all || (existing is .Some(item) && !item.dir) { base.push(", PATCH") }
         if all || existing.is_none() { base.push(", MKCOL") }
         if all || (existing.is_some() && path != "/") { base.push(", COPY, MOVE, DELETE") }
         if all || existing.is_some() { base.push(", PROPPATCH") }
@@ -50,6 +51,7 @@ priv fn methods(state: State, path: str, existing: Option<dav.Entry>) -> str {
         if all || existing.is_some() { base.push(", UNLOCK") }
     }
     base.push("\r\n")
+    if !state.read_only && (existing is .Some(item) && !item.dir) { base.push(ACCEPT_PATCH) }
     base
 }
 
@@ -230,7 +232,7 @@ pub fn handle(mut state: State, request: dav.Request) -> dav.Response needs { st
     let dir = existing is .Some(item) && item.dir
     let trailing = dav.paths.trailing(request.target)
     if trailing && !dir {
-        if method == "PUT" || method == "LOCK" { return status(400) }
+        if method == "PUT" || method == "PATCH" || method == "LOCK" { return status(400) }
         if existing.is_some() { return status(404) }
     }
     let reply = dispatch(mut state, request, path, existing)
@@ -254,12 +256,12 @@ priv fn dispatch(mut state: State, request: dav.Request, path: str, existing: Op
         (method == "MKCOL" && existing.is_some()) {
         return disallowed(state, path, existing)
     }
-    if !read && method != "PUT" && method != "MKCOL" && method != "DELETE" &&
+    if !read && method != "PUT" && method != "PATCH" && method != "MKCOL" && method != "DELETE" &&
         method != "COPY" && method != "MOVE" && method != "PROPFIND" &&
         method != "PROPPATCH" && method != "LOCK" && method != "UNLOCK" {
         return status(501)
     }
-    if existing.is_none() && (read || method == "PROPFIND" || method == "PROPPATCH" ||
+    if existing.is_none() && (read || method == "PATCH" || method == "PROPFIND" || method == "PROPPATCH" ||
         method == "MOVE" || method == "COPY" || method == "DELETE") { return status(404) }
     if method == "DELETE" && path == "/" { return status(403) }
     let dir = existing is .Some(item) && item.dir
@@ -268,6 +270,10 @@ priv fn dispatch(mut state: State, request: dav.Request, path: str, existing: Op
         let depth = (request.headers.get("depth") ?? "infinity").lower()
         if depth != "infinity" && !(depth == "0" && method != "DELETE") &&
             !(depth == "1" && method == "PROPFIND") { return status(400) }
+    }
+    if method == "PATCH" {
+        if dir { return disallowed(state, path, existing) }
+        if check_patch(request) is .Some(error) { return error }
     }
     if method == "PUT" {
         if dir { return disallowed(state, path, existing) }
@@ -310,6 +316,9 @@ priv fn dispatch(mut state: State, request: dav.Request, path: str, existing: Op
     let tree = method == "DELETE" || method == "MOVE"
     if method != "COPY" && dav.locks.blocker(state.locks, state.files, path, submitted, request.principal, tree || existing.is_none(), tree) is .Some(member) {
         return dav.locks.denied(member, method == "MOVE")
+    }
+    if method == "PATCH" && existing is .Some(entry) {
+        return append_file(mut state.files, entry, request)
     }
     if method == "PROPPATCH" && existing is .Some(entry) {
         return dav.properties.patch_saved(mut state.props, entry, request.body, state.files.root)

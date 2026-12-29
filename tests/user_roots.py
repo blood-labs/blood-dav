@@ -14,6 +14,7 @@ from digest_client import Digest
 from files import Server
 from locks import EXCLUSIVE
 from loopback import DAV, TIMEOUT
+from partial_uploads import MEDIA
 from prop_client import CUSTOM, QUERY, SET
 
 
@@ -99,6 +100,16 @@ class Contract:
         for method in ["DELETE", "MKCOL", "COPY", "MOVE", "PROPPATCH", "LOCK", "UNLOCK"]:
             self.expect(403, method, "/doc", Authorization=self.reader)
         self.expect(404, "GET", "/doc", Authorization=self.reader)
+
+    def test_resume_only_changes_the_selected_folder(self):
+        self.expect(201, "PUT", "/same", b"one", Authorization=self.first)
+        self.expect(201, "PUT", "/same", b"two", Authorization=self.second)
+        headers = {"Content-Type": MEDIA, "X-Update-Range": "bytes=3-"}
+        self.expect(403, "PATCH", "/same", b"?", Authorization=self.reader, **headers)
+        self.expect(204, "PATCH", "/same", b"!", Authorization=self.first, **headers)
+        self.expect(204, "PATCH", "/same", iter([b".", b"."]), Authorization=self.second, **headers)
+        self.assertEqual(self.expect(200, "GET", "/same", Authorization=self.first)[1], b"one!")
+        self.assertEqual(self.expect(200, "GET", "/same", Authorization=self.second)[1], b"two..")
 
     def test_interleaved_uploads_keep_their_original_account(self):
         with socket.create_connection(("127.0.0.1", self.port), TIMEOUT) as conn:
