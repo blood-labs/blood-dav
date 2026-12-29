@@ -35,9 +35,20 @@ Expect `207 Multi-Status` with a DAV collection at `/`. Send Ctrl-C to stop. Omi
 ### Current behavior
 
 - Use `--memory` for disposable storage, or pass an existing directory to serve it. With no arguments the current directory is writable. Use `--read-only` to disallow mutations.
-- Try PUT, GET, HEAD, MKCOL, COPY, MOVE and DELETE. Conditional writes check the ETag at commit. Use single byte ranges for reads. Bodyless PROPFIND supports the current resource and immediate children.
+- Try PUT, GET, HEAD, MKCOL, COPY, MOVE and DELETE. Conditional writes check the ETag at commit. Use single byte ranges for reads. Use PROPFIND and PROPPATCH for properties, and LOCK and UNLOCK for shared or exclusive editing. Disk-backed properties live under the reserved `.blood-dav` directory. Locks last at most one hour without renewal and expire on restart.
 - Only IPv4 loopback is supported. Use temporary test data in a dedicated directory. Local processes can write by default. Set `BLOOD_DAV_AUTH` to a temporary `username:password` pair to require Basic authentication. HTTP is unencrypted. Never reuse a real password.
 - Requests are capped at 16 MiB in this build. Each connection handles up to 100 requests within 30 seconds. Keep the served tree under exclusive control of one process. The path-based disk backend assumes other processes do not replace folders while it is running.
+
+## Compatibility checks
+
+The writable server implements the base DAV and locking methods and advertises `DAV: 1, 2`. Passing the standard Litmus groups is one check, not complete RFC coverage. To rerun the five groups against both backends with [Litmus 0.18](https://notroj.github.io/litmus/) installed, use the following commands.
+
+```sh
+make release
+python3 tests/litmus_matrix.py build/blood-dav --json build/litmus.json
+```
+
+The runner uses new loopback servers with disposable roots. It records failures, skipped tests and unrun tests separately.
 
 ## Roadmap
 

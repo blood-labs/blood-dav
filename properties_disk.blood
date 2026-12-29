@@ -67,7 +67,7 @@ priv fn write_store(s: Store, root: str) -> bool needs { std.sys.Fs } fails { st
         if s.records.len() == 0 { return true }
         // A concurrent upload may also create the reserved directory.
         std.sys.Fs.create_dir_mode(dir, 448) catch {
-            std.sys.IoError { kind: .Exists, .. } => (),
+            std.sys.IoError { kind: .Exists, .. } => { if !(std.sys.Fs.stat(dir)?.kind is .Dir) { return false } },
             _ => ?,
         }
     }

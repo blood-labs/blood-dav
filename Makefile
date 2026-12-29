@@ -17,6 +17,8 @@ check:
 	python3 tests/loopback.py ./build/blood-dav
 	python3 tests/transport.py ./build/blood-dav
 	python3 tests/files.py ./build/blood-dav
+	python3 tests/prop_client.py ./build/blood-dav
+	python3 tests/locks.py ./build/blood-dav
 
 release:
 	mkdir -p build
