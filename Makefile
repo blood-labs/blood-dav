@@ -1,4 +1,4 @@
-.PHONY: build test check release
+.PHONY: build test check release check-tls
 
 build:
 	mkdir -p build
@@ -25,3 +25,7 @@ check:
 release:
 	mkdir -p build
 	blood build --release -o build/blood-dav
+
+# Only this test fixture needs the openssl CLI to create disposable loopback certificates.
+check-tls: release
+	python3 tests/tls.py ./build/blood-dav
