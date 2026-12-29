@@ -1,0 +1,38 @@
+namespace dav
+
+priv const VERSION: str = "blood-dav 0.1.0-dev\n"
+priv const USAGE: str = "Usage: blood-dav [--help | --version]\n"
+
+@derive(Copy)
+priv enum Command { Help, Version, Invalid }
+
+priv fn command(args: [str]) -> Command {
+    if args.is_empty() { return .Help }
+    if args.len() != 1 { return .Invalid }
+    if args[0] == "--version" { return .Version }
+    if args[0] == "--help" { return .Help }
+    .Invalid
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError } {
+    let args = std.os.args()
+    match command(args) {
+        .Version => std.sys.Stdio.write_out(VERSION)?,
+        .Help => std.sys.Stdio.write_out(USAGE)?,
+        .Invalid => {
+            std.sys.Stdio.write_err_bytes(USAGE)?
+            return 2
+        },
+    }
+    0
+}
+
+test "help and version are explicit commands" {
+    assert command(["--help"]) is .Help
+    assert command(["--version"]) is .Version
+}
+
+test "reject ambiguous arguments" {
+    assert command(["--help", "--version"]) is .Invalid
+    assert command(["--other"]) is .Invalid
+}

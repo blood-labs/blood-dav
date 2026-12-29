@@ -1,0 +1,20 @@
+.PHONY: build test check release
+
+build:
+	mkdir -p build
+	blood build -o build/blood-dav
+
+test:
+	blood test
+
+check:
+	blood check
+	blood lint
+	$(MAKE) test build
+	test "$$(./build/blood-dav --version)" = "blood-dav 0.1.0-dev"
+	./build/blood-dav --help
+	@status=0; ./build/blood-dav --unknown 2>/dev/null || status=$$?; test "$$status" = 2
+
+release:
+	mkdir -p build
+	blood build --release -o build/blood-dav
