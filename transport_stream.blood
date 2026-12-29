@@ -43,7 +43,7 @@ priv fn stream(mut conn: Connection, file: std.os.Fd, offset: u64, size: u64, st
 }
 
 priv fn exchange(mut conn: Connection, mut buf: std.bytes.Bytes, app: std.sync.Mutex<dav.app.State>, last: bool, stop: std.tasks.CancelToken, mut target: ReplyTo)
-    -> bool needs { std.sys.Poll, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks }
+    -> (bool, u16) needs { std.sys.Poll, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks }
     fails { std.sys.IoError, dav.protocol.Rejected } {
     let head = read(mut conn, mut buf, stop)?
     let close = head.close || last
@@ -58,11 +58,12 @@ priv fn exchange(mut conn: Connection, mut buf: std.bytes.Bytes, app: std.sync.M
             (dav.app.authorize(mut state, mut head.request), state.files.root.clone())
         }
     }
+    if target.logging { target.label = request_label(head.request) }
     if early is .Some(reply) {
         // Only a successful, bodyless preflight can reuse this connection.
         let end = close || reply.status != 204
         send(mut conn, reply, end, target, app)?
-        return end
+        return (end, reply.status)
     }
     let path = if is_put && !root.is_empty() && (head.chunked || head.length > 1048576) {
         let .Ok(file) = try dav.storage.stage(root) else { fail dav.protocol.Rejected { status: 507 } }
@@ -87,5 +88,5 @@ priv fn exchange(mut conn: Connection, mut buf: std.bytes.Bytes, app: std.sync.M
     defer { if move source is .Some(file) { std.sys.Fs.close_quiet(move file) } }
     send(mut conn, reply, close, target, app)?
     if source is .Some(file) { stream(mut conn, file, reply.stream_offset, reply.stream_length, stop)? }
-    close
+    (close, reply.status)
 }
