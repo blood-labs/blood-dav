@@ -56,6 +56,8 @@ The [seven-server comparison](benchmarks/m4/README.md) tested [`bbb60b8`](https:
 | ---: | ---: | ---: | ---: |
 | 969,078 bytes | 3.23 MiB | 3.438 ms | 0.334 ms |
 
+In the same run, Apache took 9.212 ms and rclone took 25.494 ms to serve the first GET. Once running, rclone handled a 4 KiB PUT in 0.246 ms versus 0.279 ms for blood-dav.
+
 On an [M1 Pro](benchmarks/m1/README.md), the median across 1,000 in-memory runs was **8.799 ms** from setup through authentication, a write, a verified read, shutdown and cleanup. Hosted CI costs and bandwidth savings remain unmeasured.
 
 ## Run the checks
