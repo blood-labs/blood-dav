@@ -2,6 +2,8 @@ name: Linux
 
 'on':
   pull_request:
+    # A stacked PR first targets its parent. Retargeting to integration is an edit.
+    types: [opened, synchronize, reopened, edited]
     branches: [integration]
 
 permissions:

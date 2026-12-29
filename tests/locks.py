@@ -1,5 +1,6 @@
 """Lock discovery, collection membership and conditional operations over HTTP."""
 import sys
+import tempfile
 import unittest
 import xml.etree.ElementTree as ET
 
@@ -32,6 +33,20 @@ class Locks(Server):
         self.expect(204, "DELETE", "/dir", If=f"</dir/f> ({child})")
         self.expect(404, "GET", "/dir/f")
 
+    def test_tagged_alternatives_and_token_submission(self):
+        token = self.lock("/doc", code=201)
+        before = self.expect(200, "GET", "/doc")[0]["ETag"]
+        # All groups must parse. One true group satisfies the precondition.
+        self.expect(400, "PUT", "/doc", b"bad", If=f"</doc> ({token}) </x> ()")
+        self.expect(412, "PUT", "/doc", b"no", If=f"</doc> (Not {token}) </x> (<DAV:no-lock>)")
+        self.expect(423, "PUT", "/doc", b"missing token", If=f"</doc> ([{before}])")
+        self.expect(204, "PUT", "/doc", b"first", If=f"</x> (<DAV:no-lock>) </doc> ({token})")
+        self.expect(204, "PUT", "/doc", b"second",
+                    If=f"</doc> (Not {token}) </x> (Not <DAV:no-lock>)")
+        self.expect(204, "PUT", "/doc", b"third",
+                    If=f"</doc> (Not <DAV:no-lock>) </x> ({token})")
+        self.assertEqual(self.expect(200, "GET", "/doc")[1], b"third")
+
     def test_create_and_shared_locks(self):
         first = self.lock("/draft", shared=True, code=201)
         second = self.lock("/draft", shared=True)
@@ -49,6 +64,14 @@ class Locks(Server):
         self.expect(412, "PUT", "/doc", b"late edit", If=f"({token} [{tag}])")
         self.expect(200, "LOCK", "/doc", If=f"({token})", Timeout="Second-60")
         self.assertEqual(self.expect(200, "GET", "/doc")[1], b"first edit")
+
+
+class DiskLocks(Locks):
+    def setUp(self):
+        root = tempfile.TemporaryDirectory()
+        self.addCleanup(root.cleanup)
+        self.arguments = [root.name]
+        super().setUp()
 
 
 if __name__ == "__main__":
