@@ -1,10 +1,10 @@
 namespace dav.storage
 
-// RFC 4918 §§9.8.3 and 9.9.2 apply the request headers to members of a
-// recursive COPY or MOVE. Enforce HTTP validators before preparing metadata
+// RFC 4918 §§9.6.1, 9.8.3 and 9.9.2 apply the request headers to members of a
+// recursive DELETE, COPY or MOVE. Enforce HTTP validators before preparing metadata
 // or publishing any part of the tree. DAV If and lock tokens are checked
 // separately according to their resource tags and lock scopes.
-pub fn check_members(s: Store, src: str, request: dav.Request) -> Option<TreeResult> needs { std.sys.Fs } {
+pub fn check_members(s: Store, src: str, request: dav.Request) -> Option<TreeResult> needs { std.sys.Fs, std.sys.Clock } {
     if !request.headers.contains("if-none-match") && !request.headers.contains("if-unmodified-since") &&
         !request.headers.contains("if-match") { return .None }
     let todo = Vec.new<str>()

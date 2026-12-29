@@ -1,6 +1,7 @@
 namespace dav.protocol
 
 // Keep extension method tokens intact. Blood 0.0.26's http.Method excludes DAV.
+pub const MAX_TARGET: u64 = 8192
 pub const MAX_HEAD: u64 = 16384
 pub const MAX_BODY: u64 = 16777216
 pub const MAX_DISK: u64 = 8589934592
@@ -63,7 +64,10 @@ pub fn parse_head(raw: [u8]) -> Head fails { Rejected } {
     if line.len() != 3 || !token(line[0]) || !valid_value(line[1]) || line[2] != "HTTP/1.1" {
         fail Rejected { status: 400 }
     }
-    if !line[1].starts_with("/") && !(line[1] == "*" && line[0] == "OPTIONS") { fail Rejected { status: 400 } }
+    if line[1].len() > MAX_TARGET { fail Rejected { status: 414 } }
+    if line[1].contains("\t") || line[1].contains("#") { fail Rejected { status: 400 } }
+    if !line[1].starts_with("/") && !(line[1] == "*" && line[0] == "OPTIONS") &&
+        !line[1].contains("://") { fail Rejected { status: 400 } }
     let headers = Map.new<str, str>()
     let i: u64 = 1
     while i < lines.len() {
@@ -76,7 +80,7 @@ pub fn parse_head(raw: [u8]) -> Head fails { Rejected } {
         headers.insert(name, value)
         i += 1
     }
-    if (headers.get("host") ?? "").is_empty() { fail Rejected { status: 400 } }
+    if !dav.paths.valid_host(headers.get("host") ?? "") { fail Rejected { status: 400 } }
     let chunked = headers.contains("transfer-encoding")
     if chunked && headers.contains("content-length") { fail Rejected { status: 400 } }
     if chunked && !(headers.get("transfer-encoding") ?? "").eq_ignore_ascii_case("chunked") {

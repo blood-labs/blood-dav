@@ -89,7 +89,7 @@ class BodyContract:
         self.expect(204, "UNLOCK", "/file", **{"Lock-Token": token})
         self.expect(207, "PROPFIND", "/file")
         self.expect(400, "PROPPATCH", "/file")
-        self.expect(405, "UNKNOWN", "/file", b"unknown")
+        self.expect(501, "UNKNOWN", "/file", b"unknown")
 
     def test_content_coding_on_put(self):
         self.expect(201, "PUT", "/file", b"original", **{"Content-Encoding": "Identity"})

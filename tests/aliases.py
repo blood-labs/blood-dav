@@ -63,8 +63,9 @@ class Contract:
         self.expect(201, "MKCOL", "/target")
         self.expect(201, "PUT", "/target/kept", b"old")
         condition = {"If-None-Match": tag}
-        for method in ("COPY", "MOVE"):
-            _, data = self.expect(207, method, "/tree/", Destination="/target/", **condition)
+        for method in ("COPY", "MOVE", "DELETE"):
+            dest = {} if method == "DELETE" else {"Destination": "/target/"}
+            _, data = self.expect(207, method, "/tree/", **dest, **condition)
             rows = ET.fromstring(data).findall(DAV + "response")
             self.assertEqual([(row.findtext(DAV + "href"), row.findtext(DAV + "status"))
                               for row in rows], [(child, "HTTP/1.1 412 Precondition Failed")])

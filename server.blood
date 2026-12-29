@@ -17,7 +17,15 @@ priv fn until(mut conn: Connection, mut buf: std.bytes.Bytes, sep: str, limit: u
     loop {
         let end = std.bytes.find(buf, scan, buf.len(), sep)
         if end < buf.len() && end + sep.len() <= limit { return end }
-        if buf.len() >= limit { fail dav.protocol.Rejected { status: overflow } }
+        if buf.len() >= limit {
+            if overflow == 431 {
+                let first = std.bytes.find_byte(buf, 0, limit, 32u8)
+                if first < limit && std.bytes.find_byte(buf, first + 1, limit, 32u8) - first - 1 > dav.protocol.MAX_TARGET {
+                    fail dav.protocol.Rejected { status: 414 }
+                }
+            }
+            fail dav.protocol.Rejected { status: overflow }
+        }
         if buf.len() >= sep.len() { scan = buf.len() - sep.len() + 1 }
         check_stop(stop)?
         if receive(mut conn, mut buf, limit - buf.len())? == 0 {
@@ -52,6 +60,7 @@ pub fn reason(status: u16) -> str {
         411 => "Length Required",
         412 => "Precondition Failed",
         413 => "Content Too Large",
+        414 => "URI Too Long",
         415 => "Unsupported Media Type",
         416 => "Range Not Satisfiable",
         417 => "Expectation Failed",
@@ -68,17 +77,21 @@ pub fn reason(status: u16) -> str {
     }
 }
 
-priv fn send(mut conn: Connection, reply: dav.Response, close: bool, head: bool)
+@derive(Copy)
+priv enum ReplyTo { Unknown, Head, Options, Other }
+
+priv fn send(mut conn: Connection, reply: dav.Response, close: bool, target: ReplyTo, app: std.sync.Mutex<dav.app.State>)
     needs { std.sys.Poll, std.sys.Net, std.sys.Clock } fails { std.sys.IoError } {
     let now = std.sys.Clock.wall().ns
     let date = dav.dates.format(if now < 0 { 0 } else { (now / 1000000000).to_u64() })
+    let discovery = if target is .Options { app.with { state => dav.app.class_header(state) } } else { "" }
     let no_body = reply.status == 204 || reply.status == 304
     let size = if reply.stream_path.is_empty() { reply.body.len() } else { reply.stream_length }
     let length = if no_body || reply.headers.lower().contains("content-length:") { "" }
         else { "Content-Length: ${size}\r\n" }
     let connection = if close { "Connection: close\r\n" } else { "" }
-    write_bytes(mut conn, "HTTP/1.1 ${reply.status} ${reason(reply.status)}\r\nDate: ${date}\r\n${reply.headers}${length}${connection}\r\n")?
-    if !head && !no_body && !reply.body.is_empty() { write_bytes(mut conn, reply.body)? }
+    write_bytes(mut conn, "HTTP/1.1 ${reply.status} ${reason(reply.status)}\r\nDate: ${date}\r\n${discovery}${reply.headers}${length}${connection}\r\n")?
+    if !(target is .Head) && !no_body && !reply.body.is_empty() { write_bytes(mut conn, reply.body)? }
 }
 
 // Each worker owns a single connection. Only the application transaction is
@@ -90,9 +103,14 @@ priv fn serve(mut conn: Connection, app: std.sync.Mutex<dav.app.State>, stop: st
     while count < REQUESTS && !stop.is_cancelled() {
         if buf.is_empty() && receive(mut conn, mut buf, dav.protocol.MAX_HEAD)? == 0 { return }
         count += 1
-        let close = try { exchange(mut conn, mut buf, app, count == REQUESTS, stop)? } catch {
+        let target = ReplyTo.Unknown
+        let close = try { exchange(mut conn, mut buf, app, count == REQUESTS, stop, mut target)? } catch {
             dav.protocol.Rejected { status } => {
-                send(mut conn, dav.Response { status }, true, false)?
+                if target is .Unknown {
+                    if std.bytes.starts_with(buf, "OPTIONS ") { target = .Options }
+                    if std.bytes.starts_with(buf, "HEAD ") { target = .Head }
+                }
+                send(mut conn, dav.Response { status }, true, target, app)?
                 return
             },
             _ => ?,

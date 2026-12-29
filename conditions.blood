@@ -25,7 +25,7 @@ priv fn matches(value: str, etag: str, exists: bool, weak: bool) -> bool {
 }
 
 /// RFC 9110 section 13.2.2. Call within the same critical section as mutation.
-pub fn check(r: dav.Request, exists: bool, tag: str, modified: u64) -> u16 {
+pub fn check(r: dav.Request, exists: bool, tag: str, modified: u64) -> u16 needs { std.sys.Clock } {
     let read = r.method == "GET" || r.method == "HEAD"
     if r.headers.get_view("if-match") is .Some(list) {
         if !matches(list, tag, exists, false) { return 412 }
@@ -40,7 +40,7 @@ pub fn check(r: dav.Request, exists: bool, tag: str, modified: u64) -> u16 {
     0
 }
 
-pub fn range_allowed(r: dav.Request, entry: dav.Entry) -> bool {
+pub fn range_allowed(r: dav.Request, entry: dav.Entry) -> bool needs { std.sys.Clock } {
     let .Some(v) = r.headers.get_view("if-range") else { return true }
     if v == entry.etag && !v.is_empty() { return true }
     dav.dates.parse(v) is .Some(t) && t == entry.modified
@@ -90,11 +90,13 @@ test "byte ranges include their last byte and clamp suffixes" {
 }
 
 test "date preconditions lose to entity tags" {
-    let r = dav.Request { method: "PUT", target: "/", headers: Map.new<str,str>(), body: [] }
-    r.headers.insert("if-unmodified-since", dav.dates.format(200))
-    assert check(r, true, "\"x\"", 201) == 412
-    r.headers.insert("if-match", "\"x\"")
-    assert check(r, true, "\"x\"", 201) == 0
-    r.headers.insert("if-none-match", "*")
-    assert check(r, true, "\"x\"", 201) == 412
+    provide { std.sys.Host } {
+        let r = dav.Request { method: "PUT", target: "/", headers: Map.new<str,str>(), body: [] }
+        r.headers.insert("if-unmodified-since", dav.dates.format(200))
+        assert check(r, true, "\"x\"", 201) == 412
+        r.headers.insert("if-match", "\"x\"")
+        assert check(r, true, "\"x\"", 201) == 0
+        r.headers.insert("if-none-match", "*")
+        assert check(r, true, "\"x\"", 201) == 412
+    }
 }

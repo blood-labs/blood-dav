@@ -26,6 +26,9 @@ priv fn status(code: u16) -> dav.Response {
 pub fn authorize(mut state: State, mut r: dav.Request) -> Option<dav.Response>
     needs { std.sys.Clock, std.sys.Random } {
     if dav.auth.authorize(mut state.auth, mut r) is .Some(refusal) { return .Some(move refusal) }
+    // Digest authenticates the exact request target before absolute-form
+    // routing selects the effective origin (RFC 9112 section 3.2.2).
+    if !dav.paths.route(mut r) { return .Some(status(400)) }
     if state.blocked { return .Some(status(503)) }
     if state.read_only && r.method == "PUT" { return .Some(status(403)) }
     .None
@@ -51,9 +54,12 @@ priv fn methods(state: State, path: str, existing: Option<dav.Entry>) -> str {
 }
 
 priv fn options(state: State, path: str, existing: Option<dav.Entry>) -> dav.Response {
-    let headers = methods(state, path, existing)
-    if state.experimental_classes && !state.read_only { headers.push("DAV: 1, 2\r\n") }
-    dav.Response { status: 200, headers }
+    dav.Response { status: 200, headers: methods(state, path, existing) }
+}
+
+// Include class discovery on all final OPTIONS responses, even 401 and 415.
+pub fn class_header(state: State) -> str {
+    if state.experimental_classes && !state.read_only { "DAV: 1, 2\r\n" } else { "" }
 }
 
 priv fn disallowed(state: State, path: str, existing: Option<dav.Entry>) -> dav.Response {
@@ -66,7 +72,7 @@ priv fn validators(item: dav.Entry) -> str {
     out
 }
 
-priv fn download(files: dav.storage.Store, props: dav.properties.Store, item: dav.Entry, r: dav.Request) -> dav.Response needs { std.sys.Fs } {
+priv fn download(files: dav.storage.Store, props: dav.properties.Store, item: dav.Entry, r: dav.Request) -> dav.Response needs { std.sys.Fs, std.sys.Clock } {
     let headers = validators(item)
     headers.push(dav.properties.representation_headers(props, item.path))
     headers.push("Accept-Ranges: bytes\r\n")
@@ -218,6 +224,18 @@ priv fn dispatch(mut state: State, request: dav.Request, path: str, existing: Op
     if method == "OPTIONS" { return options(state, path, existing) }
     let read = method == "GET" || method == "HEAD"
     if state.read_only && !read && method != "PROPFIND" { return status(403) }
+    // RFC 9110 section 13.2.1 gives ordinary method errors precedence
+    // over preconditions. A conditional GET cannot turn a 405 into a 304.
+    if (read && existing is .Some(item) && item.dir) || (method == "MKCOL" && existing.is_some()) {
+        return disallowed(state, path, existing)
+    }
+    if !read && method != "PUT" && method != "MKCOL" && method != "DELETE" &&
+        method != "COPY" && method != "MOVE" && method != "PROPFIND" &&
+        method != "PROPPATCH" && method != "LOCK" && method != "UNLOCK" {
+        return status(501)
+    }
+    if existing.is_none() && (read || method == "PROPFIND" || method == "PROPPATCH" ||
+        method == "MOVE" || method == "COPY") { return status(404) }
     let now = std.sys.Clock.now()
     dav.locks.prune(mut state.locks, now)
     let submitted = Vec.new<str>()
@@ -226,11 +244,9 @@ priv fn dispatch(mut state: State, request: dav.Request, path: str, existing: Op
     if existing is .Some(item) {
         let result = dav.conditions.check(request, true, item.etag, item.modified)
         if result != 0 { return dav.Response { status: result, headers: validators(item) } }
-        if read && item.dir { return disallowed(state, path, existing) }
         if read { return download(state.files, state.props, item, request) }
         if method == "PROPFIND" { return discover(state, item, request, now) }
     } else {
-        if read || method == "PROPFIND" || method == "PROPPATCH" { return status(404) }
         let result = dav.conditions.check(request, false, "", 0)
         if result != 0 { return status(result) }
     }
@@ -255,12 +271,14 @@ priv fn dispatch(mut state: State, request: dav.Request, path: str, existing: Op
     }
     if method == "MKCOL" {
         if !request.body.is_empty() { return status(415) }
-        if existing.is_some() { return disallowed(state, path, existing) }
         return status(dav.storage.mkdir(mut state.files, path))
     }
     if method == "DELETE" {
         if existing is .Some(item) && item.dir && !(request.headers.get("depth") ?? "infinity").eq_ignore_ascii_case("infinity") {
             return status(400)
+        }
+        if existing is .Some(dir) && dir.dir && dav.storage.check_members(state.files, path, request) is .Some(failure) {
+            return dav.tree_response(failure.code, failure.member, "")
         }
         let pending = state.props.clone()
         dav.properties.remove(mut pending, path)

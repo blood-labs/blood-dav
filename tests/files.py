@@ -2,6 +2,7 @@
 from digest_client import Digest
 import concurrent.futures
 import http.client
+from email.utils import parsedate_to_datetime
 import socket
 import sys
 import tempfile
@@ -57,6 +58,37 @@ class Contract:
             _, body = self.expect(207, "PROPFIND", "/", Depth=depth)
             hrefs = {item.text for item in ET.fromstring(body).findall("{DAV:}response/{DAV:}href")}
             self.assertEqual(hrefs, expected)
+
+    def test_method_before_preconditions(self):
+        conditional = {"If-None-Match": "*"}
+        for verb in ("GET", "HEAD", "MKCOL"):
+            allow = self.expect(200, "OPTIONS", "/")[0]["Allow"]
+            self.assertEqual(self.expect(405, verb, "/", **conditional)[0]["Allow"], allow)
+        self.expect(501, "UNKNOWN", "/", **conditional)
+        self.expect(404, "GET", "/missing", **{"If-Match": "*"})
+
+    def test_legacy_dates(self):
+        headers, _ = self.expect(201, "PUT", "/timed", b"dated")
+        dt = parsedate_to_datetime(headers["Last-Modified"])
+        for stamp in [dt.strftime("%A, %d-%b-%y %H:%M:%S GMT"), dt.ctime()]:
+            self.expect(304, "GET", "/timed", **{"If-Modified-Since": stamp})
+            self.assertEqual(self.expect(206, "GET", "/timed", Range="bytes=0-0",
+                                         **{"If-Range": stamp})[1], b"d")
+
+    def test_absolute_request_and_authority(self):
+        uri = "http://dav.test:8080/file"
+        self.expect(201, "PUT", uri, b"example", Host="ignored.test")
+        self.assertEqual(self.expect(200, "GET", uri + "?alt=1")[1], b"example")
+        self.expect(201, "COPY", uri, Host="ignored.test", Destination="http://dav.test:8080/copy")
+        self.expect(502, "COPY", uri, Host="ignored.test", Destination="http://ignored.test/foreign")
+        self.expect(207, "PROPFIND", "http://dav.test?ignored", Depth="0")
+        self.expect(200, "OPTIONS", "http://dav.test")
+        for target in ["https://dav.test/file", "http://bad@host/file", "ftp://dav.test/file"]:
+            self.expect(400, "GET", target)
+        for host in ["not a host", "user@site", "[:::", "site:port"]:
+            self.expect(400, "GET", "/file", Host=host)
+        self.expect(414, "GET", "/" + "a" * 8192)
+        self.expect(431, "GET", "/file", Large="a" * 16384)
 
     def test_collections(self):
         self.expect(409, "PUT", "/dir/file", b"x")

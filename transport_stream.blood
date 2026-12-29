@@ -36,18 +36,19 @@ priv fn stream(mut conn: Connection, file: std.os.Fd, offset: u64, size: u64, st
     }
 }
 
-priv fn exchange(mut conn: Connection, mut buf: std.bytes.Bytes, app: std.sync.Mutex<dav.app.State>, last: bool, stop: std.tasks.CancelToken)
+priv fn exchange(mut conn: Connection, mut buf: std.bytes.Bytes, app: std.sync.Mutex<dav.app.State>, last: bool, stop: std.tasks.CancelToken, mut target: ReplyTo)
     -> bool needs { std.sys.Poll, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks }
     fails { std.sys.IoError, dav.protocol.Rejected } {
     let head = read(mut conn, mut buf, stop)?
     let close = head.close || last
-    let is_head = head.request.method == "HEAD"
+    target = if head.request.method == "OPTIONS" { .Options }
+        else if head.request.method == "HEAD" { .Head } else { .Other }
     let is_put = head.request.method == "PUT"
     let (denial, root) = app.with { mut state =>
         (dav.app.authorize(mut state, mut head.request), state.files.root.clone())
     }
     if denial is .Some(refusal) {
-        send(mut conn, refusal, true, is_head)?
+        send(mut conn, refusal, true, target, app)?
         return true
     }
     let path = if is_put && !root.is_empty() && (head.chunked || head.length > 1048576) {
@@ -71,7 +72,7 @@ priv fn exchange(mut conn: Connection, mut buf: std.bytes.Bytes, app: std.sync.M
     }
     let (reply, source) = move prepared
     defer { if move source is .Some(file) { std.sys.Fs.close_quiet(move file) } }
-    send(mut conn, reply, close, is_head)?
+    send(mut conn, reply, close, target, app)?
     if source is .Some(file) { stream(mut conn, file, reply.stream_offset, reply.stream_length, stop)? }
     close
 }
