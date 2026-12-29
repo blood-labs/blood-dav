@@ -1,5 +1,9 @@
 # WebDAV fixtures on a Linux runner
 
+The hosted job records the [runner](runner.py) separately in `runner.json` before timing. The model comes from the guest CPU description, the logical CPU count from process affinity, RAM from Linux MemTotal and the filesystem from the directory holding the fixtures. These values describe one job. Host hardware and performance can vary between jobs. Earlier reports include architecture, CPU count, kernel and runner image only.
+
+Use `python3 benchmarks/ci_table.py --columns build/ci.json` for the comparison layout in the Actions summary. Omit `--columns` to regenerate the archive layout. Both formats verify the samples with the same driver.
+
 Use Python 3.10+ on an unprivileged Linux runner with pidfds, a writable workspace and a release build. The driver uses Python's standard library. Pass absolute paths for a privately extracted [Ubuntu Apache package](https://packages.ubuntu.com/noble/apache2-bin) and [rclone](https://packages.ubuntu.com/noble/rclone). If needed, point `LD_LIBRARY_PATH` at their matching architecture-specific library directory.
 
 ```sh

@@ -10,6 +10,7 @@ name: WebDAV benchmark
       - .github/workflows/benchmarks.yml
       - benchmarks/ci.py
       - benchmarks/ci_table.py
+      - benchmarks/runner.py
 
 permissions:
   contents: read
@@ -50,11 +51,20 @@ jobs:
           mkdir toolchain
           tar -xzf "$archive" -C toolchain
           echo "$RUNNER_TEMP/toolchain" >> "$GITHUB_PATH"
-      - name: Build the release and check its dependencies
+      - name: Fetch the locked packages
         run: |
-          blood --version
-          make release
+          blood --version | grep '^blood 0\.0\.26 '
+          blood pkg fetch
+          git diff --exit-code HEAD -- package.blood package.lock
+      - name: Build the release offline and check its dependencies
+        env:
+          BLOOD_OFFLINE: '1'
+        run: |
+          make BLOOD='blood --frozen' release
+          git diff --exit-code HEAD -- package.blood package.lock
           ldd ./build/blood-dav
+      - name: Record the hardware visible to the benchmark
+        run: python3 benchmarks/runner.py "${{ matrix.runner }}" build/runner.json >> "$GITHUB_STEP_SUMMARY"
       - name: Extract Ubuntu reference servers without installing services
         run: |
           set -euo pipefail
@@ -79,12 +89,14 @@ jobs:
             --rclone "$tools/usr/bin/rclone" --apache "$tools/usr/sbin/apache2" \
             --modules "$tools/usr/lib/apache2/modules" --apache-mpm prefork --cycles 36 --output build/ci.json
           echo '### Disk, anonymous HTTP, Apache prefork -X, medians unless marked p95' >> "$GITHUB_STEP_SUMMARY"
-          python3 benchmarks/ci_table.py build/ci.json >> "$GITHUB_STEP_SUMMARY"
+          python3 benchmarks/ci_table.py --columns build/ci.json >> "$GITHUB_STEP_SUMMARY"
       - name: Keep all trials, including unsuccessful ones
         if: always() && hashFiles('build/ci.json') != ''
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ci-${{ matrix.arch }}
-          path: build/ci.json
+          path: |
+            build/ci.json
+            build/runner.json
           if-no-files-found: error
           retention-days: 14
