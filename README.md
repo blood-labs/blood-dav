@@ -64,14 +64,14 @@ The [M4 tests](benchmarks/parity/README.md) used anonymous HTTP and writable fol
 
 ✅ Passed · ❌ Failed · ➖ Blocked by an earlier step · [Peers sorted by GitHub stars](docs/comparison.md#column-order)
 
-| Operation | 🩸 **blood-dav** | [rclone](https://github.com/rclone/rclone) | [nginx](https://github.com/nginx/nginx) | [dufs](https://github.com/sigoden/dufs) | [hacdias/webdav](https://github.com/hacdias/webdav) | [Apache](https://github.com/apache/httpd) | [WsgiDAV](https://github.com/mar10/wsgidav) |
+| Operation | 🩸**blood-dav** | [rclone](https://github.com/rclone/rclone) | [nginx](https://github.com/nginx/nginx) | [dufs](https://github.com/sigoden/dufs) | [hacdias/webdav](https://github.com/hacdias/webdav) | [Apache](https://github.com/apache/httpd) | [WsgiDAV](https://github.com/mar10/wsgidav) |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| Create folder `MKCOL` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| List folder `PROPFIND` | ✅ | ✅ | ❌ | ✅ | ✅ | ✅ | ✅ |
+| New folder `MKCOL` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| List files `PROPFIND` | ✅ | ✅ | ❌ | ✅ | ✅ | ✅ | ✅ |
 | `PUT` and `GET` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | `COPY` and `MOVE` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | `DELETE` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Custom property `PROPPATCH` | ✅ | ❌ | ❌ | ❌ | ❌ | ✅ | ❌¹ |
+| Property `PROPPATCH` | ✅ | ❌ | ❌ | ❌ | ❌ | ✅ | ❌¹ |
 | Exclusive `LOCK` | ✅ | ✅ | ❌ | ❌ | ✅ | ✅ | ✅ |
 | Two shared locks | ✅ | ❌ | ❌ | ❌ | ❌ | ✅ | ✅ |
 | `UNLOCK` → `PUT` | ✅ | ✅ | ➖ | ➖ | ✅ | ✅ | ✅ |
