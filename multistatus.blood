@@ -1,0 +1,23 @@
+namespace dav
+
+priv fn failed_resource(path: str, code: u16) -> str {
+    let href = dav.paths.encode(path)
+    let reason = dav.server.reason(code)
+    "<D:response><D:href>${href}</D:href><D:status>HTTP/1.1 ${code} ${reason}</D:status></D:response>"
+}
+
+// A top-level failure keeps its HTTP status. Child errors report the failing
+// DAV URI only. For a failed deep LOCK, RFC 4918 §9.10.3 also recommends a
+// 424 for the requested collection. COPY, MOVE and DELETE omit dependants.
+pub fn tree_response(code: u16, member: str, dependency: str) -> Response {
+    if member.is_empty() { return Response { status: code } }
+    let xml = "<D:multistatus xmlns:D=\"DAV:\">"
+    xml.push(failed_resource(member, code))
+    if !dependency.is_empty() { xml.push(failed_resource(dependency, 424)) }
+    xml.push("</D:multistatus>")
+    Response {
+        status: 207,
+        headers: "Content-Type: application/xml; charset=utf-8\r\n",
+        body: std.bytes.of_str(xml),
+    }
+}

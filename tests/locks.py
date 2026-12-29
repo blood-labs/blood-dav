@@ -47,6 +47,40 @@ class Locks(Server):
                     If=f"</doc> (Not <DAV:no-lock>) </x> ({token})")
         self.assertEqual(self.expect(200, "GET", "/doc")[1], b"third")
 
+    def test_descendant_conflicts_report_paths_without_changing_the_trees(self):
+        child = "/locked/file%20%26%20notes"
+        self.expect(201, "MKCOL", "/locked")
+        self.expect(201, "PUT", child, b"locked")
+        token = self.lock(child)
+        self.expect(201, "MKCOL", "/source")
+        self.expect(201, "PUT", "/source/a", b"untouched")
+        for method, path, destination in (("COPY", "/source", "/locked"),
+                                          ("MOVE", "/source", "/locked"),
+                                          ("MOVE", "/locked", "/source"),
+                                          ("LOCK", "/locked", None)):
+            with self.subTest(method=method, path=path):
+                if method == "LOCK":
+                    headers, data = self.expect(207, method, path, EXCLUSIVE, Depth="infinity")
+                    self.assertNotIn("Lock-Token", headers)
+                else:
+                    headers, data = self.expect(207, method, path, Destination=destination)
+                self.assertEqual(headers.get_content_type(), "application/xml")
+                tree = ET.fromstring(data)
+                self.assertEqual(tree.tag, DAV + "multistatus")
+                statuses = [(node.findtext(DAV + "href"), node.findtext(DAV + "status"))
+                            for node in tree.findall(DAV + "response")]
+                expected = [(child, "HTTP/1.1 423 Locked")]
+                if method == "LOCK":
+                    expected.append((path, "HTTP/1.1 424 Failed Dependency"))
+                self.assertCountEqual(statuses, expected)
+                self.assertEqual(self.expect(200, "GET", child)[1], b"locked")
+                self.assertEqual(self.expect(200, "GET", "/source/a")[1], b"untouched")
+        self.expect(201, "PUT", "/locked/sibling", b"still unlocked")
+        self.expect(423, "PUT", child, b"still locked")
+        self.expect(204, "UNLOCK", child, **{"Lock-Token": token})
+        self.expect(204, "MOVE", "/source", Destination="/locked")
+        self.assertEqual(self.expect(200, "GET", "/locked/a")[1], b"untouched")
+
     def test_create_and_shared_locks(self):
         first = self.lock("/draft", shared=True, code=201)
         second = self.lock("/draft", shared=True)

@@ -271,18 +271,35 @@ priv fn erase(mut s: Store, path: str) {
     }
 }
 
-pub fn remove(mut s: Store, path: str) -> u16 needs { std.sys.Fs } {
-    if !allowed(path) || path == "/" { return 403 }
-    let .Some(k) = kind(s, path) else { return 404 }
-    if k != .File && k != .Dir { return 403 }
+// code describes the storage result, independent of HTTP multistatus framing.
+// member is a decoded DAV path and is empty for top-level failures.
+pub struct TreeResult {
+    pub code: u16,
+    pub member: str = "",
+    pub uncertain: bool = false,
+}
+
+priv fn member(e: std.sys.IoError, physical: str, path: str) -> str {
+    if e.path == physical || !under(e.path, physical) { return "" }
+    let suffix = e.path[physical.len()..]
+    "${path}${suffix}"
+}
+
+pub fn remove(mut s: Store, path: str) -> TreeResult needs { std.sys.Fs } {
+    if !allowed(path) || path == "/" { return TreeResult { code: 403 } }
+    let .Some(k) = kind(s, path) else { return TreeResult { code: 404 } }
+    if k != .File && k != .Dir { return TreeResult { code: 403 } }
     if s.root.is_empty() {
         erase(mut s, path)
     } else if k == .File {
-        if (try std.sys.Fs.remove(local(s, path))) is .Err(e) { return status(e) }
+        if (try std.sys.Fs.remove(local(s, path))) is .Err(e) { return TreeResult { code: status(e) } }
     } else {
-        if (try retire(s.root, local(s, path))) is .Err(e) { return status(e) }
+        let dir = local(s, path)
+        if (try retire(s.root, dir)) is .Err(e) {
+            return TreeResult { code: status(e), member: member(e, dir, path) }
+        }
     }
-    204
+    TreeResult { code: 204 }
 }
 
 // Reject overlapping source and destination trees. The physical check catches
@@ -312,7 +329,10 @@ priv fn walk_tree(src: str, dst: str, shallow: bool) needs { std.sys.Fs } fails 
         let target = "${dst}${suffix}"
         let item = std.sys.Fs.stat(origin)?
         if item.kind is .File {
-            if !dst.is_empty() { let _ = std.sys.Fs.copy_file(origin, target)? }
+            if !dst.is_empty() && (try std.sys.Fs.copy_file(origin, target)) is .Err(e) {
+                if e.path == origin { fail e }
+                fail std.sys.IoError { kind: e.kind, path: target }
+            }
         } else if item.kind is .Dir {
             if !dst.is_empty() { std.sys.Fs.create_dir_mode(target, 448)? }
             if !shallow {
@@ -346,8 +366,8 @@ priv fn retire(root: str, path: str) needs { std.sys.Fs } fails { std.sys.IoErro
     std.sys.Fs.rename(path, std.path.join(slot, "tree"))?
 }
 
-priv fn copy_disk(root: str, src: str, dst: str, is_move: bool, replace: bool, shallow: bool)
-    needs { std.sys.Fs } fails { std.sys.IoError } {
+priv fn copy_disk(root: str, src: str, dst: str, is_move: bool, replace: bool, shallow: bool,
+    mut result: TreeResult) needs { std.sys.Fs } fails { std.sys.IoError } {
     let target_dir = replace && (std.sys.Fs.stat(dst)?.kind is .Dir)
     if target_dir { walk_tree(dst, "", false)? }
     if is_move {
@@ -366,11 +386,18 @@ priv fn copy_disk(root: str, src: str, dst: str, is_move: bool, replace: bool, s
         // previous destination. Never remove any public children in-place.
         std.sys.Fs.exchange(src, dst)?
         if (try std.sys.Fs.rename(src, temp)) is .Err(e) {
-            std.sys.Fs.exchange(src, dst)?
+            if (try std.sys.Fs.exchange(src, dst)).is_err() { result.uncertain = true }
             fail e
         }
     } else {
-        walk_tree(src, temp, shallow)?
+        if (try walk_tree(src, temp, shallow)) is .Err(e) {
+            // Only a public DAV destination may appear in an error response.
+            if under(e.path, temp) {
+                let suffix = e.path[temp.len()..]
+                fail std.sys.IoError { kind: e.kind, path: "${dst}${suffix}" }
+            }
+            fail e
+        }
         if replace { std.sys.Fs.exchange(temp, dst)? }
         else { std.sys.Fs.rename(temp, dst)? }
     }
@@ -387,28 +414,33 @@ priv fn copy_memory(mut s: Store, src: str, dst: str, is_move: bool, replace: bo
     }
 }
 
-pub fn copy(mut s: Store, src: str, dst: str, is_move: bool, overwrite: bool, shallow: bool) -> u16
+pub fn copy(mut s: Store, src: str, dst: str, is_move: bool, overwrite: bool, shallow: bool) -> TreeResult
     needs { std.sys.Fs } {
-    if !allowed(src) || !allowed(dst) || src == "/" || dst == "/" { return 403 }
-    let .Some(k) = kind(s, src) else { return 404 }
-    if k != .File && k != .Dir { return 403 }
-    if under(src, dst) || under(dst, src) { return 403 }
-    if is_move && shallow { return 400 }
+    if !allowed(src) || !allowed(dst) || src == "/" || dst == "/" { return TreeResult { code: 403 } }
+    let .Some(k) = kind(s, src) else { return TreeResult { code: 404 } }
+    if k != .File && k != .Dir { return TreeResult { code: 403 } }
+    if under(src, dst) || under(dst, src) { return TreeResult { code: 403 } }
+    if is_move && shallow { return TreeResult { code: 400 } }
     let dest_parent = parent(dst)
-    if !(kind(s, dest_parent) is .Some(.Dir)) { return 409 }
+    if !(kind(s, dest_parent) is .Some(.Dir)) { return TreeResult { code: 409 } }
     let existing = kind(s, dst)
     let replace = existing.is_some()
-    if replace && !overwrite { return 412 }
-    if existing is .Some(d) && d != .File && d != .Dir { return 403 }
+    if replace && !overwrite { return TreeResult { code: 412 } }
+    if existing is .Some(d) && d != .File && d != .Dir { return TreeResult { code: 403 } }
     if s.root.is_empty() {
         copy_memory(mut s, src, dst, is_move, replace, shallow)
     } else {
-        if contains_disk(s, src, dest_parent) || (replace && contains_disk(s, dst, src)) { return 403 }
-        if (try copy_disk(s.root, local(s, src), local(s, dst), is_move, replace, shallow)) is .Err(e) {
-            return status(e)
+        if contains_disk(s, src, dest_parent) || (replace && contains_disk(s, dst, src)) { return TreeResult { code: 403 } }
+        let origin = local(s, src)
+        let target = local(s, dst)
+        let result = TreeResult { code: 500 }
+        if (try copy_disk(s.root, origin, target, is_move, replace, shallow, mut result)) is .Err(e) {
+            result.code = status(e)
+            result.member = if under(e.path, origin) { member(e, origin, src) } else { member(e, target, dst) }
+            return result
         }
     }
-    if replace { 204 } else { 201 }
+    TreeResult { code: if replace { 204 } else { 201 } }
 }
 
 // The HTTP layer opens this path under the store mutex with

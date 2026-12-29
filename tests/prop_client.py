@@ -157,6 +157,43 @@ class Properties(unittest.TestCase):
                     code, value = self.properties(tree, "/epoch")[D + "getlastmodified"]
                     self.assertEqual((code, value.text), (200, modified))
 
+    def test_rejected_tree_operations_preserve_data_and_properties(self):
+        with tempfile.TemporaryDirectory() as root:
+            blocked = Path(root, "blocked")
+            blocked.mkdir()
+            (blocked / "snow & 雪").symlink_to("child")
+            member = "/blocked/snow%20%26%20%E9%9B%AA"
+            snapshot = Path(root, ".blood-dav", "properties.v1")
+            with serve(root) as port:
+                self.request(port, "MKCOL", 201, path="/other")
+                self.request(port, "PUT", 201, "one", "/blocked/child")
+                self.request(port, "PUT", 201, "two", "/other/file")
+                for path in ("/blocked/child", "/other/file"):
+                    self.request(port, "PROPPATCH", 207, SET, path)
+                before = snapshot.read_bytes()
+                for method, src, target in (("COPY", "/blocked", "/other"),
+                                            ("MOVE", "/blocked", "/other"),
+                                            ("COPY", "/other", "/blocked"),
+                                            ("MOVE", "/other", "/blocked"),
+                                            ("DELETE", "/blocked", None)):
+                    with self.subTest(method=method, src=src):
+                        headers = {"Destination": target} if target else {}
+                        tree = self.request(port, method, 207, path=src, **headers)
+                        responses = tree.findall(D + "response")
+                        self.assertEqual(len(responses), 1)
+                        self.assertEqual(responses[0].findtext(D + "href"), member)
+                        self.assertEqual(responses[0].findtext(D + "status"), "HTTP/1.1 403 Forbidden")
+                        self.assertEqual(snapshot.read_bytes(), before)
+                        self.assertFalse(snapshot.with_name("properties.pending").exists())
+                        self.assertFalse(any(snapshot.parent.glob("tree-*")))
+                        self.verify(port, "/blocked/child")
+                        self.verify(port, "/other/file")
+                        self.assertEqual(self.request(port, "GET", 200, path="/blocked/child"), b"one")
+                        self.assertEqual(self.request(port, "GET", 200, path="/other/file"), b"two")
+            with serve(root) as port:
+                self.verify(port, "/blocked/child")
+                self.verify(port, "/other/file")
+
     def test_disk_restart(self):
         with tempfile.TemporaryDirectory() as root:
             with serve(root) as port:

@@ -34,7 +34,7 @@ priv fn read(fd: std.os.Fd, mut buf: std.bytes.Bytes, stop: std.tasks.CancelToke
     head
 }
 
-priv fn reason(status: u16) -> str {
+pub fn reason(status: u16) -> str {
     match status {
         200 => "OK",
         201 => "Created",
