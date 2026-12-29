@@ -23,6 +23,12 @@ Start the copy on loopback. Use PROPFIND to verify the source, destination and d
 
 ## Collection staging and cleanup
 
-Disk COPY builds a candidate under a private `.blood-dav/tree-*/tree` path. A directory DELETE retires the collection there by rename. An overwrite MOVE involving a collection swaps the source and destination, then renames the old destination into the private slot. A failure to retire after the swap triggers a reverse swap. These operations require a single filesystem with rename support across the served root and atomic exchange for replacement.
+Disk COPY builds a candidate under a private `.blood-dav/tree-*/tree` path. A directory DELETE retires the collection there by rename. An overwrite MOVE swaps the source and destination, then retires the old destination by unlinking the old file or renaming the old directory into a private slot. A failure to retire after the swap triggers a reverse swap. These operations require a single filesystem with rename support across the served root and atomic exchange for replacement.
 
 The server removes the slot after the operation. Cleanup failures or interruption may leave private files taking up space. A completed publication still succeeds when only private cleanup fails. With the server stopped, back up the whole root, review the public paths and any property journal as above, and remove confirmed obsolete slots. Never discard an unreviewed slot on startup. An interruption between the MOVE swap and retirement can leave both paths present with their contents exchanged.
+
+## Last-Modified during publication
+
+A URL gets its incoming representation’s publication time on COPY and MOVE, including collection members. On disk the server updates modification times on the private copy or the renamed files. MOVE rejects a multiply linked source file to avoid changing the timestamp at another name. A failed timestamp update triggers restoration of earlier timestamps and names. Even a successful rollback can change inode status times, requiring a property journal review.
+
+Timestamp precision for HTTP dates is one second. Use ETags to distinguish edits in the same second. The server assumes a stable system clock and ordinary filesystem timestamps. It keeps no history of future timestamps assigned by outside tools. An interruption during a MOVE can leave a mixture of old and new timestamps requiring manual review along with the data.

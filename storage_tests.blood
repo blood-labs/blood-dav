@@ -194,3 +194,41 @@ test "streamed files exceed the buffered cap and refresh their digest after same
         assert read(s, "/large")? == std.bytes.of_str("replacement")
     }
 }
+
+test "memory COPY and MOVE refresh old timestamps including descendants" {
+    provide { std.sys.Host } {
+        let s = open("")?
+        s.nodes.insert("/old", Node { dir: true, modified: 1 })
+        s.nodes.insert("/old/file", Node { dir: false, modified: 1 })
+        s.nodes.insert("/other", Node { dir: false, modified: 2 })
+        let before = seconds(std.sys.Clock.wall())
+        assert copy(mut s, "/old", "/target", false, true, false).code == 201
+        assert stat(s, "/target/file") is .Some(a) && a.modified >= before
+        assert stat(s, "/old/file") is .Some(b) && b.modified == 1
+        assert copy(mut s, "/old", "/target", true, true, false).code == 204
+        assert stat(s, "/target/file") is .Some(c) && c.modified >= before
+        assert stat(s, "/other") is .Some(d) && d.modified == 2
+    }
+}
+
+test "failed MOVE timestamp assignment rolls back names and prior timestamps" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("dav-move-")?
+        defer { temp.close() ?? () }
+        let s = open(temp.path())?
+        assert put(mut s, "/from", "first") == 201
+        assert put(mut s, "/to", "second") == 201
+        let src = temp.join("from")?
+        let dst = temp.join("to")?
+        std.sys.Fs.set_times_nofollow(src, .Omit, .At { value: std.time.Timestamp { ns: 1000000000 } })?
+        let stamps = walk_tree(src, .Move { target: dst.clone() })?
+        // Inject a failed timestamp write after the first successful update.
+        stamps.push(Stamp { path: temp.join("missing")?, before: std.time.Timestamp { ns: 0 } })
+        let result = TreeResult { code: 500 }
+        assert (try move_disk(src, dst, true, "", stamps, mut result)).is_err()
+        assert !result.uncertain
+        assert stat(s, "/from") is .Some(a) && a.modified == 1
+        assert read(s, "/from")? == std.bytes.of_str("first")
+        assert read(s, "/to")? == std.bytes.of_str("second")
+    }
+}

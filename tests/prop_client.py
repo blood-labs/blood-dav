@@ -113,6 +113,49 @@ class Properties(unittest.TestCase):
         with serve("--memory") as port:
             self.request(port, "PROPFIND", 404, QUERY, Depth="0")
 
+    def test_replacement_timestamps_follow_destination_urls(self):
+        named = '<propfind xmlns="DAV:"><prop><getlastmodified/></prop></propfind>'
+        earlier = "Sat, 01 Jan 2000 00:00:00 GMT"
+        with tempfile.TemporaryDirectory() as root:
+            for name, value, when in (("source", "incoming", 1), ("target", "old", 946684800),
+                                      ("single", "old", 946684800), ("file", "incoming", 1),
+                                      ("copy", "old", 946684800), ("unrelated", "epoch", 0)):
+                directory = Path(root, name)
+                directory.mkdir()
+                file = directory / "file"
+                file.write_text(value)
+                os.utime(file, (when, when))
+            with serve(root) as port:
+                self.request(port, "COPY", 204, path="/source/file", Destination="/copy/file")
+                self.request(port, "GET", 304, path="/source/file", **{"If-Modified-Since": earlier})
+                self.request(port, "MOVE", 204, path="/source", Destination="/target")
+                self.request(port, "PUT", 201, "another", path="/unrelated/sibling")
+                self.request(port, "MOVE", 204, path="/file/file", Destination="/single/file")
+                self.request(port, "MOVE", 201, path="/unrelated/sibling", Destination="/unrelated/new")
+            with serve(root) as port:
+                for path in ("/target/file", "/single/file", "/copy/file"):
+                    data = self.request(port, "GET", 200, path=path, **{"If-Modified-Since": earlier})
+                    self.assertEqual(data, b"incoming")
+                    tree = self.request(port, "PROPFIND", 207, named, path, Depth="0")
+                    code, value = self.properties(tree, path)[D + "getlastmodified"]
+                    self.assertEqual(code, 200)
+                    self.assertEqual(self.request(port, "GET", 304, path=path,
+                                                  **{"If-Modified-Since": value.text}), b"")
+                self.assertEqual(Path(root, "unrelated", "file").stat().st_mtime, 0)
+
+    def test_hard_links_keep_their_other_names_unchanged(self):
+        with tempfile.TemporaryDirectory() as root:
+            original = Path(root, "original")
+            original.write_text("shared")
+            os.utime(original, (1, 1))
+            os.link(original, Path(root, "link"))
+            with serve(root) as port:
+                self.request(port, "MOVE", 403, path="/link", Destination="/other")
+                self.request(port, "COPY", 201, path="/link", Destination="/other")
+                for path in ("/link", "/original", "/other"):
+                    self.assertEqual(self.request(port, "GET", 200, path=path), b"shared")
+                self.assertEqual(original.stat().st_mtime, 1)
+
     def test_disk_publication_failure_blocks_until_recovery(self):
         with tempfile.TemporaryDirectory() as root:
             metadata = Path(root) / ".blood-dav"

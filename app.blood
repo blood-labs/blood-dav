@@ -119,7 +119,7 @@ priv fn patch(mut state: State, entry: dav.Entry, request: dav.Request) -> dav.R
     reply
 }
 
-priv fn relocate(mut state: State, path: str, r: dav.Request, submitted: Vec<str>) -> dav.Response needs { std.sys.Fs } {
+priv fn relocate(mut state: State, path: str, r: dav.Request, submitted: Vec<str>) -> dav.Response needs { std.sys.Fs, std.sys.Clock } {
     let .Some(dest) = r.headers.get_view("destination") else { return status(400) }
     let host = r.headers.get("host") ?? ""
     let .Some(dst) = dav.paths.local(dest, host) else { return status(502) }
