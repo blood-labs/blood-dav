@@ -61,27 +61,30 @@ For disk storage, replace `--memory` with a dedicated test folder you’ve creat
 
 ## WebDAV feature comparison
 
-All seven servers transferred files. **Blood-dav and Apache** passed all 19 trials, including saving a custom property and reading it back.
+All seven servers [handle file uploads, downloads, copies and moves](benchmarks/parity/README.md#capability-matrix). **Blood-dav v0.1.0 has no web interface or per-user folder permissions.**
 
-The [M4 tests](benchmarks/parity/README.md) used anonymous HTTP and writable folders on disk. Results apply to [these configurations](docs/comparison.md#measured-behavior), including blood-dav `3299ba8` and nginx with its stock DAV module.
+Choose **dufs** for drag-and-drop uploads, **hacdias/webdav** for separate user folders or **rclone** for cloud storage.
 
-✅ Passed · ❌ Failed · ➖ Blocked by an earlier step · [Peers sorted by GitHub stars](docs/comparison.md#column-order)
+✅ Available, including bundled options · ❌ No built-in support · **Helper** requires an external program
 
-| Operation | 🩸**blood-dav** | [rclone](https://github.com/rclone/rclone) | [nginx](https://github.com/nginx/nginx) | [dufs](https://github.com/sigoden/dufs) | [hacdias/webdav](https://github.com/hacdias/webdav) | [Apache](https://github.com/apache/httpd) | [WsgiDAV](https://github.com/mar10/wsgidav) |
+| Feature | 🩸**blood-dav** | [rclone](https://github.com/rclone/rclone) | [nginx](https://github.com/nginx/nginx) | [dufs](https://github.com/sigoden/dufs) | [hacdias/webdav](https://github.com/hacdias/webdav) | [Apache](https://github.com/apache/httpd) | [WsgiDAV](https://github.com/mar10/wsgidav) |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| New folder `MKCOL` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| List files `PROPFIND` | ✅ | ✅ | ❌ | ✅ | ✅ | ✅ | ✅ |
-| `PUT` and `GET` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| `COPY` and `MOVE` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| `DELETE` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Property `PROPPATCH` | ✅ | ❌ | ❌ | ❌ | ❌ | ✅ | ❌¹ |
-| Exclusive `LOCK` | ✅ | ✅ | ❌ | ❌ | ✅ | ✅ | ✅ |
-| Two shared locks | ✅ | ❌ | ❌ | ❌ | ❌ | ✅ | ✅ |
-| `UNLOCK` → `PUT` | ✅ | ✅ | ➖ | ➖ | ✅ | ✅ | ✅ |
+| Browser file list | ❌ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Web upload form | ❌ | ❌ | ❌ | ✅ | ❌ | ❌ | ❌ |
+| Folder ZIPs | ❌ | ✅ | ❌ | ✅ | ❌ | ❌ | ❌ |
+| LAN access | ❌¹ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Folder permissions | ❌ | [Helper](docs/comparison.md#rclone) | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Partial uploads | ❌ | ❌ | ❌ | ✅ | ✅ | ✅ | ❌ |
+| S3 storage | ❌ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
+| In-memory files | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
+| File locking | ✅ | ✅ | ❌ | ❌ | ✅ | ✅ | ✅ |
+| Locks on disk | ❌ | ❌ | ❌ | ❌ | ❌ | ✅ | ✅ |
+| Custom properties | ✅ | ❌ | ❌ | ❌ | ❌ | ✅ | ✅ |
+| Request logs | ❌ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 
-¹ WsgiDAV ran with its [optional property manager](https://github.com/mar10/wsgidav/blob/v4.4.1/sample_wsgidav.yaml#L255-L266) disabled. The `PROPPATCH` check required `PROPFIND` to return the saved value.
+¹ **v0.1.0** is local only. The [source build](docs/authentication.md#choose-a-listener) adds private IPv4 access with HTTPS and authentication, plus [CORS for web apps](docs/authentication.md#browser-access-with-cors).
 
-[M4 responses](benchmarks/parity/m4-3299ba8.jsonl) · [v0.1.0 retest](benchmarks/parity/m1-v0.1.0.jsonl) · [Locks, conditional writes and ranges](benchmarks/parity/README.md#what-the-checks-establish) · [Deployment options](docs/comparison.md#documented-deployment-options)
+[Versions and sources](docs/comparison.md) · [Peers by GitHub stars](docs/comparison.md#column-order) · [WebDAV tests](benchmarks/parity/README.md) · [Client results](docs/clients.md)
 
 ## GitHub Actions benchmark
 
