@@ -83,7 +83,10 @@ pub fn valid_host(raw: str) -> bool {
 // This is an origin server. Absolute-form selects the same local store and
 // supplies the authority for DAV references. Never relay to another host.
 pub fn route(mut r: dav.Request) -> bool {
-    if r.target.starts_with("/") || r.target == "*" { return true }
+    if r.target == "*" { return r.method == "OPTIONS" }
+    // Origin-form permits repeated slashes. The first '?' starts the query
+    // and subsequent '?' characters are valid within it (RFC 9112 §3.2).
+    if r.target.starts_with("/") { return valid_component(r.target, true) }
     let .Ok(split) = try r.target.find("://") else { return false }
     let scheme = if r.secure { "https" } else { "http" }
     if !r.target[..split].eq_ignore_ascii_case(scheme) { return false }
@@ -92,6 +95,7 @@ pub fn route(mut r: dav.Request) -> bool {
     if authority(rest[..end], r.secure).is_none() { return false }
     let host = rest[..end].clone()
     let path = if end == rest.len() || rest.byte(end) == 63 { "/${rest[end..]}" } else { rest[end..].clone() }
+    if !valid_component(path, true) { return false }
     r.headers.insert("host", move host)
     r.target = move path
     true
