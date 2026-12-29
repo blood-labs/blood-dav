@@ -210,6 +210,39 @@ class Locks(Server):
         child = self.lock("/parent/group/new", shared=True)
         self.expect(204, "DELETE", "/parent", If=f"{field} </parent/group/new> ({child})")
 
+    def test_copy_move_and_delete_lock_lifecycle(self):
+        def discovered(path):
+            _, data = self.expect(207, "PROPFIND", path, Depth="0")
+            return [f"<{e.text}>" for e in ET.fromstring(data).findall(f".//{DAV}locktoken/{DAV}href")]
+
+        self.expect(201, "MKCOL", "/dst")
+        self.expect(201, "MKCOL", "/next")
+        self.expect(201, "PUT", "/file", b"source")
+        source = self.lock("/file")
+        dest = self.lock("/dst", "infinity")
+        other = self.lock("/next", "infinity")
+        # A copy reads its locked source and inherits the destination collection's lock.
+        self.expect(423, "COPY", "/file", Destination="/dst/copy")
+        self.expect(201, "COPY", "/file", Destination="/dst/copy", If=f"</dst/> ({dest})")
+        self.assertEqual(discovered("/dst/copy"), [dest])
+        self.assertEqual(discovered("/file"), [source])
+        # A move changes both sides. The source lock never follows the resource.
+        for field in (f"({source})", f"</dst/> ({dest})"):
+            self.expect(423, "MOVE", "/file", Destination="/dst/moved", If=field)
+        self.expect(201, "MOVE", "/file", Destination="/dst/moved",
+                    If=f"</file> ({source}) </dst/> ({dest})")
+        self.assertEqual(discovered("/dst/moved"), [dest])
+        self.expect(201, "PUT", "/file", b"recreated")
+        self.assertEqual(discovered("/file"), [])
+        self.expect(201, "MOVE", "/dst/moved", Destination="/next/file",
+                    If=f"</dst/> ({dest}) </next/> ({other})")
+        self.assertEqual(discovered("/next/file"), [other])
+        self.expect(201, "MOVE", "/next/file", Destination="/free", If=f"({other})")
+        self.assertEqual(discovered("/free"), [])
+        self.expect(204, "DELETE", "/dst", If=f"({dest})")
+        self.expect(201, "MKCOL", "/dst")
+        self.assertEqual(discovered("/dst/"), [])
+
     def test_create_and_shared_locks(self):
         first = self.lock("/draft", shared=True, code=201)
         second = self.lock("/draft", shared=True)
