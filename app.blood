@@ -66,9 +66,10 @@ priv fn validators(item: dav.Entry) -> str {
     out
 }
 
-priv fn download(files: dav.storage.Store, item: dav.Entry, r: dav.Request) -> dav.Response needs { std.sys.Fs } {
+priv fn download(files: dav.storage.Store, props: dav.properties.Store, item: dav.Entry, r: dav.Request) -> dav.Response needs { std.sys.Fs } {
     let headers = validators(item)
-    headers.push("Content-Type: application/octet-stream\r\nAccept-Ranges: bytes\r\n")
+    headers.push(dav.properties.representation_headers(props, item.path))
+    headers.push("Accept-Ranges: bytes\r\n")
     let first: u64 = 0
     let limit = item.size
     let code: u16 = 200
@@ -137,16 +138,6 @@ priv fn discover(state: State, item: dav.Entry, r: dav.Request, now: u64) -> dav
     dav.properties.find(state.props, entries, r.body)
 }
 
-priv fn patch(mut state: State, entry: dav.Entry, request: dav.Request) -> dav.Response needs { std.sys.Fs } {
-    let pending = state.props.clone()
-    let reply = dav.properties.patch(mut pending, entry, request.body)
-    if reply.status == 207 {
-        if !dav.properties.save(pending, state.files.root) { return status(507) }
-        state.props = pending
-    }
-    reply
-}
-
 priv fn relocate(mut state: State, path: str, r: dav.Request, submitted: Vec<str>) -> dav.Response needs { std.sys.Fs, std.sys.Clock } {
     let .Some(dest) = r.headers.get_view("destination") else { return status(400) }
     let host = r.headers.get("host") ?? ""
@@ -198,7 +189,7 @@ pub fn handle(mut state: State, request: dav.Request) -> dav.Response needs { st
         let result = dav.conditions.check(request, true, item.etag, item.modified)
         if result != 0 { return dav.Response { status: result, headers: validators(item) } }
         if read && item.dir { return disallowed(state, path, existing) }
-        if read { return download(state.files, item, request) }
+        if read { return download(state.files, state.props, item, request) }
         if method == "PROPFIND" { return discover(state, item, request, now) }
     } else {
         if read || method == "PROPFIND" || method == "PROPPATCH" { return status(404) }
@@ -213,14 +204,12 @@ pub fn handle(mut state: State, request: dav.Request) -> dav.Response needs { st
     if method != "COPY" && dav.locks.blocker(state.locks, path, submitted, request.principal, tree || existing.is_none(), tree) is .Some(member) {
         return dav.locks.denied(member, method == "MOVE")
     }
-    if method == "PROPPATCH" && existing is .Some(entry) { return patch(mut state, entry, request) }
+    if method == "PROPPATCH" && existing is .Some(entry) {
+        return dav.properties.patch_saved(mut state.props, entry, request.body, state.files.root)
+    }
     if method == "PUT" {
         if request.headers.contains("content-range") || request.target.ends_with("/") { return status(400) }
-        let result = if request.staged.is_empty() {
-            dav.storage.put(mut state.files, path, request.body)
-        } else {
-            dav.storage.commit(mut state.files, path, request.staged)
-        }
+        let result = dav.properties.put(mut state.files, mut state.props, path, request, mut state.blocked)
         if result < 300 && dav.storage.stat(state.files, path) is .Some(new_file) {
             return dav.Response { status: result, headers: validators(new_file) }
         }
