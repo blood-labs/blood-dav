@@ -19,6 +19,17 @@ class Locks(Server):
         self.assertEqual(ET.fromstring(data).findtext(f".//{DAV}locktoken/{DAV}href"), token[1:-1])
         return token
 
+    def test_case_insensitive_dav_keywords_preserve_token_identity(self):
+        self.expect(201, "MKCOL", "/a")
+        self.expect(201, "MKCOL", "/b")
+        self.expect(412, "COPY", "/a", Destination="/b", Overwrite="f")
+        self.expect(204, "COPY", "/a", Destination="/b", Overwrite="t")
+        reply, _ = self.expect(200, "LOCK", "/a", EXCLUSIVE, Depth="Infinity", Timeout="second-31")
+        self.assertEqual(reply["Timeout"], "Second-31")
+        token = reply["Lock-Token"]
+        self.expect(412, "PUT", "/a/file", b"blocked", If=f"(not{token})")
+        self.expect(201, "PUT", "/a/file", b"ok", If=f"(NOT<DAV:no-lock> {token})")
+
     def test_dav_lock_error_elements_and_timeout(self):
         self.expect(201, "PUT", "/a%20b", b"one")
         head, body = self.expect(200, "LOCK", "/a%20b", EXCLUSIVE, Timeout="Second-43, Infinite")

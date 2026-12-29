@@ -48,14 +48,8 @@ priv fn declared_charset(raw: [u8]) -> str fails { Rejected } {
     if c != 32 && c != 9 && c != 10 && c != 13 { return "" }
     let end = std.bytes.find(raw, 5, raw.len, "?>")
     if end == raw.len { fail Rejected { status: 400 } }
-    let decl = std.text.from_utf8_slice(raw[5..end]) ?? ""
-    let .Ok(enc) = try decl.split_once("encoding") else { return "" }
-    let .Ok(after) = try enc.after.trim().strip_prefix("=") else { fail Rejected { status: 400 } }
-    let value = after.trim()
-    if !value.starts_with("\"") && !value.starts_with("'") { fail Rejected { status: 400 } }
-    let limit = value.find_from(value[..1], 1) ?? 0
-    if limit <= 1 { fail Rejected { status: 400 } }
-    value[1..limit].lower()
+    let .Some(charset) = dav.properties.xml_declaration(raw[5..end]) else { fail Rejected { status: 400 } }
+    charset
 }
 
 priv fn normalize_xml(mut body: Vec<u8>, media: str) fails { Rejected } {

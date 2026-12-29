@@ -131,6 +131,7 @@ class HTTPS(unittest.TestCase):
                 self.request(c, "PUT", "/item", 201, iter(parts))
                 self.assertEqual(self.request(c, "HEAD", "/item", 200), b"")
                 self.assertEqual(self.request(c, "GET", "/item", 200), b"".join(parts))
+                self.assertEqual(self.request(c, "GET", "https://localhost/item", 200), b"".join(parts))
                 self.request(c, "DELETE", "/item", 204)
                 self.assertIs(sock, c.sock)
 

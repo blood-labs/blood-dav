@@ -22,6 +22,12 @@ class Authentication(Server):
         self.assertNotIn("Basic", challenge)
         return Digest(challenge, pair, **options)
 
+    def test_signed_absolute_form(self):
+        auth = self.credentials()
+        target = "http://local.example/file?mode=dav"
+        self.expect(201, "PUT", target, b"absolute", Authorization=auth)
+        self.assertEqual(self.expect(200, "GET", "/file", Authorization=auth)[1], b"absolute")
+
     def test_digest_and_private_names(self):
         first = self.credentials()
         second = self.credentials("editor:local", userhash=True)
@@ -104,6 +110,18 @@ class Authentication(Server):
                                     env=dict(os.environ, BLOOD_DAV_AUTH=pair))
             self.assertNotEqual(result.returncode, 0)
             self.assertNotIn(b"127.0.0.1:", result.stdout)
+
+
+class Discovery(Server):
+    environment = dict(Authentication.environment, BLOOD_DAV_EXPERIMENTAL_CLASSES="1")
+
+    def test_options_class_headers_on_challenge_and_errors(self):
+        challenge, _ = self.expect(401, "OPTIONS", "*")
+        self.assertEqual(challenge.get_all("DAV"), ["1, 2"])
+        auth = Digest(challenge["WWW-Authenticate"], "writer:test:only")
+        for status, path, body in [(200, "*", None), (415, "/", b"unexpected"), (400, "/%zz", None)]:
+            reply, _ = self.expect(status, "OPTIONS", path, body, Authorization=auth)
+            self.assertEqual(reply.get_all("DAV"), ["1, 2"])
 
 
 class Disk(Authentication):

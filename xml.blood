@@ -74,6 +74,63 @@ priv fn valid_references(raw: [u8]) -> bool {
     true
 }
 
+priv fn xml_space(s: str, mut i: u64) {
+    while i < s.len() {
+        let c = s.byte(i)
+        if c != 32 && c != 9 && c != 10 && c != 13 { break }
+        i += 1
+    }
+}
+
+// The scanner exposes the XML declaration as a PI. XML 1.0 §§2.8, 2.9
+// and 4.3.3 define its three ordered, case-sensitive pseudo-attributes.
+// Reuse this grammar for encoding detection before normalizing the body.
+pub fn xml_declaration(raw: [u8]) -> Option<str> {
+    let .Ok(s) = try std.text.from_utf8_slice(raw) else { return .None }
+    let i: u64 = 0
+    let version = false
+    let charset = ""
+    let standalone = false
+    while i < s.len() {
+        let before = i
+        xml_space(s, mut i)
+        if i == before { return .None }
+        if i == s.len() { break }
+        let start = i
+        while i < s.len() && s.byte(i) >= 'a' && s.byte(i) <= 'z' { i += 1 }
+        let key = s[start..i]
+        xml_space(s, mut i)
+        if i == s.len() || s.byte(i) != '=' { return .None }
+        i += 1
+        xml_space(s, mut i)
+        if i == s.len() || (s.byte(i) != 34 && s.byte(i) != 39) { return .None }
+        let .Ok(end) = try s.find_from(s[i..i+1], i+1) else { return .None }
+        let value = s[i+1..end]
+        if value.is_empty() || standalone { return .None }
+        if !version {
+            if key != "version" || !value.starts_with("1.") || value.len() < 3 { return .None }
+            for c in value[2..].chars() {
+                if c < '0' || c > '9' { return .None }
+            }
+            version = true
+        } else if key == "encoding" && charset.is_empty() {
+            let first = true
+            for c in value.chars() {
+                let letter = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')
+                let other = (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-'
+                if !letter && (first || !other) { return .None }
+                first = false
+            }
+            charset = value.lower()
+        } else if key == "standalone" && (value == "yes" || value == "no") {
+            standalone = true
+        } else { return .None }
+        i = end + 1
+    }
+    if !version { return .None }
+    .Some(charset)
+}
+
 priv fn read_node(tok: xml.Token, raw: [u8], move bindings: Map<str, str>, inherited_lang: str) -> Option<Node> {
     let attrs = tok.attrs(raw)
     loop {
@@ -143,6 +200,15 @@ priv fn parse(body: [u8]) -> Option<Vec<Node>> {
         if step is .Eof { break }
         let .Token { token } = step else { return .None }
         if token.kind is .Declaration { return .None }
+        if token.kind is .Pi {
+            let target = std.text.from_utf8_slice(token.qualified(body)) ?? ""
+            // Namespace-conformant processing instruction targets are NCNames.
+            if target.contains(":") { return .None }
+            if target.eq_ignore_ascii_case("xml") {
+                if token.start != 0 || target != "xml" || xml_declaration(token.content(body)).is_none() { return .None }
+            }
+            continue
+        }
         if token.kind is .Text | .Cdata {
             let raw = token.content(body)
             if token.kind is .Text && !valid_references(raw) { return .None }
