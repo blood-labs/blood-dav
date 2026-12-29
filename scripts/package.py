@@ -90,7 +90,7 @@ def check_host(binary, src, tmp):
     sp.run(["codesign", "--verify", binary], check=True)
     env = dict(os.environ, TMPDIR=str(tmp))
     env.pop("BLOOD_DAV_AUTH", None)
-    for suite in ("loopback", "transport", "bodies", "files", "prop_client", "locks"):
+    for suite in ("loopback", "transport", "bodies", "files", "auth", "prop_client", "locks"):
         sp.run([sys.executable, "-B", src / f"tests/{suite}.py", binary],
                cwd=tmp, env=env, check=True, timeout=120)
 

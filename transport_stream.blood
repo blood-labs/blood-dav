@@ -43,11 +43,10 @@ priv fn exchange(fd: std.os.Fd, mut buf: std.bytes.Bytes, app: std.sync.Mutex<da
     let close = head.close || last
     let is_head = head.request.method == "HEAD"
     let is_put = head.request.method == "PUT"
-    let (allowed, root) = app.with { mut state =>
-        (dav.app.authorized(state, head.request) && !(state.read_only && is_put), state.files.root.clone())
+    let (denial, root) = app.with { mut state =>
+        (dav.app.authorize(mut state, mut head.request), state.files.root.clone())
     }
-    if !allowed {
-        let refusal = app.with { mut state => dav.app.handle(mut state, head.request) }
+    if denial is .Some(refusal) {
         send(fd, refusal, true, is_head)?
         return true
     }

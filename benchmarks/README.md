@@ -1,6 +1,6 @@
 # WebDAV benchmarks
 
-Run from the repository root on Linux or macOS with Python 3.9 or newer. Only the test driver needs Python. Each sample starts a new loopback child with temporary Basic credentials, an empty private directory or memory backend, and a fresh port. There is no remote URL option.
+Run from the repository root on Linux or macOS with Python 3.9 or newer. Only the test driver needs Python. Each sample starts a new loopback child with temporary credentials, an empty private directory or memory backend, and a fresh port. There is no remote URL option.
 
 ## Quick check
 
@@ -30,7 +30,7 @@ Large transfers require a server that accepts 1 GiB requests and enough local ca
 | transfer | 2 MiB × 2 | 1 GiB × 3 | Generate deterministic 64 KiB segments, upload, compare every downloaded byte, delete |
 | mixed | 2 rounds per client | 32 rounds per client | At 1, 8 and 32 clients, each writes a separate file then reads it three times per round |
 
-All requests use one connection per operation and identical Basic authentication. The driver measures a protocol round trip including the local client and may limit throughput. The mixed test measures independent client progress. Use the synchronization tests to assess conflicting writers.
+All requests use one connection per operation. Current blood-dav runs use Digest SHA-256. The reference adapters and the historical M1 run at bbb60b8 use Basic. New cross-server timings using different authentication methods include that difference. Each new sample records its method. The driver measures a protocol round trip including the local client and may limit throughput. The mixed test measures independent client progress. Use the synchronization tests to assess conflicting writers.
 
 ## Reference servers
 

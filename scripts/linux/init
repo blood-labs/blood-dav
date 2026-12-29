@@ -13,7 +13,7 @@ failures=0
 for binary in /blood-dav-aarch64-linux-musl /x86; do
     echo "EXECUTABLE $binary"
     "$binary" --version || failures=1
-    for suite in loopback transport bodies files prop_client locks; do
+    for suite in loopback transport bodies files auth prop_client locks; do
         echo "SUITE $suite"
         python3.13 -B "/tests/$suite.py" "$binary" || failures=1
     done

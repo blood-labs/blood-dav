@@ -18,6 +18,7 @@ check:
 	python3 tests/transport.py ./build/blood-dav
 	python3 tests/bodies.py ./build/blood-dav
 	python3 tests/files.py ./build/blood-dav
+	python3 tests/auth.py ./build/blood-dav
 	python3 tests/prop_client.py ./build/blood-dav
 	python3 tests/locks.py ./build/blood-dav
 

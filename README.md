@@ -2,7 +2,7 @@
 
 **A standalone WebDAV server in pure [Blood](https://github.com/anomalyco/blood) for macOS and Linux.** Serve a folder or start with an empty one in memory. One native executable, zero external runtime dependencies, no configuration file.
 
-> **Private prerelease · loopback only.** Other local processes can read and write by default. HTTP is unencrypted, even with Basic authentication. Use disposable data and [keep the port local](docs/clients.md).
+> **Private prerelease · loopback only.** Other local processes can read and write by default. HTTP is unencrypted. Optional Digest authentication identifies writers and leaves file contents visible. Use disposable data and [keep the port local](docs/clients.md).
 
 ## Try it locally
 
