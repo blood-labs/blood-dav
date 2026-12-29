@@ -8,7 +8,7 @@ The goal is one native executable, zero external runtime dependencies and full [
 
 ## Build from source
 
-Install [Blood 0.0.26](https://github.com/anomalyco/blood/releases/tag/v0.0.26) and its host build prerequisites. With `blood` on your PATH, run these commands from the checkout.
+Install [Blood 0.0.26](https://github.com/anomalyco/blood/releases/tag/v0.0.26) and its host build prerequisites. The external loopback tests use Python 3 and its standard library. With `blood` on your PATH, run these commands from the checkout.
 
 ```sh
 make check
