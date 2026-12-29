@@ -38,9 +38,15 @@ priv fn decode_store(data: [u8]) -> Option<Store> {
         let .Some(value) = r.take(m) else { return .None }
         let .Some(nodes) = parse(value) else { return .None }
         let name = nodes[0].name.clone()
-        if name.ns == "DAV:" && name.local != "displayname" { return .None }
+        if !mutable_property(name) { return .None }
+        let header = ""
+        if representation(name) {
+            if !nodes[0].children.is_empty() || !valid_header(name.local, nodes[0].text) { return .None }
+            header = nodes[0].text.clone()
+        }
         let items = s.records.remove(path) ?? []
-        items.push(Property { name, xml: standalone(nodes[0], value) })
+        for item in items { if equal(item.name, name) { return .None } }
+        items.push(Property { name, xml: standalone(nodes[0], value), header })
         s.records.insert(path, items)
     }
     .Some(s)
@@ -55,18 +61,22 @@ pub fn load(root: str) -> Store needs { std.sys.Fs } fails { std.sys.IoError } {
     read_current(dir)?
 }
 
-priv fn write_store(s: Store, root: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
-    if root.is_empty() { return true }
-    let dir = std.path.join(root, ".blood-dav")
+priv fn ensure_directory(dir: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
     if !std.sys.Fs.exists(dir)? {
-        if s.records.len() == 0 { return true }
         // A concurrent upload may also create the reserved directory.
         std.sys.Fs.create_dir_mode(dir, 448) catch {
-            std.sys.IoError { kind: .Exists, .. } => { if !(std.sys.Fs.stat(dir)?.kind is .Dir) { return false } },
+            std.sys.IoError { kind: .Exists, .. } => return std.sys.Fs.stat(dir)?.kind is .Dir,
             _ => ?,
         }
     }
-    if !(std.sys.Fs.stat(dir)?.kind is .Dir) { return false }
+    std.sys.Fs.stat(dir)?.kind is .Dir
+}
+
+priv fn write_store(s: Store, root: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    if root.is_empty() { return true }
+    let dir = std.path.join(root, ".blood-dav")
+    if s.records.len() == 0 && !std.sys.Fs.exists(dir)? { return true }
+    if !ensure_directory(dir)? { return false }
     if journal_active(dir)? { return false }
     let file = std.path.join(dir, "properties.v1")
     if !std.sys.Fs.exists(file)? && s.records.len() == 0 { return true }

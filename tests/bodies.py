@@ -91,6 +91,33 @@ class BodyContract:
         self.expect(400, "PROPPATCH", "/file")
         self.expect(405, "UNKNOWN", "/file", b"unknown")
 
+    def test_content_coding_on_put(self):
+        self.expect(201, "PUT", "/file", b"original", **{"Content-Encoding": "Identity"})
+        for body in (b"", b"encoded", b"x" * (1048576 + 1)):
+            with self.subTest(length=len(body)):
+                headers, _ = self.expect(415, "PUT", "/file", body, **{"Content-Encoding": "gzip"})
+                self.assertEqual(headers.get("Accept-Encoding"), "identity")
+                self.assertEqual(self.expect(200, "GET", "/file")[1], b"original")
+        # File PUT data stays opaque, including a document with a DTD.
+        raw = b'<!DOCTYPE memo><memo>sample</memo>'
+        self.expect(204, "PUT", "/file", raw, **{"Content-Type": "application/xml"})
+        self.assertEqual(self.expect(200, "GET", "/file")[1], raw)
+
+    def test_dav_body_media_and_dtd_policy(self):
+        self.expect(201, "PUT", "/file", b"data")
+        for method, doc, success in (("PROPFIND", FIND, 207), ("PROPPATCH", PATCH, 207), ("LOCK", LOCK, 200)):
+            with self.subTest(method=method):
+                for media in ("text/plain", "application/xml; charset=unknown"):
+                    reply, _ = self.expect(415, method, "/file", doc.encode(), **{"Content-Type": media})
+                    self.assertIsNone(reply.get("Accept-Encoding"))
+                dtd = b'<!DOCTYPE ' + doc.split(' ', 1)[0][1:].encode() + b'>'
+                self.expect(400, method, "/file", dtd + doc.encode(), **{"Content-Type": "text/xml"})
+                reply, _ = self.expect(success, method, "/file", doc.encode())
+                if method == "LOCK":
+                    self.expect(204, "UNLOCK", "/file", **{"Lock-Token": reply["Lock-Token"]})
+        self.expect(207, "PROPFIND", "/file", codecs.BOM_UTF8 + FIND.encode(),
+                    **{"Content-Type": "application/xml; charset=unknown"})
+
     def test_chunked_body_keeps_next_exchange_aligned(self):
         conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=TIMEOUT)
         try:
