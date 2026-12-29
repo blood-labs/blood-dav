@@ -74,3 +74,5 @@ Adapters are trusted test code. The runner passes `BINARY ROOT --port 0` with ab
 - `cpu_ms` and `peak_rss_bytes` come from wait4 for the child lifetime. Idle RSS is sampled via ps immediately after readiness outside lifecycle trials, or null when unavailable. The Python driver is separate. Process RSS includes in-memory file contents. Report concurrent processes, full CI job time and client setup separately.
 
 See [M1 Pro full workloads and CI examples](m1/README.md) for measurements, raw samples, workload boundaries and reproducible invocations.
+
+See the [Apple M4 comparison](m4/README.md) for an anonymous seven-server run and the randomized shutdown retest. Keep absolute timings separate from the authenticated M1 run.

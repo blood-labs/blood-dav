@@ -1,0 +1,131 @@
+"""Build and verify three local snapshots from one trusted Git commit on Apple Silicon."""
+import argparse
+import gzip
+import hashlib
+import io
+import os
+from pathlib import Path
+import shutil
+import subprocess as sp
+import sys
+import tarfile
+
+from linux import build as linux
+
+# Files from the official Blood 0.0.26 macOS arm64 archive.
+BLOOD = {
+    "LICENSE": "b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021",
+    "THIRD-PARTY-NOTICES.md": "0920dac6e3c806e9d752e8ce3a78fa1b67db77ad0dd921880f85cd349963d9d5",
+    "UNICODE-LICENSE.txt": "e7a93b009565cfce55919a381437ac4db883e9da2126fa28b91d12732bc53d96",
+}
+
+README = """blood-dav development snapshot for {target}
+https://github.com/blood-labs/blood-dav/commit/{commit}
+
+Built with Blood 0.0.26 for local WebDAV testing. Use disposable files.
+Run ./blood-dav --memory --port 0 and use the printed loopback URL.
+Stop with Ctrl-C. Memory mode loses all data on exit.
+
+This is unencrypted HTTP on 127.0.0.1. Other local processes can connect.
+With no options the current directory is writable. For disk tests use a
+dedicated temporary directory under exclusive control of one process.
+Use --read-only to prevent writes. See ./blood-dav --help for more options.
+
+Check files with shasum -a 256 -c SHA256SUMS or sha256sum -c SHA256SUMS.
+The notices directory contains upstream licenses for their respective components.
+"""
+
+
+def notices(tmp):
+    root = Path(shutil.which("blood")).resolve().parent
+    common = {}
+    for name, sha in BLOOD.items():
+        path = root / name
+        if linux.digest(path) != sha:
+            raise RuntimeError(f"Unexpected Blood notice {path}")
+        common["notices/blood/" + name] = path.read_bytes()
+    share = tmp / "notices" / "usr/share"
+    linux.unpack("notices", tmp / "notices")
+    static = {
+        "notices/musl.txt": (tmp / "arm64/usr/share/doc/musl-dev/copyright").read_bytes(),
+        "notices/gcc-runtime.txt": (share / "doc/gcc-14-base/copyright").read_bytes(),
+        "notices/GPL-3.txt": (share / "common-licenses/GPL-3").read_bytes(),
+    }
+    return common, static
+
+
+def bundle(tmp, binary, target, commit, licenses):
+    name = f"blood-dav-{commit[:12]}-{target}"
+    archive = tmp / f"{name}.tar.gz"
+    files = dict(licenses)
+    files["blood-dav"] = binary.read_bytes()
+    files["README.txt"] = README.format(target=target, commit=commit).encode()
+    files["SHA256SUMS"] = "".join(
+        f"{hashlib.sha256(data).hexdigest()}  {path}\n" for path, data in sorted(files.items())
+    ).encode()
+    # No local names, filesystem metadata, current time or gzip filename.
+    with archive.open("wb") as raw, gzip.GzipFile(filename="", fileobj=raw, mode="wb", mtime=0) as gz:
+        with tarfile.open(fileobj=gz, mode="w", format=tarfile.USTAR_FORMAT) as tar:
+            for path, data in sorted(files.items()):
+                item = tarfile.TarInfo(f"{name}/{path}")
+                item.mode = 0o755 if path == "blood-dav" else 0o644
+                item.size = len(data)
+                tar.addfile(item, io.BytesIO(data))
+    with tarfile.open(archive) as tar:
+        tar.extractall(tmp, filter="data")
+    for path, data in files.items():
+        if (tmp / name / path).read_bytes() != data:
+            raise RuntimeError(f"Unpacked file mismatch for {path}")
+    return archive, tmp / name / "blood-dav"
+
+
+def check_host(binary, src, tmp):
+    print(linux.output("file", binary), flush=True)
+    links = linux.output("otool", "-L", binary)
+    print(links, flush=True)
+    if linux.output("lipo", "-archs", binary) != "arm64":
+        raise RuntimeError("Expected an Apple Silicon executable")
+    if [line.split()[0] for line in links.splitlines()[1:]] != ["/usr/lib/libSystem.B.dylib"]:
+        raise RuntimeError("Unexpected macOS dependencies")
+    sp.run(["codesign", "--verify", binary], check=True)
+    env = dict(os.environ, TMPDIR=str(tmp))
+    env.pop("BLOOD_DAV_AUTH", None)
+    for suite in ("loopback", "transport", "bodies", "files", "prop_client", "locks"):
+        sp.run([sys.executable, "-B", src / f"tests/{suite}.py", binary],
+               cwd=tmp, env=env, check=True, timeout=120)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--ref", default="HEAD", help="committed revision to package")
+    args = parser.parse_args()
+    with linux.checkout(args.ref) as (tmp, src, out):
+        commit = out.name
+        linux.build(tmp, src, out)
+        host = tmp / "blood-dav"
+        sp.run(["blood", "--frozen", "build", "--offline", "--release", "-o", host],
+               cwd=src, check=True)
+        common, static = notices(tmp)
+        mac, exe = bundle(tmp, host, "macos-arm64", commit, common)
+        check_host(exe, src, tmp)
+        archives = [mac]
+        for cpu in linux.TARGETS.values():
+            target = f"{cpu}-linux-musl"
+            binary = out / f"blood-dav-{target}"
+            archive, exe = bundle(tmp, binary, target, commit, common | static)
+            # The VM receives the exact bytes unpacked from this archive.
+            shutil.copy(exe, binary)
+            archives.append(archive)
+        linux.test(tmp, src, out)
+        destination = linux.ROOT / "build/snapshots" / commit
+        destination.mkdir(parents=True, exist_ok=True)
+        with (destination / "SHA256SUMS").open("w") as manifest:
+            for archive in sorted(archives):
+                shutil.copyfile(archive, destination / archive.name)
+                print(linux.digest(archive), archive.name, sep="  ", file=manifest)
+                print(archive.name, archive.stat().st_size, "bytes")
+        print(destination)
+
+
+if __name__ == "__main__":
+    main()

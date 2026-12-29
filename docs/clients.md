@@ -8,13 +8,15 @@ The root reserves `.blood-dav` for stages and properties. Keep other processes f
 
 ## Client results
 
-Tested on macOS 27.2.1 arm64 against the release build of [b2d2c4d](https://github.com/blood-labs/blood-dav/commit/b2d2c4d). All connections were anonymous, over loopback, using disposable data. The test creates a new server for each backend and uses independent HTTP reads to verify client-visible changes.
+Tested on macOS 27.2.1 arm64 against the release build of [8ef96ac](https://github.com/blood-labs/blood-dav/commit/8ef96ac). Connections were anonymous, over loopback, using disposable data. The rclone and Cyberduck runs used default class settings. The file system test opts into `BLOOD_DAV_EXPERIMENTAL_CLASSES=1` because macOS uses class discovery for writable mounts. The test creates a new server for each backend and uses independent HTTP reads to verify client-visible changes.
 
 | Client | Disk | Memory | Exercise |
 | --- | --- | --- | --- |
 | rclone 1.76.1, WebDAV vendor other | Pass | Pass | Create, sync, list, edit, sync again, move, sync into a fresh replica, verify content and remove |
 | Cyberduck CLI 9.7.0.46636 | Pass | Pass | Create, upload, list, overwrite, move, download, verify and delete across separate invocations |
 | macOS WebDAV filesystem via mount_webdav | Pass | Pass | Mount, create, write, edit, rename, unmount, remount, list, verify bytes, delete, unmount |
+
+To repeat the mount test manually, run `BLOOD_DAV_EXPERIMENTAL_CLASSES=1 ./build/blood-dav --memory --port 0`. This explicitly enables experimental class 1 and 2 advertisements. See the [class matrix](conformance.md) for remaining gaps.
 
 The last two rows exercise the Cyberduck CLI and the system filesystem used by Finder. Graphical client behavior remains untested. The mount check suppresses dialogs and uses a temporary, non-browsable mount. It requires permission to mount user filesystems. No client is a server dependency.
 
