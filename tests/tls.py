@@ -27,10 +27,10 @@ KEY = "BLOOD_DAV_TLS_KEY"
 ENV = {k: v for k, v in os.environ.items() if not k.startswith("BLOOD_DAV_")}
 
 
-def certificate(folder, name):
+def certificate(folder, name, *, ip="127.0.0.1"):
     folder.mkdir(exist_ok=True)
     config = folder / "request.cnf"
-    config.write_text("""[req]
+    config.write_text(f"""[req]
 prompt = no
 distinguished_name = dn
 x509_extensions = extensions
@@ -40,7 +40,7 @@ CN = localhost
 basicConstraints = critical,CA:false
 keyUsage = critical,digitalSignature
 extendedKeyUsage = serverAuth
-subjectAltName = DNS:localhost,IP:127.0.0.1
+subjectAltName = DNS:localhost,IP:{ip}
 """)
     cert = folder / (name + ".crt")
     key = folder / (name + ".key")
@@ -53,16 +53,16 @@ subjectAltName = DNS:localhost,IP:127.0.0.1
 
 
 @contextlib.contextmanager
-def server(binary, config, root="--memory", *, explicit_loopback=False):
-    bind = ["--bind", "127.0.0.1"] if explicit_loopback else []
+def server(binary, config, root="--memory", *, bind_ip=None):
+    bind = ["--bind", bind_ip] if bind_ip else []
     proc = subprocess.Popen([binary, root, *bind, "--port", "0"], stdout=subprocess.PIPE,
                             text=True, env={**ENV, **config})
     try:
         if not select.select([proc.stdout], [], [], TIMEOUT)[0]:
             raise AssertionError("server startup timeout")
         url = urllib.parse.urlsplit(proc.stdout.readline().strip())
-        if url.scheme != "https" or url.hostname != "127.0.0.1" or not url.port:
-            raise AssertionError("expected a TLS loopback endpoint")
+        if url.scheme != "https" or url.hostname != (bind_ip or "127.0.0.1") or not url.port:
+            raise AssertionError("expected a TLS endpoint on the requested address")
         yield proc, url.port
     finally:
         if proc.poll() is None:
@@ -197,7 +197,7 @@ class HTTPS(unittest.TestCase):
         origin = "https://app.example"
         pair = "writer:temporary"
         env = {**self.env, "BLOOD_DAV_AUTH": pair, "BLOOD_DAV_CORS_ORIGINS": origin}
-        with server(sys.argv[1], env, explicit_loopback=True) as (_, port):
+        with server(sys.argv[1], env, bind_ip="127.0.0.1") as (_, port):
             c = http.client.HTTPSConnection("127.0.0.1", port, timeout=TIMEOUT, context=self.ctx)
             with contextlib.closing(c):
                 auth = "Basic " + base64.b64encode(pair.encode()).decode()

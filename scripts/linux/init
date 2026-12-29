@@ -10,13 +10,16 @@ busybox uname -a
 busybox ip link set lo up
 python3.13 --version
 failures=0
+# These aliases exist only inside this guest, which has no network adapter.
+busybox ip addr add 100.80.42.1/32 dev lo || failures=1
+busybox ip addr add 192.168.43.2/32 dev lo || failures=1
 read -r expected < /expected-version || failures=1
 for binary in /blood-dav-aarch64-linux-musl /x86; do
     echo "EXECUTABLE $binary"
     actual=$("$binary" --version) || failures=1
     echo "$actual"
     [ "$actual" = "$expected" ] || failures=1
-    for suite in loopback transport bodies files auth prop_client locks aliases tls; do
+    for suite in loopback transport bodies files auth cors bind prop_client locks aliases tls private_vm; do
         echo "SUITE $suite"
         python3.13 -B "/tests/$suite.py" "$binary" || failures=1
     done
