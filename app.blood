@@ -4,7 +4,7 @@ pub struct State {
     pub files: dav.storage.Store,
     pub read_only: bool,
     auth: dav.auth.Config,
-    experimental_classes: bool,
+    advertise_classes: bool,
     blocked: bool = false,
     props: dav.properties.Store,
     locks: dav.locks.Book = dav.locks.Book {},
@@ -14,8 +14,8 @@ pub fn init(root: str, read_only: bool, secure: bool) -> State needs { std.sys.F
     let auth = dav.auth.config(secure)?
     let files = dav.storage.open(root)?
     let props = dav.properties.load(files.root)?
-    let experimental_classes = (std.sys.Env.var("BLOOD_DAV_EXPERIMENTAL_CLASSES") ?? "") == "1"
-    State { files, read_only, auth, props, experimental_classes }
+    let advertise_classes = (std.sys.Env.var("BLOOD_DAV_EXPERIMENTAL_CLASSES") ?? "1") != "0"
+    State { files, read_only, auth, props, advertise_classes }
 }
 
 priv fn status(code: u16) -> dav.Response {
@@ -59,7 +59,7 @@ priv fn options(state: State, path: str, existing: Option<dav.Entry>) -> dav.Res
 
 // Include class discovery on all final OPTIONS responses, even 401 and 415.
 pub fn class_header(state: State) -> str {
-    if state.experimental_classes && !state.read_only { "DAV: 1, 2\r\n" } else { "" }
+    if state.advertise_classes && !state.read_only { "DAV: 1, 2, 3\r\n" } else { "" }
 }
 
 priv fn disallowed(state: State, path: str, existing: Option<dav.Entry>) -> dav.Response {

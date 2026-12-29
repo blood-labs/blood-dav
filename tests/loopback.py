@@ -52,7 +52,7 @@ class Loopback(unittest.TestCase):
                 payload = reply.read()
                 self.assertEqual(int(reply.headers["Content-Length"]), len(payload))
                 if method == "OPTIONS":
-                    self.assertIsNone(reply.headers.get("DAV"))
+                    self.assertEqual(reply.headers.get_all("DAV"), ["1, 2, 3"])
                 return reply.status, reply.headers, payload
         finally:
             conn.close()

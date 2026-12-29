@@ -30,6 +30,14 @@ class Locks(Server):
         self.expect(412, "PUT", "/a/file", b"blocked", If=f"(not{token})")
         self.expect(201, "PUT", "/a/file", b"ok", If=f"(NOT<DAV:no-lock> {token})")
 
+    def test_dav_if_opaque_etag(self):
+        self.expect(201, "PUT", "/opaque", b"saved")
+        for tag in ('"a]b"', 'W/"a]b"', '""'):
+            self.expect(412, "GET", "/opaque", If=f"([{tag}])")
+            self.expect(200, "GET", "/opaque", If=f"(Not [{tag}])")
+        for field in ('([bad])', '(["a"b])', '([W/])'):
+            self.expect(400, "GET", "/opaque", If=field)
+
     def test_dav_lock_error_elements_and_timeout(self):
         self.expect(201, "PUT", "/a%20b", b"one")
         head, body = self.expect(200, "LOCK", "/a%20b", EXCLUSIVE, Timeout="Second-43, Infinite")
