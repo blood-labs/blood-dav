@@ -1,4 +1,5 @@
 """Exercise the native HTTP server with the standard library."""
+import contextlib
 import http.client
 import socket
 import select
@@ -129,8 +130,14 @@ class Transport(unittest.TestCase):
                             self.assertEqual(stream.readline(), b"\r\n")
                             sock.sendall(b"partial")
                             self.assertTrue(list(Path(directory, ".blood-dav").glob("upload-*")))
-                            proc.send_signal(number)
-                            self.assertEqual(proc.wait(timeout=TIMEOUT), 0)
+                            # Leave requests waiting both in workers and the listener backlog.
+                            with contextlib.ExitStack() as clients:
+                                for _ in range(10):
+                                    idle = clients.enter_context(socket.create_connection(("127.0.0.1", port), TIMEOUT))
+                                    idle.sendall(b"GET /saved HTTP/1.1\r\n")
+                                sock.sendall(b"x" * 262144)
+                                proc.send_signal(number)
+                                self.assertEqual(proc.wait(timeout=TIMEOUT), 0)
                     self.assertEqual(target.read_bytes(), b"original")
                     self.assertFalse(list(Path(directory, ".blood-dav").glob("upload-*")))
                 finally:
