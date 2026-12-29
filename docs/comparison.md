@@ -2,9 +2,9 @@
 
 **For a local test**, `blood-dav --memory --port 0` starts an empty server on a free port. The process prints its URL and discards the files on exit. To test persistence, give it a dedicated folder instead. Both modes support [conditional writes, properties and locks](conformance.md).
 
-**For a shared service**, blood-dav [listens only on `127.0.0.1`](clients.md), so other machines cannot connect directly. All accounts share one root and the same permissions. [TLS](authentication.md) is experimental. Use disposable data.
+**For another device**, blood-dav v0.1.0 [listens only on `127.0.0.1`](https://github.com/blood-labs/blood-dav/blob/v0.1.0/server.blood#L164-L178). A phone or second computer cannot connect directly. All accounts share one root and the same permissions. [TLS](authentication.md) is experimental. Use disposable data.
 
-**For browser clients**, blood-dav has no built-in file manager. Its [`OPTIONS` responses](../app.blood) omit the [CORS headers](https://fetch.spec.whatwg.org/#http-cors-protocol) that web apps on another origin need for WebDAV requests.
+**For a web app on another origin**, v0.1.0 lacks the [CORS headers](https://fetch.spec.whatwg.org/#http-cors-protocol) the browser needs. Even a different port on the same host counts as a different origin. The [preflight](https://github.com/blood-labs/blood-dav/issues/101) for `PROPFIND` or `PUT` returned 200 without CORS headers on an anonymous server and 401 on a protected one.
 
 ## Measured behavior
 
@@ -26,7 +26,10 @@ Stars measure interest in the whole project. WebDAV usage may differ. [Apache ht
 
 ## Documented deployment options
 
-These options may require configuration or additional modules. For example, [Apache](https://httpd.apache.org/docs/2.4/mod/mod_autoindex.html) and [nginx](https://nginx.org/en/docs/http/ngx_http_autoindex_module.html) use separate modules for HTML directory listings.
+The projects document these options separately from the WebDAV tests. Some require extra modules or explicit settings.
+
+- **Browser requests.** [rclone](https://github.com/rclone/rclone/blob/v1.76.1/docs/content/commands/rclone_serve_webdav.md#L135-L140) accepts an origin with `--allow-origin`. [hacdias/webdav](https://github.com/hacdias/webdav/blob/v6.0.2/README.md#L181-L223) and [WsgiDAV](https://github.com/mar10/wsgidav/blob/v4.4.1/sample_wsgidav.yaml#L221-L247) document origin, method and header lists. [dufs](https://github.com/sigoden/dufs/blob/v0.49.0/README.md#L71) offers a wildcard option.
+- **Directory pages.** [Apache](https://httpd.apache.org/docs/2.4/mod/mod_autoindex.html) and [nginx](https://nginx.org/en/docs/http/ngx_http_autoindex_module.html) use separate modules for HTML listings. A WebDAV client lists a folder with `PROPFIND`.
 
 | Server | Storage | Listener and HTTPS | Access rules | Useful features |
 | --- | --- | --- | --- | --- |
