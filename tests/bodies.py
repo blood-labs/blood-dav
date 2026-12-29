@@ -1,4 +1,4 @@
-"""Request-body semantics for RFC 4918 sections 8.4 and 19."""
+"""Request-body semantics for RFC 4918 sections 8.2, 8.4 and 19."""
 import codecs
 import http.client
 import sys
@@ -18,6 +18,40 @@ LOCK = ('<lockinfo xmlns="DAV:"><lockscope><exclusive/></lockscope>'
 
 
 class BodyContract:
+    def test_xml_declaration_and_processing_instructions(self):
+        declaration = """<?xml\tversion = '1.0'\n encoding="UTF-8" standalone='yes' ?>"""
+        style = '<?xml-stylesheet type="text/css" href="local.css"?>'
+        for prefix in ("", declaration, "<?xml version='1.0' standalone='no'?>"):
+            with self.subTest(prefix=prefix):
+                document = prefix + style + FIND.replace("<prop>", "<?client?><prop>") + "<?done ok?>"
+                self.expect(207, "PROPFIND", "/", document.encode(), Depth="0")
+        # The declaration grammar still applies when HTTP or a BOM provides the encoding.
+        good = "<?xml version='1.0'?>"
+        for prefix in ("<?xml?>", "<?XML?>", "<?xMl version='1.0'?>", "<?a:target?>", " " + good, good * 2,
+                       "<?client?>" + good, "<!--before-->" + good, "<?xml encoding='UTF-8'?>",
+                       "<?xml version='1.'?>", "<?xml version='1.x'?>", "<?xml version=1.0?>",
+                       "<?xml version='1.0' version='1.0'?>", "<?xml version='1.0'encoding='UTF-8'?>",
+                       "<?xml version='1.0' encoding='1utf'?>", "<?xml version='1.0' encoding='utf 8'?>",
+                       "<?xml version='1.0' standalone='true'?>", "<?xml version='1.0' extra='x'?>",
+                       "<?xml version='1.0' standalone='no' encoding='UTF-8'?>"):
+            with self.subTest(prefix=prefix):
+                raw = (prefix + FIND).encode()
+                self.expect(400, "PROPFIND", "/", raw)
+                self.expect(400, "PROPFIND", "/", raw, **{"Content-Type": "application/xml; charset=utf-8"})
+                self.expect(400, "PROPFIND", "/", codecs.BOM_UTF16_BE + (prefix + FIND).encode("utf-16be"))
+
+    def test_misplaced_declaration_has_no_side_effects(self):
+        decl = "<?xml version='1.0'?>"
+        self.expect(400, "PROPFIND", "/", (FIND + decl).encode())
+        self.expect(400, "PROPPATCH", "/", PATCH.replace("Ω", decl).encode())
+        _, result = self.expect(207, "PROPFIND", "/", FIND.encode(), Depth="0")
+        self.assertIn("404", ET.fromstring(result).findtext(f".//{DAV}status"))
+        self.expect(400, "LOCK", "/missing", LOCK.replace("Ω", decl).encode())
+        self.expect(404, "GET", "/missing")
+        self.expect(207, "PROPPATCH", "/", PATCH.replace("Ω", "<?client keep?>").encode())
+        _, result = self.expect(207, "PROPFIND", "/", FIND.encode(), Depth="0")
+        self.assertIn(b"<?client keep?>", result)
+
     def test_xml_encodings(self):
         variants = (
             ("utf-8", b"", "text/xml; charset=utf-8"),
