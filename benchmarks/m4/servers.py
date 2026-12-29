@@ -8,6 +8,7 @@ import socket
 import subprocess
 import sys
 import tarfile
+import tempfile
 import time
 from contextlib import contextmanager
 from importlib.metadata import distribution
@@ -157,8 +158,7 @@ def payload(name, args):
     return {name: args.bin_dir / name}
 
 
-def sizes(name, args):
-    files = payload(name, args)
+def archive_size(files):
     buf = io.BytesIO()
     with gzip.GzipFile(fileobj=buf, filename='', mode='wb', mtime=0, compresslevel=9) as gz:
         with tarfile.open(fileobj=gz, mode='w|', format=tarfile.GNU_FORMAT) as tar:
@@ -168,5 +168,20 @@ def sizes(name, args):
                 info.mode = 0o755 if os.access(path, os.X_OK) else 0o644
                 with path.open('rb') as src:
                     tar.addfile(info, src)
-    return dict(server=name, kind='SIZE', raw=sum(p.stat().st_size for p in files.values()),
-                archive=buf.tell())
+    return buf.tell()
+
+
+def sizes(name, args):
+    files = payload(name, args)
+    result = dict(server=name, kind='SIZE', raw=sum(p.stat().st_size for p in files.values()),
+                  archive=archive_size(files))
+    if name == 'blood':
+        # Test the actual make release output. Use a separate copy only for size estimates.
+        with args.blood.open('rb') as f:
+            result['gzip'] = len(subprocess.check_output(['/usr/bin/gzip', '-n', '-9', '-c'], stdin=f))
+        with tempfile.TemporaryDirectory(prefix='m4-size-') as tmp:
+            copy = Path(tmp) / 'blood-dav'
+            subprocess.run(['/usr/bin/strip', '-o', copy, args.blood], check=True)
+            result['stripped'] = copy.stat().st_size
+            result['stripped_archive'] = archive_size({'blood-dav': copy})
+    return result
