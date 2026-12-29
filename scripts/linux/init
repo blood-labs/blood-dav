@@ -1,0 +1,22 @@
+#!/bin/sh
+# Guest PID 1 in an ephemeral Linux initramfs, never run on the host.
+[ "$$" = 1 ] || exit 2
+export PATH=/usr/bin
+busybox mount -t devtmpfs devtmpfs /dev
+busybox mount -t proc proc /proc
+busybox mount -t sysfs sysfs /sys
+exec >/dev/hvc0 2>&1
+busybox uname -a
+busybox ip link set lo up
+python3.13 --version
+failures=0
+for binary in /blood-dav-aarch64-linux-musl /x86; do
+    echo "EXECUTABLE $binary"
+    "$binary" --version || failures=1
+    for suite in loopback transport files prop_client locks; do
+        echo "SUITE $suite"
+        python3.13 -B "/tests/$suite.py" "$binary" || failures=1
+    done
+done
+if [ "$failures" = 0 ]; then echo "BLOOD LINUX PASS"; fi
+busybox poweroff -f

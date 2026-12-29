@@ -1,0 +1,2 @@
+#!/bin/sh
+exec /usr/bin/qemu-x86_64 -cpu max /blood-dav-x86_64-linux-musl "$@"
