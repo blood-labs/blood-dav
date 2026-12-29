@@ -1,6 +1,8 @@
 # blood-dav 🩸
 
-**A standalone WebDAV server for local development and CI.** Serve a folder or start empty in memory. Written in pure [Blood](https://github.com/anomalyco/blood), it ships as one native binary with no third-party runtime dependencies.
+**A standalone WebDAV server in pure [Blood](https://github.com/anomalyco/blood) for macOS and Linux.** Serve a folder or start empty in memory. One native binary, no third-party runtime dependencies.
+
+In a [42-request CI benchmark](#github-actions-benchmark), blood-dav used **18–25% less server CPU time than Apache** and finished in **73–82% less time than rclone** across two Ubuntu runners.
 
 [Try it](#try-it) · [Why blood-dav?](#why-blood-dav) · [Compare servers](#webdav-feature-comparison) · [GitHub Actions benchmark](#github-actions-benchmark)
 
@@ -52,8 +54,7 @@ For disk storage, replace `--memory` with a dedicated test folder you’ve creat
 
 - **One server per test.** `--memory --port 0` gives each CI worker an empty store and a free port. Each process prints its URL.
 - **Conflict detection.** When [two clients](docs/clients.md#two-editors) save different edits with `If-Match` and the same ETag, one succeeds and the other gets `412`.
-- **Client compatibility.** [rclone, Cyberduck CLI and macOS WebDAV mounts](docs/clients.md) worked on disk and in memory. Both modes passed [106/106 default Litmus tests](docs/conformance.md).
-- **Short CI runs.** In [a 42-request test on two Ubuntu runners](#github-actions-benchmark), blood-dav’s median server CPU time was **18–25% lower than Apache’s** and its median elapsed time was **73–82% lower than rclone’s**.
+- **Client compatibility.** [rclone, Cyberduck CLI and macOS WebDAV mounts](docs/clients.md) worked on disk and in memory. Both modes passed [106/106 default Litmus tests](docs/conformance.md#release-check-for-v010).
 
 ## WebDAV feature comparison
 
@@ -61,7 +62,7 @@ All seven servers transferred files. **Blood-dav and Apache** passed all 19 tria
 
 The [M4 tests](benchmarks/parity/README.md) used anonymous HTTP and writable folders on disk. Results apply to [these configurations](docs/comparison.md#measured-behavior), including blood-dav `3299ba8` and nginx with its stock DAV module.
 
-✅ Passed · ❌ Failed · ➖ Blocked by an earlier step
+✅ Passed · ❌ Failed · ➖ Blocked by an earlier step · [Peers sorted by GitHub stars](docs/comparison.md#column-order)
 
 | Operation | 🩸 **blood-dav** | [rclone](https://github.com/rclone/rclone) | [nginx](https://github.com/nginx/nginx) | [dufs](https://github.com/sigoden/dufs) | [hacdias/webdav](https://github.com/hacdias/webdav) | [Apache](https://github.com/apache/httpd) | [WsgiDAV](https://github.com/mar10/wsgidav) |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
@@ -70,14 +71,14 @@ The [M4 tests](benchmarks/parity/README.md) used anonymous HTTP and writable fol
 | `PUT` and `GET` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | `COPY` and `MOVE` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | `DELETE` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Set property `PROPPATCH` | ✅ | ❌ | ❌ | ❌ | ❌ | ✅ | ❌¹ |
+| Custom property `PROPPATCH` | ✅ | ❌ | ❌ | ❌ | ❌ | ✅ | ❌¹ |
 | Exclusive `LOCK` | ✅ | ✅ | ❌ | ❌ | ✅ | ✅ | ✅ |
 | Two shared locks | ✅ | ❌ | ❌ | ❌ | ❌ | ✅ | ✅ |
 | `UNLOCK` → `PUT` | ✅ | ✅ | ➖ | ➖ | ✅ | ✅ | ✅ |
 
 ¹ WsgiDAV ran with its [optional property manager](https://github.com/mar10/wsgidav/blob/v4.4.1/sample_wsgidav.yaml#L255-L266) disabled. The `PROPPATCH` check required `PROPFIND` to return the saved value.
 
-[Recorded responses](benchmarks/parity/m4-3299ba8.jsonl) · [Locks, conditional writes and ranges](benchmarks/parity/README.md#what-the-checks-establish) · [Deployment options](docs/comparison.md#documented-deployment-options)
+[M4 responses](benchmarks/parity/m4-3299ba8.jsonl) · [v0.1.0 retest](benchmarks/parity/m1-v0.1.0.jsonl) · [Locks, conditional writes and ranges](benchmarks/parity/README.md#what-the-checks-establish) · [Deployment options](docs/comparison.md#documented-deployment-options)
 
 ## GitHub Actions benchmark
 
