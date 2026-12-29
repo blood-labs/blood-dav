@@ -113,15 +113,15 @@ class Authentication(Server):
 
 
 class Discovery(Server):
-    environment = dict(Authentication.environment, BLOOD_DAV_EXPERIMENTAL_CLASSES="1")
+    environment = Authentication.environment
 
     def test_options_class_headers_on_challenge_and_errors(self):
         challenge, _ = self.expect(401, "OPTIONS", "*")
-        self.assertEqual(challenge.get_all("DAV"), ["1, 2"])
+        self.assertEqual(challenge.get_all("DAV"), ["1, 2, 3"])
         auth = Digest(challenge["WWW-Authenticate"], "writer:test:only")
         for status, path, body in [(200, "*", None), (415, "/", b"unexpected"), (400, "/%zz", None)]:
             reply, _ = self.expect(status, "OPTIONS", path, body, Authorization=auth)
-            self.assertEqual(reply.get_all("DAV"), ["1, 2"])
+            self.assertEqual(reply.get_all("DAV"), ["1, 2, 3"])
 
 
 class Disk(Authentication):

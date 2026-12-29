@@ -295,8 +295,18 @@ pub fn evaluate(book: Book, mut files: dav.storage.Store, path: str, r: dav.Requ
                 if i >= s.len() { return 400 }
                 let token = s.byte(i) == 60
                 if !token && s.byte(i) != 91 { return 400 }
-                let delim = if token { ">" } else { "]" }
-                let end = s.find_from(delim, i+1) ?? s.len()
+                // An opaque entity tag can contain ']' (RFC 9110 §8.8.3).
+                // Find the closing quote before consuming the outer bracket.
+                let end = s.len()
+                if token {
+                    end = s.find_from(">", i + 1) ?? s.len()
+                } else {
+                    let quote = if s[i+1..].starts_with("W/") { i + 3 } else { i + 1 }
+                    if quote >= s.len() || s.byte(quote) != 34 { return 400 }
+                    let .Ok(last) = try s.find_from("\"", quote + 1) else { return 400 }
+                    end = last + 1
+                    if end >= s.len() || s.byte(end) != 93 { return 400 }
+                }
                 if end == s.len() || end == i + 1 { return 400 }
                 let value = s[i+1..end]
                 let ok = false

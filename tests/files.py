@@ -46,7 +46,7 @@ class Contract:
             ("/missing", {"MKCOL", "PUT"}, {"HEAD", "PROPFIND", "PROPPATCH"}),
         ]:
             opts = self.expect(200, "OPTIONS", path)[0]
-            self.assertIsNone(opts.get("DAV"))
+            self.assertEqual(opts.get_all("DAV"), ["1, 2, 3"])
             methods = set(opts["Allow"].split(", "))
             self.assertTrue(allowed <= methods)
             self.assertFalse(methods & denied)
@@ -225,12 +225,20 @@ class Disk(Contract, Server):
         super().setUp()
 
 
+class DisabledClasses(Server):
+    environment = {"BLOOD_DAV_EXPERIMENTAL_CLASSES": "0"}
+
+    def test_omit_for_control_run(self):
+        self.assertIsNone(self.expect(200, "OPTIONS", "/")[0].get("DAV"))
+        self.expect(207, "PROPFIND", "/", Depth="0")
+
+
 class ExperimentalClasses(Server):
     environment = {"BLOOD_DAV_EXPERIMENTAL_CLASSES": "1"}
 
     def test_writable_opt_in(self):
         for target in ("*", "/"):
-            self.assertEqual(self.expect(200, "OPTIONS", target)[0].get("DAV"), "1, 2")
+            self.assertEqual(self.expect(200, "OPTIONS", target)[0].get("DAV"), "1, 2, 3")
 
 
 class ReadOnly(Server):

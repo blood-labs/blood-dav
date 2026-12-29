@@ -38,7 +38,7 @@ test "PROPFIND distinguishes an unreadable directory from an empty one" {
         provide { ListingDisk, std.sys.SimFs } {
             let state = State {
                 files: dav.storage.open("/root")?, props: dav.properties.init(),
-                auth: dav.auth.Config {}, read_only: true, experimental_classes: false,
+                auth: dav.auth.Config {}, read_only: true, advertise_classes: false,
             }
             let r = dav.Request { method: "PROPFIND", target: "/denied", body: [], headers: Map.new<str,str>() }
             r.headers.insert("depth", "0")
