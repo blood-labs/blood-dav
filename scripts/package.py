@@ -1,4 +1,4 @@
-"""Build and verify three local snapshots from one trusted Git commit on Apple Silicon."""
+"""Build and verify local snapshots or developer preview packages on Apple Silicon."""
 import argparse
 import gzip
 import hashlib
@@ -19,7 +19,7 @@ BLOOD = {
     "UNICODE-LICENSE.txt": "e7a93b009565cfce55919a381437ac4db883e9da2126fa28b91d12732bc53d96",
 }
 
-README = """blood-dav development snapshot for {target}
+README = """blood-dav {label} for {target}
 https://github.com/blood-labs/blood-dav/commit/{commit}
 
 Built with Blood 0.0.26 for local WebDAV testing. Use disposable files.
@@ -29,7 +29,8 @@ Stop with Ctrl-C. Memory mode loses all data on exit.
 This is unencrypted HTTP on 127.0.0.1. Other local processes can connect.
 With no options the current directory is writable. For disk tests use a
 dedicated temporary directory under exclusive control of one process.
-Use --read-only to prevent writes. See ./blood-dav --help for more options.
+Use --read-only to reject client writes. Startup can replay the recovery
+journal. See ./blood-dav --help for more options.
 
 Check files with shasum -a 256 -c SHA256SUMS or sha256sum -c SHA256SUMS.
 The notices directory contains upstream licenses for their respective components.
@@ -54,12 +55,13 @@ def notices(tmp):
     return common, static
 
 
-def bundle(tmp, binary, target, commit, licenses):
-    name = f"blood-dav-{commit[:12]}-{target}"
+def bundle(tmp, binary, target, commit, licenses, preview):
+    name = f"blood-dav-{preview or commit[:12]}-{target}"
+    label = f"{preview} experimental developer preview" if preview else "development snapshot"
     archive = tmp / f"{name}.tar.gz"
     files = dict(licenses)
     files["blood-dav"] = binary.read_bytes()
-    files["README.txt"] = README.format(target=target, commit=commit).encode()
+    files["README.txt"] = README.format(label=label, target=target, commit=commit).encode()
     files["SHA256SUMS"] = "".join(
         f"{hashlib.sha256(data).hexdigest()}  {path}\n" for path, data in sorted(files.items())
     ).encode()
@@ -79,7 +81,7 @@ def bundle(tmp, binary, target, commit, licenses):
     return archive, tmp / name / "blood-dav"
 
 
-def check_host(binary, src, tmp):
+def check_host(binary, src, tmp, version):
     print(linux.output("file", binary), flush=True)
     links = linux.output("otool", "-L", binary)
     print(links, flush=True)
@@ -88,6 +90,8 @@ def check_host(binary, src, tmp):
     if [line.split()[0] for line in links.splitlines()[1:]] != ["/usr/lib/libSystem.B.dylib"]:
         raise RuntimeError("Unexpected macOS dependencies")
     sp.run(["codesign", "--verify", binary], check=True)
+    if linux.output(binary, "--version") != f"blood-dav {version}":
+        raise RuntimeError("Packaged macOS version does not match package.blood")
     env = dict(os.environ, TMPDIR=str(tmp))
     env.pop("BLOOD_DAV_AUTH", None)
     for suite in ("loopback", "transport", "bodies", "files", "auth", "prop_client", "locks", "aliases", "tls"):
@@ -98,9 +102,14 @@ def check_host(binary, src, tmp):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--ref", default="HEAD", help="committed revision to package")
+    parser.add_argument("--preview", action="store_true", help="label packages with the project version")
     args = parser.parse_args()
     with linux.checkout(args.ref) as (tmp, src, out):
         commit = out.name
+        version = linux.project_version(src)
+        preview = f"v{version}" if args.preview else None
+        if preview and ("-" in version or not (src / "LICENSE").is_file()):
+            raise ValueError("A preview requires a numeric release version and a project LICENSE")
         linux.build(tmp, src, out)
         host = tmp / "blood-dav"
         sp.run(["blood", "--frozen", "build", "--offline", "--release", "-o", host],
@@ -110,18 +119,18 @@ def main():
         license_file = src / "LICENSE"
         if license_file.is_file():
             common["LICENSE"] = license_file.read_bytes()
-        mac, exe = bundle(tmp, host, "macos-arm64", commit, common)
-        check_host(exe, src, tmp)
+        mac, exe = bundle(tmp, host, "macos-arm64", commit, common, preview)
+        check_host(exe, src, tmp, version)
         archives = [mac]
         for cpu in linux.TARGETS.values():
             target = f"{cpu}-linux-musl"
             binary = out / f"blood-dav-{target}"
-            archive, exe = bundle(tmp, binary, target, commit, common | static)
+            archive, exe = bundle(tmp, binary, target, commit, common | static, preview)
             # The VM receives the exact bytes unpacked from this archive.
             shutil.copy(exe, binary)
             archives.append(archive)
         linux.test(tmp, src, out)
-        destination = linux.ROOT / "build/snapshots" / commit
+        destination = linux.ROOT / "build" / ("previews" if preview else "snapshots") / commit
         destination.mkdir(parents=True, exist_ok=True)
         with (destination / "SHA256SUMS").open("w") as manifest:
             for archive in sorted(archives):

@@ -22,6 +22,18 @@ After all checks pass, `build/snapshots/<full-commit>/` contains one tar.gz per 
 
 For a repeatability check, save the outer manifest, rerun the same command with the same commit and toolchain, and compare both manifests. The archive writer fixes the order, timestamps, owners and file modes. Other compiler, linker or compression versions can change the bytes.
 
+## Developer preview packages
+
+Run the checks above in a clean checkout of the exact release commit, including its packaging scripts and Linux package pins. To produce versioned archives, use the following commands in place of the snapshot packaging commands.
+
+```sh
+python3 scripts/package.py --preview --ref HEAD
+cd "build/previews/$(git rev-parse HEAD)"
+shasum -a 256 -c SHA256SUMS
+```
+
+Preview packages require a numeric project version and a project license. The packager checks each executable's `--version` against [package.blood](../package.blood) before accepting the build. Each archive names the version and platform. Its README identifies the exact commit. The macOS executable has an ad hoc signature and is not notarized.
+
 ## Snapshot evidence
 
 The [3299ba8 report](../docs/conformance.md#standalone-packages) records two matching builds and 145 HTTP and HTTPS checks per archive. Each archive includes the MIT license. The [verified manifest](../docs/snapshots-3299ba8.sha256) applies to that exact build. The 6a0db19 packages and the earlier results below predate the project license.
