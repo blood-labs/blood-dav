@@ -16,9 +16,9 @@ make release
 ./build/blood-dav --version
 ```
 
-The compiler is pinned in `package.blood`. The release binary itself uses no Blood toolchain.
+The compiler is pinned in `package.blood`. The first build fetches the official Blood XML package at the commit in `package.lock`. The release binary itself uses no Blood toolchain.
 
-## Try the loopback prototype
+## Run locally
 
 ```sh
 ./build/blood-dav --memory --port 0
@@ -40,6 +40,8 @@ Expect `207 Multi-Status` with a DAV collection at `/`. Send Ctrl-C to stop. Omi
 - Disk PUT streams up to 8 GiB through a private stage for chunked requests and files larger than 1 MiB. Disk reads stream from an open descriptor. Other request bodies, including memory uploads, are capped at 16 MiB. Interrupt and terminate signals clean up uploads. A crash or power loss can leave unused staging files under `.blood-dav`. Each connection handles up to 100 requests within 30 seconds. Keep the served tree under exclusive control of one process. The path-based disk backend assumes other processes do not replace folders while it is running.
 
 ## Compatibility checks
+
+See the [RFC 4918 matrix](docs/conformance.md), [client results and access boundaries](docs/clients.md) and [property recovery guide](docs/property-recovery.md).
 
 The writable server implements the base DAV and locking methods and advertises `DAV: 1, 2`. Passing the standard Litmus groups is one check, not complete RFC coverage. To rerun the five groups against both backends with [Litmus 0.18](https://notroj.github.io/litmus/) installed, use the following commands.
 
