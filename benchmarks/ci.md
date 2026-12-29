@@ -5,12 +5,12 @@ Use Python 3.10+ on an unprivileged Linux runner with pidfds, a writable workspa
 ```sh
 python3 benchmarks/ci.py --binary build/blood-dav \
   --rclone "$tools/usr/bin/rclone" --apache "$tools/usr/sbin/apache2" \
-  --modules "$tools/usr/lib/apache2/modules" --cycles 36 --output build/ci.json
+  --modules "$tools/usr/lib/apache2/modules" --apache-mpm prefork --cycles 36 --output build/ci.json
 ```
 
 Each cycle runs three fresh processes sequentially on one runner. The driver shuffles all six possible orders once per block of six cycles using seed 4918. The file records the actual order and every sample. At 36 cycles each program runs first, second and last 12 times. Report each architecture and run separately. Shared CPU, filesystem cache and noisy neighbors affect the measurements.
 
-All three use a new directory beside the output file, an ephemeral IPv4 loopback port, anonymous HTTP and the server's default ETag policy. No password hashing or TLS handshake is timed. [Apache -X](https://httpd.apache.org/docs/2.4/programs/httpd.html) runs the event MPM in a single process with a private mod_dav setup. Rclone uses `serve webdav` with an empty config. The driver does no installation and does not modify the machine's service configuration.
+All three use a new directory beside the output file, an ephemeral IPv4 loopback port, anonymous HTTP and the server's default ETag policy. No password hashing or TLS handshake is timed. [Apache -X](https://httpd.apache.org/docs/2.4/programs/httpd.html) runs a private mod_dav setup in a single process. For sequential requests, the hosted comparison selects prefork to avoid starting an event thread pool. Use `--apache-mpm event` to repeat the original configuration. Two Arm64 jobs each recorded an abnormal event process exit during shutdown in [#74](https://github.com/blood-labs/blood-dav/issues/74). Each report records its MPM. Keep the results separate. Rclone uses `serve webdav` with an empty config. The driver does no installation and does not modify the machine's service configuration.
 
 ## What a sample measures
 

@@ -77,8 +77,8 @@ jobs:
           export LD_LIBRARY_PATH="$tools/usr/lib/$(gcc -print-multiarch)"
           python3 benchmarks/ci.py --binary build/blood-dav \
             --rclone "$tools/usr/bin/rclone" --apache "$tools/usr/sbin/apache2" \
-            --modules "$tools/usr/lib/apache2/modules" --cycles 36 --output build/ci.json
-          echo '### Disk, anonymous HTTP, medians unless marked p95' >> "$GITHUB_STEP_SUMMARY"
+            --modules "$tools/usr/lib/apache2/modules" --apache-mpm prefork --cycles 36 --output build/ci.json
+          echo '### Disk, anonymous HTTP, Apache prefork -X, medians unless marked p95' >> "$GITHUB_STEP_SUMMARY"
           python3 benchmarks/ci_table.py build/ci.json >> "$GITHUB_STEP_SUMMARY"
       - name: Keep all trials, including unsuccessful ones
         if: always() && hashFiles('build/ci.json') != ''

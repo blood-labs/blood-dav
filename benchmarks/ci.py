@@ -65,16 +65,16 @@ def environment(tmp):
     return env
 
 
-def command(name, binary, root, port, modules):
+def command(name, binary, root, port, modules, mpm):
     if name == "blood-dav":
         return [binary, root, "--port", str(port)]
     if name == "rclone":
         return [binary, "serve", "webdav", root, "--addr", f"{HOST}:{port}",
                 "--config", "/dev/null", "--cache-dir", root.parent, "--log-level", "ERROR"]
-    # Ubuntu apache2-bin: unixd is built in. -X keeps the event MPM in one process.
+    # Ubuntu apache2-bin: unixd is built in. -X keeps the chosen MPM in one process.
     conf = root.parent / "apache.conf"
     loads = "\n".join(f'LoadModule {mod}_module "{modules}/mod_{mod}.so"' for mod in
-                      ("mpm_event", "authz_core", "dav", "dav_fs"))
+                      (f"mpm_{mpm}", "authz_core", "dav", "dav_fs"))
     conf.write_text(f'''ServerRoot "{root.parent}"
 {loads}
 ServerName {HOST}
@@ -246,7 +246,7 @@ def trial(args, name, binary, validate=False):
             with socket.socket() as probe:
                 probe.bind((HOST, 0))
                 port = probe.getsockname()[1]
-            cmd = command(name, binary, root, port, args.modules)
+            cmd = command(name, binary, root, port, args.modules, args.apache_mpm)
             env = environment(tmp)
             with (tmp / "diagnostic").open("wb") as log:
                 row["_launch"] = CLOCK()
@@ -288,6 +288,7 @@ def main():
     parser.add_argument("--binary", type=Path, default=Path("build/blood-dav"))
     parser.add_argument("--rclone", type=Path, required=True)
     parser.add_argument("--apache", type=Path, required=True)
+    parser.add_argument("--apache-mpm", choices=("prefork", "event"), default="prefork")
     parser.add_argument("--modules", type=Path, required=True)
     parser.add_argument("--cycles", type=int, default=36)
     parser.add_argument("--output", type=Path, required=True)
@@ -308,7 +309,7 @@ def main():
                   started_utc=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
                   driver_sha256=digest(Path(__file__)),
                   workload=dict(auth="none", storage="disk", connections="close", files=len(FILES),
-                                bytes_per_file=4096, requests=42, apache="event -X"),
+                                bytes_per_file=4096, requests=42, apache=f"{args.apache_mpm} -X"),
                   results={}, order=[])
     for name, flag in zip(SERVERS, ("--version", "version", "-v")):
         binary = tools[name] = tools[name].resolve()
