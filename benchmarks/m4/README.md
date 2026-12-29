@@ -1,5 +1,8 @@
 # Apple M4 disk comparison at bbb60b8
 
+See the [separate M4 comparison at 6a0db19](6a0db19/README.md) for the newer
+seven-server run and paired shutdown measurements against this release.
+
 The candidate met the 5 ms SIGTERM target. After a validated GET, shutdown took
 0.334 ms at the median and 0.532 ms at p99. A second test paired both
 revisions in random order. All 1,000 candidate processes in that test exited
