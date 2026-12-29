@@ -1,27 +1,162 @@
 namespace dav.server
 
-// Serve one HTTP exchange per connection during the initial loopback proof.
-priv fn exchange(fd: std.os.Fd) needs { std.sys.Net } fails { std.sys.IoError } {
-    let head = std.bytes.Bytes.new()
+priv const WORKERS: u64 = 8
+priv const REQUESTS: u64 = 100
+
+// Carry unread bytes across reads, including the beginning of the next request.
+// On EOF before a fresh request, the client has closed its side normally.
+priv fn until(fd: std.os.Fd, mut buf: std.bytes.Bytes, sep: str, limit: u64, overflow: u16) -> u64
+    needs { std.sys.Net } fails { std.sys.IoError, dav.protocol.Rejected } {
+    let scan: u64 = 0
     loop {
-        let n = std.sys.Net.recv_upto(fd, mut head, dav.protocol.MAX_HEAD - head.len())?
-        if n == 0 && head.is_empty() { return }
-        let reply = dav.protocol.inspect(head)
-        if n > 0 && reply is .NeedMore { continue }
-        std.sys.Net.send(fd, dav.protocol.response(reply))?
-        return
+        let end = std.bytes.find(buf, scan, buf.len(), sep)
+        if end < buf.len() && end + sep.len() <= limit { return end }
+        if buf.len() >= limit { fail dav.protocol.Rejected { status: overflow } }
+        if buf.len() >= sep.len() { scan = buf.len() - sep.len() + 1 }
+        if std.sys.Net.recv_upto(fd, mut buf, limit - buf.len())? == 0 {
+            fail dav.protocol.Rejected { status: 400 }
+        }
     }
 }
 
-pub fn run(port: u16) needs { std.sys.Net, std.sys.Stdio } fails { std.sys.IoError } {
-    let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(port), std.sys.ListenOptions { backlog: 16 })?
+priv fn collect(fd: std.os.Fd, mut buf: std.bytes.Bytes, mut body: std.bytes.Bytes, size: u64)
+    needs { std.sys.Net } fails { std.sys.IoError, dav.protocol.Rejected } {
+    let buffered = std.num.min(size, buf.len())
+    body.push_bytes(buf.view_range(0, buffered))
+    buf.consume(buffered)
+    let left = size - buffered
+    while left > 0 {
+        let n = std.sys.Net.recv_upto(fd, mut body, std.num.min(left, 65536u64))?
+        if n == 0 { fail dav.protocol.Rejected { status: 400 } }
+        left -= n
+    }
+}
+
+priv fn chunks(fd: std.os.Fd, mut buf: std.bytes.Bytes, mut body: std.bytes.Bytes)
+    needs { std.sys.Net } fails { std.sys.IoError, dav.protocol.Rejected } {
+    loop {
+        let line = until(fd, mut buf, "\r\n", dav.protocol.MAX_LINE, 400)?
+        let size = dav.protocol.chunk_size(buf.view_range(0, line), dav.protocol.MAX_BODY - body.len())?
+        buf.consume(line + 2)
+        if size == 0 { break }
+        collect(fd, mut buf, mut body, size)?
+        if until(fd, mut buf, "\r\n", 2, 400)? != 0 { fail dav.protocol.Rejected { status: 400 } }
+        buf.consume(2)
+    }
+    // Trailers are consumed for framing only. They cannot modify conditions or headers.
+    let remaining = dav.protocol.MAX_HEAD
+    loop {
+        let n = until(fd, mut buf, "\r\n", remaining, 431)?
+        buf.consume(n + 2)
+        if n == 0 { return }
+        remaining -= n + 2
+    }
+}
+
+priv fn read(fd: std.os.Fd, mut buf: std.bytes.Bytes) -> dav.protocol.Head
+    needs { std.sys.Net } fails { std.sys.IoError, dav.protocol.Rejected } {
+    let end = until(fd, mut buf, "\r\n\r\n", dav.protocol.MAX_HEAD, 431)?
+    let head = dav.protocol.parse_head(buf.view_range(0, end))?
+    buf.consume(end + 4)
+    if head.expect_continue && (head.length > 0 || head.chunked) {
+        std.sys.Net.send(fd, "HTTP/1.1 100 Continue\r\n\r\n")?
+    }
+    let body = std.bytes.Bytes.new()
+    if head.chunked {
+        chunks(fd, mut buf, mut body)?
+    } else if head.length > 0 {
+        collect(fd, mut buf, mut body, head.length)?
+    }
+    head.request.body = std.bytes.Bytes.into_vec(move body)
+    head
+}
+
+priv fn reason(status: u16) -> str {
+    match status {
+        200 => "OK",
+        201 => "Created",
+        204 => "No Content",
+        206 => "Partial Content",
+        207 => "Multi-Status",
+        301 => "Moved Permanently",
+        304 => "Not Modified",
+        400 => "Bad Request",
+        401 => "Unauthorized",
+        403 => "Forbidden",
+        404 => "Not Found",
+        405 => "Method Not Allowed",
+        409 => "Conflict",
+        411 => "Length Required",
+        412 => "Precondition Failed",
+        413 => "Content Too Large",
+        415 => "Unsupported Media Type",
+        416 => "Range Not Satisfiable",
+        417 => "Expectation Failed",
+        422 => "Unprocessable Content",
+        423 => "Locked",
+        424 => "Failed Dependency",
+        431 => "Request Header Fields Too Large",
+        500 => "Internal Server Error",
+        501 => "Not Implemented",
+        502 => "Bad Gateway",
+        503 => "Service Unavailable",
+        507 => "Insufficient Storage",
+        _ => "",
+    }
+}
+
+priv fn send(fd: std.os.Fd, reply: dav.Response, close: bool, head: bool)
+    needs { std.sys.Net } fails { std.sys.IoError } {
+    let no_body = reply.status == 204 || reply.status == 304
+    let length = if no_body || reply.headers.lower().contains("content-length:") { "" }
+        else { "Content-Length: ${reply.body.len()}\r\n" }
+    let connection = if close { "Connection: close\r\n" } else { "" }
+    std.sys.Net.send(fd, "HTTP/1.1 ${reply.status} ${reason(reply.status)}\r\n${reply.headers}${length}${connection}\r\n")?
+    if !head && !no_body && !reply.body.is_empty() { std.sys.Net.send(fd, reply.body)? }
+}
+
+// Each worker owns a single connection. Only the application transaction is
+// serialized. Reading uploads and sending replies never hold the shared lock.
+priv fn serve(fd: std.os.Fd, app: std.sync.Mutex<dav.app.State>)
+    needs { std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { std.sys.IoError } {
+    let buf = std.bytes.Bytes.new()
+    let count: u64 = 0
+    while count < REQUESTS {
+        if buf.is_empty() && std.sys.Net.recv_upto(fd, mut buf, dav.protocol.MAX_HEAD)? == 0 { return }
+        let head = try { read(fd, mut buf)? } catch {
+            dav.protocol.Rejected { status } => {
+                send(fd, dav.Response { status }, true, false)?
+                return
+            },
+            _ => ?,
+        }
+        count += 1
+        let close = head.close || count == REQUESTS
+        let reply = app.with { mut state => dav.app.handle(mut state, head.request) }
+        send(fd, reply, close, head.request.method == "HEAD")?
+        if close { return }
+    }
+}
+
+priv fn worker(listener: std.os.Fd, app: std.sync.Mutex<dav.app.State>)
+    needs { std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
+    loop {
+        let .Ok(client) = try std.sys.Net.accept(listener) else { return }
+        defer { std.sys.Net.close_quiet(move client) }
+        // An abandoned connection must not retain its worker indefinitely.
+        let completed: Option<()> = try { with_timeout(std.time.seconds(30)) { serve(client, app)? } }
+        if completed.is_none() { continue }
+    }
+}
+
+pub fn run(port: u16, root: str, read_only: bool)
+    needs { std.sys.Net, std.sys.Stdio, std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks, std.sys.Env }
+    fails { std.sys.IoError } {
+    let app = std.sync.Mutex.new(dav.app.init(root, read_only)?)
+    defer { let _ = std.sync.Mutex.into_inner(move app) }
+    let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(port), std.sys.ListenOptions { backlog: 64 })?
     defer { std.sys.Net.close_quiet(move listener) }
     let bound = std.sys.Net.local_port(listener)?
     std.sys.Stdio.write_out("http://127.0.0.1:${bound}/\n")?
-    loop {
-        let client = std.sys.Net.accept(listener)?
-        defer { std.sys.Net.close_quiet(move client) }
-        // A disconnected peer must not end the listener.
-        exchange(client) ?? ()
-    }
+    let _ = std.tasks.for_n_bounded(WORKERS, WORKERS) { _i => worker(listener, app) }
 }
