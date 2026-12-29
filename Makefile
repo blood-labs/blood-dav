@@ -1,17 +1,25 @@
-.PHONY: build test check release check-tls
+BLOOD = blood
+
+.PHONY: build test check check-http release check-tls check-release
 
 build:
 	mkdir -p build
-	blood build -o build/blood-dav
+	$(BLOOD) build -o build/blood-dav
 
 test:
-	blood test
+	$(BLOOD) test
 
 check:
-	blood check
-	blood lint
+	$(BLOOD) check
+	$(BLOOD) lint
 	$(MAKE) test build
-	test "$$(./build/blood-dav --version)" = "blood-dav 0.1.0-dev"
+	$(MAKE) check-http
+
+# Exercise the executable just built, in either build mode.
+check-http:
+	@set -e; version=$$(awk -F'"' '/^[[:space:]]*version:/ { print $$2 }' package.blood); \
+		actual=$$(./build/blood-dav --version); echo "$$actual"; \
+		test -n "$$version" && test "$$actual" = "blood-dav $$version"
 	./build/blood-dav --help
 	@status=0; ./build/blood-dav --unknown 2>/dev/null || status=$$?; test "$$status" = 2
 	python3 tests/loopback.py ./build/blood-dav
@@ -25,8 +33,12 @@ check:
 
 release:
 	mkdir -p build
-	blood build --release -o build/blood-dav
+	$(BLOOD) build --release -o build/blood-dav
 
 # Only this test fixture needs the openssl CLI to create disposable loopback certificates.
 check-tls: release
 	python3 tests/tls.py ./build/blood-dav
+
+check-release: check-tls
+	$(BLOOD) test --release
+	$(MAKE) check-http

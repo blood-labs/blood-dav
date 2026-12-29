@@ -3,8 +3,8 @@ name: Linux
 'on':
   pull_request:
     # A stacked PR first targets its parent. Retargeting to integration is an edit.
-    types: [opened, synchronize, reopened, edited]
-    branches: [integration]
+    types: [opened, synchronize, reopened, edited, ready_for_review]
+    branches: [integration, main]
 
 permissions:
   contents: read
@@ -45,15 +45,23 @@ jobs:
           mkdir toolchain
           tar -xzf "$archive" -C toolchain
           echo "$RUNNER_TEMP/toolchain" >> "$GITHUB_PATH"
-      - name: Check and test
+      - name: Fetch the locked packages
         run: |
-          blood --version
-          make check
-      - name: Verify release build and runtime dependencies
+          blood --version | grep '^blood 0\.0\.26 '
+          blood pkg fetch
+          git diff --exit-code HEAD -- package.blood package.lock
+      - name: Test development and release builds offline
+        env:
+          BLOOD_OFFLINE: '1'
         run: |
-          make release
-          ./build/blood-dav --version
+          make BLOOD='blood --frozen' check
+          make BLOOD='blood --frozen' check-release
+          git diff --exit-code HEAD -- package.blood package.lock
+      - name: Require only the system C library in the release
+        shell: bash
+        run: |
+          export LC_ALL=C
           ldd ./build/blood-dav
-          python3 tests/loopback.py ./build/blood-dav
-          python3 tests/auth.py ./build/blood-dav
-          python3 tests/tls.py ./build/blood-dav
+          needed=$(readelf -dW ./build/blood-dav | awk -F '[][]' '/\(NEEDED\)/ {print $2}')
+          printf 'ELF dependencies\n%s\n' "$needed"
+          test "$needed" = libc.so.6
