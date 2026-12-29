@@ -131,6 +131,18 @@ pub fn xml_declaration(raw: [u8]) -> Option<str> {
     .Some(charset)
 }
 
+// The scanner checks the entire XML Name. After a colon the local part
+// must start a new NCName. Exclude the continuation-only characters from
+// XML 1.0 §2.3 and reject a second colon (Namespaces in XML §4).
+priv fn valid_local(local: str) -> bool {
+    if local.contains(":") { return false }
+    for c in local.chars() {
+        return !(c == '-' || c == '.' || (c >= '0' && c <= '9') || c == 0xb7 ||
+                 (c >= 0x300 && c <= 0x36f) || (c >= 0x203f && c <= 0x2040))
+    }
+    false
+}
+
 priv fn read_node(tok: xml.Token, raw: [u8], move bindings: Map<str, str>, inherited_lang: str) -> Option<Node> {
     let attrs = tok.attrs(raw)
     loop {
@@ -144,7 +156,7 @@ priv fn read_node(tok: xml.Token, raw: [u8], move bindings: Map<str, str>, inher
         } else if key.starts_with("xmlns:") {
             let prefix = key[6..]
             let value = a.value(raw)
-            if prefix.is_empty() || prefix.contains(":") || value.is_empty() ||
+            if !valid_local(prefix) || value.is_empty() ||
                 prefix == "xmlns" || value == XMLNS_URI || (prefix == "xml") != (value == XML_URI) {
                 return .None
             }
@@ -162,7 +174,7 @@ priv fn read_node(tok: xml.Token, raw: [u8], move bindings: Map<str, str>, inher
         let full = std.text.from_utf8_slice(a.qualified(raw)) ?? ""
         if full == "xmlns" || prefix == "xmlns" { continue }
         let local = std.text.from_utf8_slice(a.local(raw)) ?? ""
-        if full.starts_with(":") || prefix.contains(":") || local.is_empty() || local.contains(":") { return .None }
+        if full.starts_with(":") || prefix.contains(":") || !valid_local(local) { return .None }
         // Default namespaces never apply to attributes. Distinct prefixes may
         // still bind the same expanded attribute name (Namespaces in XML §6.3).
         if !prefix.is_empty() {
@@ -178,7 +190,7 @@ priv fn read_node(tok: xml.Token, raw: [u8], move bindings: Map<str, str>, inher
     let qualified = std.text.from_utf8_slice(tok.qualified(raw)) ?? ""
     let local = std.text.from_utf8_slice(tok.local(raw)) ?? ""
     let prefix = std.text.from_utf8_slice(tok.prefix(raw)) ?? ""
-    if qualified.starts_with(":") || prefix.contains(":") || local.contains(":") || local.is_empty() { return .None }
+    if qualified.starts_with(":") || prefix.contains(":") || !valid_local(local) { return .None }
     let ns = if prefix == "xml" { XML_URI } else { bindings.lookup(prefix) ?? "" }
     if !prefix.is_empty() && ns.is_empty() { return .None }
     if !language.is_empty() { ordinary.push(" xml:lang=\"${attribute(language)}\"") }

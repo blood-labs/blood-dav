@@ -52,6 +52,26 @@ class BodyContract:
         _, result = self.expect(207, "PROPFIND", "/", FIND.encode(), Depth="0")
         self.assertIn(b"<?client keep?>", result)
 
+    def test_xml_local_names_are_checked_before_any_change(self):
+        # Each of these characters may continue an XML name but cannot
+        # start the local part of a QName (Namespaces in XML §4).
+        for first in ("1", ".", "-", "\u00b7", "\u0301", "\u203f", "\u2040"):
+            with self.subTest(first=first):
+                invalid = f"<p:{first}bad/>"
+                self.expect(400, "PROPFIND", "/", FIND.replace("<p:note/>", invalid).encode())
+                for child in (invalid, f'<p:v p:{first}bad="1"/>', f'<p:v xmlns:{first}bad="urn:x"/>'):
+                    patch = PATCH.replace("</prop>", child + "</prop>")
+                    self.expect(400, "PROPPATCH", "/", patch.encode())
+                owner = LOCK.replace("Ω", f'<v:{first}bad xmlns:v="urn:x"/>')
+                self.expect(400, "LOCK", "/missing", owner.encode())
+        self.expect(404, "GET", "/missing")
+        _, response = self.expect(207, "PROPFIND", "/", FIND.encode(), Depth="0")
+        self.assertIn("404", ET.fromstring(response).findtext(f".//{DAV}status"))
+        name = "É1.-\u00b7\u0301雪"
+        for verb, xml in (("PROPPATCH", PATCH), ("PROPFIND", FIND)):
+            _, data = self.expect(207, verb, "/", xml.replace("p:note", f"p:{name}").encode())
+            self.assertIsNotNone(ET.fromstring(data).find(f".//{{urn:example}}{name}"))
+
     def test_xml_encodings(self):
         variants = (
             ("utf-8", b"", "text/xml; charset=utf-8"),
