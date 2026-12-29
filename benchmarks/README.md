@@ -19,7 +19,7 @@ python3 -B benchmarks/run.py --mode disk --full \
   --version-label "$(git rev-parse HEAD) release" --output build/disk-full.json
 ```
 
-Large transfers require a server that accepts 1 GiB requests and enough local capacity for staging. Running `--full` with the memory backend can consume several GiB of RAM. Use `--only` to restrict groups. Each row below is an independent process. Each lifecycle iteration starts another process.
+Large transfers require a server that accepts 1 GiB requests and enough local capacity for staging. The memory backend limits each upload to 16 MiB. For a full memory run use `--mode memory --full --only lifecycle conditions small listing mixed`. Each row below is an independent process. Each lifecycle iteration starts another process.
 
 | Group | Quick | Full | Validation |
 | --- | --- | --- | --- |
@@ -72,3 +72,5 @@ Adapters are trusted test code. The runner passes `BINARY ROOT --port 0` with ab
 - `announce_ms` is time to URL output, when supported. `ready_ms` runs from process launch through authenticated HEAD. `stop_ms` starts at SIGTERM and ends when the driver reaps the process, sampled at 0.2 ms intervals. `release_ms` also includes work and port reuse. `total_ms` additionally includes temporary setup and removal, including any password-file creation. Fresh processes can use warmed OS caches.
 - `work_ms` includes client preparation, responses and correctness checks. Request latency includes the HTTP exchange and streaming byte comparisons. XML validation and setup writes for listings are outside the listing latency. Transfer rates use verified payload bytes per measured upload or download. Small and mixed throughput includes verification requests.
 - `cpu_ms` and `peak_rss_bytes` come from wait4 for the child lifetime. Idle RSS is sampled via ps immediately after readiness outside lifecycle trials, or null when unavailable. The Python driver is separate. Process RSS includes in-memory file contents. Report concurrent processes, full CI job time and client setup separately.
+
+See [M1 Pro full workloads and CI examples](m1/README.md) for measurements, raw samples, workload boundaries and reproducible invocations.
