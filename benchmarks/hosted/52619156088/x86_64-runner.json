@@ -1,0 +1,13 @@
+{
+  "run": "52619156088",
+  "commit": "a9dc3f843facad5b2b6b3c7047044155df972938",
+  "runner": "ubuntu-24.04",
+  "os": "Ubuntu 24.04.5 LTS",
+  "architecture": "x86_64",
+  "cpus": 2,
+  "model": "Intel(R) Xeon(R) 6973P-C",
+  "implementer": null,
+  "part": null,
+  "mem_total_kib": 8121948,
+  "filesystem": "ext4"
+}
