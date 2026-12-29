@@ -58,7 +58,8 @@ test "disk tree contract and restart persistence" {
         contract(mut s)?
         let later = open(temp.path())?
         assert read(later, "/a")? == std.bytes.of_str("sibling")
-        assert std.sys.Fs.list(temp.path())?.len() == 1
+        assert list(later, "/").len() == 1
+        assert std.sys.Fs.list(temp.join(".blood-dav")?)?.is_empty()
     }
 }
 
@@ -80,7 +81,7 @@ test "disk links are absent from listings and cannot act as parents" {
     }
 }
 
-test "failed recursive copy leaves the old destination and no staging directory" {
+test "failed tree operations preserve the source and destination and clean private staging" {
     provide { std.sys.Host } {
         let temp = std.r#test.TempDir.with_prefix("dav-rollback-")?
         defer { temp.close() ?? () }
@@ -91,9 +92,14 @@ test "failed recursive copy leaves the old destination and no staging directory"
         assert put(mut s, "/dst/file", "old") == 201
         std.sys.Fs.symlink("file", temp.join("src/link")?)?
         assert copy(mut s, "/src", "/dst", false, true, false) == 403
+        assert copy(mut s, "/src", "/dst", true, true, false) == 403
+        assert copy(mut s, "/dst", "/src", false, true, false) == 403
+        assert copy(mut s, "/dst", "/src", true, true, false) == 403
+        assert remove(mut s, "/src") == 403
         assert read(s, "/dst/file")? == std.bytes.of_str("old")
         assert read(s, "/src/file")? == std.bytes.of_str("new")
-        assert std.sys.Fs.list(temp.path())?.len() == 2
+        assert list(s, "/").len() == 2
+        assert std.sys.Fs.list(temp.join(".blood-dav")?)?.is_empty()
     }
 }
 
@@ -115,7 +121,8 @@ test "disk entity tags cover binary data across multiple reads" {
         assert copy(mut s, "/binary", "/copy", true, true, false) == 204
         assert stat(s, "/binary").is_none()
         assert remove(mut s, "/copy") == 204
-        assert std.sys.Fs.list(temp.path())?.is_empty()
+        assert list(s, "/").is_empty()
+        assert std.sys.Fs.list(temp.join(".blood-dav")?)?.is_empty()
     }
 }
 
