@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import xml.etree.ElementTree as ET
 
 from tls import CERT, ENV, KEY, TIMEOUT, certificate, server
 
@@ -16,48 +17,57 @@ AUTH = {"BLOOD_DAV_AUTH": "fixture:temporary"}
 BASIC = "Basic " + base64.b64encode(b"fixture:temporary").decode()
 
 
-class PrivateListener(unittest.TestCase):
+class Exchange(unittest.TestCase):
+    """Shared client assertions for the guest and the two-namespace test."""
+
+    def exercise(self, ip, port, ctx, *, source_ip=None):
+        def request(method, path, status, fields=None, body=None, *, authenticated=True):
+            client = http.client.HTTPSConnection(ip, port, context=ctx, timeout=TIMEOUT)
+            headers = {"Origin": ORIGIN, **(fields or {})}
+            if authenticated:
+                headers["Authorization"] = BASIC
+            try:
+                client.connect()
+                if source_ip is not None:
+                    self.assertEqual(client.sock.getsockname()[0], source_ip)
+                    self.assertEqual(client.sock.getpeername()[:2], (ip, port))
+                client.request(method, path, body, headers)
+                with client.getresponse() as reply:
+                    payload = reply.read()
+                    self.assertEqual(reply.status, status, (method, path))
+                    self.assertEqual(reply.headers["Access-Control-Allow-Origin"], ORIGIN)
+                    self.assertEqual(reply.headers["Access-Control-Allow-Credentials"], "true")
+                    return reply.headers, payload
+            finally:
+                client.close()
+
+        request("OPTIONS", "/", 401, authenticated=False)
+        request("OPTIONS", "/", 204, {"Access-Control-Request-Method": "PROPFIND",
+                "Access-Control-Request-Headers": "Authorization, Depth"}, authenticated=False)
+        self.assertEqual(request("OPTIONS", "/", 200)[0]["DAV"], "1, 2, 3")
+        listing = ET.fromstring(request("PROPFIND", "/", 207, {"Depth": "1"})[1])
+        self.assertEqual(listing.tag, "{DAV:}multistatus")
+        self.assertEqual(listing.findtext("{DAV:}response/{DAV:}href"), "/")
+        data = bytes(range(256)) * 16
+        request("PUT", "/file", 201, {"If-None-Match": "*"}, data)
+        headers, received = request("GET", "/file", 200)
+        self.assertEqual(received, data)
+        tag = headers["ETag"]
+        self.assertTrue(tag and not tag.startswith("W/"))
+        request("PUT", "/file", 204, {"If-Match": tag}, data[::-1])
+        request("PUT", "/file", 412, {"If-Match": tag}, data)
+        request("MOVE", "/file", 201, {"Destination": f"https://{ip}:{port}/moved"})
+        self.assertEqual(request("GET", "/moved", 200)[1], data[::-1])
+        request("DELETE", "/moved", 204)
+
+
+class PrivateListener(Exchange):
     @classmethod
     def setUpClass(cls):
-        # Never run these binds on a developer machine or a hosted CI runner.
+        # This suite specifically requires the package guest and its loopback aliases.
         if (sys.platform != "linux" or os.getppid() != 1 or not Path("/expected-version").is_file()
                 or os.listdir("/sys/class/net") != ["lo"]):
             raise RuntimeError("requires the isolated scripts/linux/init guest")
-
-    def exercise(self, ip, root, env, ctx):
-        with server(sys.argv[1], env, root, bind_ip=ip) as (_, port):
-            def request(method, path, status, fields=None, body=None, *, authenticated=True):
-                client = http.client.HTTPSConnection(ip, port, context=ctx, timeout=TIMEOUT)
-                headers = {"Origin": ORIGIN, **(fields or {})}
-                if authenticated:
-                    headers["Authorization"] = BASIC
-                try:
-                    client.request(method, path, body, headers)
-                    with client.getresponse() as reply:
-                        payload = reply.read()
-                        self.assertEqual(reply.status, status, (method, path))
-                        self.assertEqual(reply.headers["Access-Control-Allow-Origin"], ORIGIN)
-                        self.assertEqual(reply.headers["Access-Control-Allow-Credentials"], "true")
-                        return reply.headers, payload
-                finally:
-                    client.close()
-
-            request("OPTIONS", "/", 401, authenticated=False)
-            request("OPTIONS", "/", 204, {"Access-Control-Request-Method": "PROPFIND",
-                    "Access-Control-Request-Headers": "Authorization, Depth"}, authenticated=False)
-            self.assertEqual(request("OPTIONS", "/", 200)[0]["DAV"], "1, 2, 3")
-            self.assertIn(b"multistatus", request("PROPFIND", "/", 207, {"Depth": "1"})[1])
-            data = bytes(range(256)) * 16
-            request("PUT", "/file", 201, {"If-None-Match": "*"}, data)
-            headers, received = request("GET", "/file", 200)
-            self.assertEqual(received, data)
-            tag = headers["ETag"]
-            self.assertTrue(tag and not tag.startswith("W/"))
-            request("PUT", "/file", 204, {"If-Match": tag}, data[::-1])
-            request("PUT", "/file", 412, {"If-Match": tag}, data)
-            request("MOVE", "/file", 201, {"Destination": f"https://{ip}:{port}/moved"})
-            self.assertEqual(request("GET", "/moved", 200)[1], data[::-1])
-            request("DELETE", "/moved", 204)
 
     def test_private_and_shared_addresses(self):
         for ip in ("100.80.42.1", "192.168.43.2"):
@@ -79,7 +89,8 @@ class PrivateListener(unittest.TestCase):
                 disk.mkdir()
                 for root in (disk, "--memory"):
                     with self.subTest(ip=ip, memory=root == "--memory"):
-                        self.exercise(ip, root, env, ctx)
+                        with server(sys.argv[1], env, root, bind_ip=ip) as (_, port):
+                            self.exercise(ip, port, ctx)
 
 
 if __name__ == "__main__":

@@ -16,7 +16,7 @@ Omit `--bind` to keep the default. The following command explicitly selects loop
 
 Before binding off loopback, configure **all three** of `BLOOD_DAV_AUTH`, `BLOOD_DAV_TLS_CERT` and `BLOOD_DAV_TLS_KEY` as described below. Use a certificate valid for the address or hostname that clients use. Startup fails if authentication or TLS cannot be initialized. Read-only mode and [CORS](#browser-access-with-cors) leave these requirements in place.
 
-The [policy tests](../bind.blood) use synthetic addresses and simulated settings. The [HTTP](../tests/bind.py) and [HTTPS](../tests/tls.py) fixtures open sockets only on loopback. The [isolated Linux guest](../scripts/linux/README.md#toolchain-and-guest) also exercises private and shared addresses assigned to guest loopback. None of these tests establishes routing, VPN configuration or reachability from another machine.
+The [policy tests](../bind.blood) use synthetic addresses and simulated settings. The [HTTP](../tests/bind.py) and [HTTPS](../tests/tls.py) fixtures open sockets only on loopback. The [isolated Linux guest](../scripts/linux/README.md#toolchain-and-guest) also exercises private and shared addresses assigned to guest loopback. The [isolated Ethernet test](../CONTRIBUTING.md#test-a-private-listener-on-disposable-linux) sends requests between separate Linux network namespaces. These fixtures do not test a real LAN, VPN or another device.
 
 ## Choose a local mode
 

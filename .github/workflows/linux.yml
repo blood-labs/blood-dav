@@ -65,3 +65,7 @@ jobs:
           needed=$(readelf -dW ./build/blood-dav | awk -F '[][]' '/\(NEEDED\)/ {print $2}')
           printf 'ELF dependencies\n%s\n' "$needed"
           test "$needed" = libc.so.6
+      - name: Verify private HTTPS across an isolated virtual Ethernet pair
+        if: matrix.arch == 'x86_64'
+        timeout-minutes: 3
+        run: python3 -B tests/lan.py --disposable ./build/blood-dav
