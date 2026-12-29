@@ -1,5 +1,9 @@
 # WebDAV benchmarks
 
+See the [hosted Ubuntu comparison](hosted/README.md) for the anonymous CI fixture, [Apple M4](m4/README.md) for seven local servers and [M1 Pro](m1/README.md) for authenticated workloads. Compare servers within the same run and method.
+
+## Authenticated workloads
+
 Run from the repository root on Linux or macOS with Python 3.9 or newer. Only the test driver needs Python. Each sample starts a new loopback child with temporary credentials, an empty private directory or memory backend, and a fresh port. There is no remote URL option.
 
 ## Quick check

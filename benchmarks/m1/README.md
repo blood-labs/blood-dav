@@ -1,5 +1,23 @@
 # Apple M1 Pro measurements
 
+## Current Digest smoke test
+
+On the M1 Pro, the [6a0db19 release](https://github.com/blood-labs/blood-dav/commit/6a0db197e5a28bdaf3dccfec7eae83b9c76c64df) passed all 18 quick workload groups. This [short validation run](6a0db19.json) used Digest SHA-256, 35 fresh processes per backend, Blood 0.0.26 and macOS 27.2.1 arm64. The computer was also running development checks. These results include scheduling delays. The longer historical run below used a different binary and authentication scheme.
+
+| Backend | Ready p50 / p95, ms | Stop p50 / p95, ms | Peak RSS p50, MiB |
+| --- | ---: | ---: | ---: |
+| Disk | 6.25 / 10.93 | 0.84 / 1.53 | 4.08 |
+| Memory | 7.88 / 25.93 | 1.09 / 3.38 | 3.92 |
+
+Readiness includes a 401 followed by an authenticated HEAD. Both medians were under 10 ms. Both p95 values exceeded it. The lifecycle also checks PUT, exact GET bytes, termination and port rebind.
+
+```sh
+make release
+python3 -B benchmarks/run.py --cycles 35 --version-label "$(git rev-parse HEAD) release" --output build/quick.json
+```
+
+## Historical Basic baseline
+
 Tested the [bbb60b8 release build](https://github.com/blood-labs/blood-dav/commit/bbb60b87566aa306fbdf6901fea6b8170e489cf4) on macOS 27.2.1 arm64, eight logical CPUs, Blood 0.0.26, Python 3.14.6 and loopback with one temporary Basic account. No hosted runner or application tests are included. The 969,078-byte executable links only libSystem. The M4 comparison uses its own workload and authentication settings.
 
 ## One thousand lifecycles per backend
