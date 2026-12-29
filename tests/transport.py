@@ -125,12 +125,14 @@ class Transport(unittest.TestCase):
                         response.begin()
                         self.assertEqual(response.status, 400)
                         response.read()
-                conn.request("PUT", "/small", iter(pieces), {"If-Match": '"old"'})
-                with conn.getresponse() as response:
-                    self.assertEqual(response.status, 412)
-                    response.read()
+                # The client can inspect the directory as soon as the reply arrives.
+                for _ in range(8):
+                    conn.request("PUT", "/small", iter(pieces), {"If-Match": '"old"'})
+                    with conn.getresponse() as response:
+                        self.assertEqual(response.status, 412)
+                        self.assertFalse(list(Path(directory, ".blood-dav").glob("upload-*")))
+                        response.read()
                 self.assertEqual(Path(directory, "small").read_bytes(), data[:65536])
-                self.assertFalse(list(Path(directory, ".blood-dav").glob("upload-*")))
                 conn.close()
             finally:
                 proc.terminate()
