@@ -232,3 +232,21 @@ test "failed MOVE timestamp assignment rolls back names and prior timestamps" {
         assert read(s, "/to")? == std.bytes.of_str("second")
     }
 }
+
+test "canonical names follow the disk's case and normalization rules for new children" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("dav-storage-names-")?
+        defer { temp.close() ?? () }
+        let s = open(temp.path())?
+        assert mkdir(mut s, "/Folder") == 201
+        assert put(mut s, "/Folder/é", "text") == 201
+        assert canonical(mut s, "/Folder/é") is .Some(exact) && exact == "/Folder/é"
+        if std.os.target() is .MacOs && std.sys.Fs.exists(temp.join("folder")?)? {
+            assert canonical(mut s, "/folder/é") is .Some(cased) && cased == "/Folder/é"
+            assert canonical(mut s, "/FoLder/new") is .Some(child) && child == "/Folder/new"
+        }
+        if std.os.target() is .MacOs && std.sys.Fs.exists(temp.join("Folder/é")?)? {
+            assert canonical(mut s, "/Folder/é") is .Some(name) && name == "/Folder/é"
+        }
+    }
+}
