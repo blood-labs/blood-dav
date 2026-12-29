@@ -53,7 +53,16 @@ priv fn methods(state: State, path: str, existing: Option<dav.Entry>) -> str {
     base
 }
 
-priv fn options(state: State, path: str, existing: Option<dav.Entry>) -> dav.Response {
+priv fn options(mut state: State, path: str, existing: Option<dav.Entry>, r: dav.Request) -> dav.Response
+    needs { std.sys.Fs, std.sys.Clock } {
+    // HTTP's representation validators are ignored for OPTIONS (§13.2.1).
+    // The independent DAV If field still applies (RFC 4918 §10.4.3).
+    if r.headers.contains("if") {
+        dav.locks.prune(mut state.locks, std.sys.Clock.now())
+        let tokens = Vec.new<str>()
+        let code = dav.locks.evaluate(state.locks, mut state.files, path, r, mut tokens)
+        if code != 0 { return status(code) }
+    }
     dav.Response { status: 200, headers: methods(state, path, existing) }
 }
 
@@ -72,7 +81,7 @@ priv fn validators(item: dav.Entry) -> str {
     out
 }
 
-priv fn download(files: dav.storage.Store, props: dav.properties.Store, item: dav.Entry, r: dav.Request) -> dav.Response needs { std.sys.Fs, std.sys.Clock } {
+priv fn download(files: dav.storage.Store, props: dav.properties.Store, item: dav.Entry, r: dav.Request) -> dav.Response needs { std.sys.Fs } {
     let headers = validators(item)
     headers.push(dav.properties.representation_headers(props, item.path))
     headers.push("Accept-Ranges: bytes\r\n")
@@ -111,7 +120,6 @@ priv fn download(files: dav.storage.Store, props: dav.properties.Store, item: da
 
 priv fn discover(state: State, item: dav.Entry, r: dav.Request, now: u64) -> dav.Response needs { std.sys.Fs } {
     let depth = (r.headers.get("depth") ?? "infinity").lower()
-    if depth != "0" && depth != "1" && depth != "infinity" { return status(400) }
     let entries = Vec.new<dav.Entry>()
     entries.push(item.clone())
     let i: u64 = 0
@@ -144,38 +152,52 @@ priv fn discover(state: State, item: dav.Entry, r: dav.Request, now: u64) -> dav
     dav.properties.find(state.props, entries, r.body)
 }
 
-priv fn relocate(mut state: State, path: str, dir: bool, r: dav.Request, submitted: Vec<str>)
-    -> dav.Response needs { std.sys.Fs, std.sys.Clock } {
-    let .Some(dest) = r.headers.get_view("destination") else { return status(400) }
+priv struct Relocation { dst: str, shallow: bool, overwrite: bool }
+
+// Resolve and validate the destination exactly once, before validators.
+// No mutation takes place until both ends have passed their checks.
+priv fn plan_relocation(mut state: State, path: str, dir: bool, r: dav.Request)
+    -> Relocation needs { std.sys.Fs } fails { dav.protocol.Rejected } {
+    let .Some(dest) = r.headers.get_view("destination") else { fail dav.protocol.Rejected { status: 400 } }
     let host = r.headers.get("host") ?? ""
     let raw = match dav.paths.destination(dest, host, r.secure) {
         .Here { path: name } => name,
-        .Invalid => return status(400),
-        .Foreign => return status(502),
+        .Invalid => fail dav.protocol.Rejected { status: 400 },
+        .Foreign => fail dav.protocol.Rejected { status: 502 },
     }
-    let .Some(dst) = dav.storage.canonical(mut state.files, raw) else { return status(403) }
-    if dav.paths.within(dst, path) || dav.paths.within(path, dst) { return status(403) }
+    let .Some(dst) = dav.storage.canonical(mut state.files, raw) else { fail dav.protocol.Rejected { status: 403 } }
+    if dav.paths.within(dst, path) || dav.paths.within(path, dst) { fail dav.protocol.Rejected { status: 403 } }
     // Overwrite may replace a whole collection with a file. A trailing
     // slash cannot create a new non-collection URL.
-    if !dir && dav.paths.trailing(dest) && !(dav.storage.stat(state.files, dst) is .Some(old) && old.dir) {
-        return status(409)
+    if !dir && dav.paths.trailing(dest) && !dav.storage.mapped(state.files, dst, true) {
+        fail dav.protocol.Rejected { status: 409 }
     }
     let depth = if dir { (r.headers.get("depth") ?? "infinity").lower() } else { "infinity" }
     let is_move = r.method == "MOVE"
-    if depth != "infinity" && (is_move || depth != "0") { return status(400) }
+    if depth != "infinity" && (is_move || depth != "0") { fail dav.protocol.Rejected { status: 400 } }
     let overwrite = (r.headers.get("overwrite") ?? "T").upper()
-    if overwrite != "T" && overwrite != "F" { return status(400) }
-    if overwrite == "F" && dav.storage.stat(state.files, dst).is_some() { return status(412) }
+    if overwrite != "T" && overwrite != "F" { fail dav.protocol.Rejected { status: 400 } }
+    if !dav.storage.mapped(state.files, std.path.parent(dst) ?? "/", true) {
+        fail dav.protocol.Rejected { status: 409 }
+    }
+    Relocation { dst, shallow: depth == "0", overwrite: overwrite == "T" }
+}
+
+priv fn relocate(mut state: State, path: str, dir: bool, target: Relocation, r: dav.Request, submitted: Vec<str>)
+    -> dav.Response needs { std.sys.Fs, std.sys.Clock } {
+    let dst = target.dst
+    let is_move = r.method == "MOVE"
+    if !target.overwrite && dav.storage.mapped(state.files, dst, false) { return status(412) }
     if dav.locks.blocker(state.locks, state.files, dst, submitted, r.principal, true, true) is .Some(member) {
         return dav.locks.denied(member, true)
     }
-    if dir && depth != "0" && dav.storage.check_members(state.files, path, r) is .Some(failure) {
+    if dir && !target.shallow && dav.storage.check_members(state.files, path, r) is .Some(failure) {
         return dav.tree_response(failure.code, failure.member, "")
     }
     let pending = state.props.clone()
-    dav.properties.copy(mut pending, path, dst, is_move, depth == "0")
+    dav.properties.copy(mut pending, path, dst, is_move, target.shallow)
     if !dav.properties.prepare(state.props, pending, state.files.root) { return status(507) }
-    let outcome = dav.storage.copy(mut state.files, path, dst, is_move, overwrite == "T", depth == "0")
+    let outcome = dav.storage.copy(mut state.files, path, dst, is_move, target.overwrite, target.shallow)
     let code = outcome.code
     if outcome.uncertain || !dav.properties.finish(state.files.root, code < 300) {
         state.blocked = true
@@ -199,7 +221,7 @@ pub fn handle(mut state: State, request: dav.Request) -> dav.Response needs { st
     if dav.auth.required(state.auth) && request.principal.is_empty() { return status(403) }
     if state.blocked { return status(503) }
     let method = request.method
-    if method == "OPTIONS" && request.target == "*" { return options(state, "*", .None) }
+    if method == "OPTIONS" && request.target == "*" { return options(mut state, "*", .None, request) }
     let .Some(raw) = dav.paths.decode(request.target) else { return status(400) }
     let .Some(path) = dav.storage.canonical(mut state.files, raw) else { return status(403) }
     let existing = dav.storage.stat(state.files, path)
@@ -221,7 +243,7 @@ pub fn handle(mut state: State, request: dav.Request) -> dav.Response needs { st
 priv fn dispatch(mut state: State, request: dav.Request, path: str, existing: Option<dav.Entry>)
     -> dav.Response needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
     let method = request.method
-    if method == "OPTIONS" { return options(state, path, existing) }
+    if method == "OPTIONS" { return options(mut state, path, existing, request) }
     let read = method == "GET" || method == "HEAD"
     if state.read_only && !read && method != "PROPFIND" { return status(403) }
     // RFC 9110 section 13.2.1 gives ordinary method errors precedence
@@ -235,7 +257,31 @@ priv fn dispatch(mut state: State, request: dav.Request, path: str, existing: Op
         return status(501)
     }
     if existing.is_none() && (read || method == "PROPFIND" || method == "PROPPATCH" ||
-        method == "MOVE" || method == "COPY") { return status(404) }
+        method == "MOVE" || method == "COPY" || method == "DELETE") { return status(404) }
+    if method == "DELETE" && path == "/" { return status(403) }
+    let dir = existing is .Some(item) && item.dir
+    if method == "PROPFIND" || (method == "DELETE" && dir) ||
+        (method == "LOCK" && !request.body.is_empty()) {
+        let depth = (request.headers.get("depth") ?? "infinity").lower()
+        if depth != "infinity" && !(depth == "0" && method != "DELETE") &&
+            !(depth == "1" && method == "PROPFIND") { return status(400) }
+    }
+    if method == "PUT" {
+        if dir { return disallowed(state, path, existing) }
+        if !dav.properties.valid_put_headers(request) { return status(400) }
+    }
+    if existing.is_none() && (method == "PUT" || method == "MKCOL" ||
+        (method == "LOCK" && !request.body.is_empty())) &&
+        !dav.storage.mapped(state.files, std.path.parent(path) ?? "/", true) {
+        return status(409)
+    }
+    let transfer: Option<Relocation> = .None
+    if method == "COPY" || method == "MOVE" {
+        match try plan_relocation(mut state, path, dir, request) {
+            .Ok(plan) => transfer = .Some(move plan),
+            .Err(e) => return status(e.status),
+        }
+    }
     let now = std.sys.Clock.now()
     dav.locks.prune(mut state.locks, now)
     let submitted = Vec.new<str>()
@@ -262,7 +308,6 @@ priv fn dispatch(mut state: State, request: dav.Request, path: str, existing: Op
         return dav.properties.patch_saved(mut state.props, entry, request.body, state.files.root)
     }
     if method == "PUT" {
-        if request.headers.contains("content-range") { return status(400) }
         let result = dav.properties.put(mut state.files, mut state.props, path, request, mut state.blocked)
         if result < 300 && dav.storage.stat(state.files, path) is .Some(new_file) {
             return dav.Response { status: result, headers: validators(new_file) }
@@ -274,9 +319,6 @@ priv fn dispatch(mut state: State, request: dav.Request, path: str, existing: Op
         return status(dav.storage.mkdir(mut state.files, path))
     }
     if method == "DELETE" {
-        if existing is .Some(item) && item.dir && !(request.headers.get("depth") ?? "infinity").eq_ignore_ascii_case("infinity") {
-            return status(400)
-        }
         if existing is .Some(dir) && dir.dir && dav.storage.check_members(state.files, path, request) is .Some(failure) {
             return dav.tree_response(failure.code, failure.member, "")
         }
@@ -295,9 +337,8 @@ priv fn dispatch(mut state: State, request: dav.Request, path: str, existing: Op
         }
         return dav.tree_response(code, outcome.member, "")
     }
-    if method == "COPY" || method == "MOVE" {
-        let .Some(item) = existing else { return status(404) }
-        return relocate(mut state, path, item.dir, request, submitted)
+    if transfer is .Some(target) {
+        return relocate(mut state, path, dir, target, request, submitted)
     }
     disallowed(state, path, existing)
 }

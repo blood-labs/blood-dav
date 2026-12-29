@@ -53,6 +53,16 @@ priv fn wants_close(value: str) -> bool {
     false
 }
 
+// Combine comma-list fields in wire order (RFC 9110 §5.2). Keep
+// singleton, authentication and framing fields on the strict path.
+priv fn list_field(name: str) -> bool {
+    name == "if-match" || name == "if-none-match" || name == "timeout" ||
+    name == "accept" || name == "accept-encoding" || name == "accept-language" ||
+    name == "content-language" || name == "content-encoding" || name == "connection" ||
+    name == "cache-control" || name == "pragma" || name == "via" || name == "prefer" ||
+    name == "te" || name == "trailer"
+}
+
 // The caller removes the final CRLF CRLF. No bytes from a later exchange are
 // consumed here. Reject conflicting framing before invoking the application.
 pub fn parse_head(raw: [u8]) -> Head fails { Rejected } {
@@ -76,7 +86,10 @@ pub fn parse_head(raw: [u8]) -> Head fails { Rejected } {
         if colon == 0 || !token(field[..colon]) || !valid_value(field[colon+1..]) { fail Rejected { status: 400 } }
         let name = field[..colon].lower()
         let value = field[colon+1..].trim()
-        if headers.contains(name) { fail Rejected { status: 400 } }
+        if headers.get_view(name) is .Some(prior) {
+            if !list_field(name) { fail Rejected { status: 400 } }
+            value = "${prior}, ${value}"
+        }
         headers.insert(name, value)
         i += 1
     }

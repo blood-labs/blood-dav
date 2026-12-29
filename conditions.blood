@@ -40,10 +40,12 @@ pub fn check(r: dav.Request, exists: bool, tag: str, modified: u64) -> u16 needs
     0
 }
 
-pub fn range_allowed(r: dav.Request, entry: dav.Entry) -> bool needs { std.sys.Clock } {
-    let .Some(v) = r.headers.get_view("if-range") else { return true }
-    if v == entry.etag && !v.is_empty() { return true }
-    dav.dates.parse(v) is .Some(t) && t == entry.modified
+// RFC 9110 §§8.8.2.2, 13.1.5. Both stores permit multiple revisions
+// per second. Last-Modified cannot prove that a partial download is from
+// this revision. Only a matching strong entity tag permits resumption.
+pub fn range_allowed(r: dav.Request, entry: dav.Entry) -> bool {
+    let .Some(value) = r.headers.get_view("if-range") else { return true }
+    !entry.etag.is_empty() && !entry.etag.starts_with("W/") && value == entry.etag
 }
 
 priv fn number(value: str) -> Option<u64> {
@@ -56,7 +58,7 @@ pub enum Range { Full, Part { start: u64, end: u64 }, Unsatisfied }
 
 /// Use half-open byte offsets internally. Ignore unsupported multipart requests.
 pub fn range(value: str, size: u64) -> Range {
-    if !value.starts_with("bytes=") || value.contains(",") { return .Full }
+    if value.len() < 6 || !value[..6].eq_ignore_ascii_case("bytes=") || value.contains(",") { return .Full }
     let parts = value[6..].clone().split("-")
     if parts.len() != 2 { return .Full }
     if size == 0 { return .Unsatisfied }

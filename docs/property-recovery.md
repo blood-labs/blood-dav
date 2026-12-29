@@ -2,6 +2,12 @@
 
 A disk root has one owning server. Stop it before inspecting that directory or changing its files with other tools. Keep a recoverable backup of both the data and the hidden `.blood-dav` directory. The journal handles process interruption and filesystem errors. It does not coordinate independent writers or guarantee durability after power loss.
 
+## Upgrading a prerelease disk root
+
+Earlier builds could save malformed property XML, including names like `<p:1name/>`. The server validates each snapshot it loads. If it cannot parse a record, it exits before opening a listening socket.
+
+Stop the old server and back up the entire root, including `.blood-dav`. Test the new build on a separate, isolated copy. Startup can replay the journal even with `--read-only`. If a snapshot fails validation, keep the original and backup intact. Restore a consistent backup on a separate copy or rebuild a fresh root from known-good files and property values. Verify file contents with GET and properties with PROPFIND before switching.
+
 ## How publication works
 
 The application holds its request mutex across the following steps.

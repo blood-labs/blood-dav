@@ -1,5 +1,7 @@
 """Check URI identity, collection operations and local volume alias handling."""
+import http.client
 from pathlib import Path
+import socket
 import sys
 import tempfile
 import unittest
@@ -8,7 +10,7 @@ import xml.etree.ElementTree as ET
 
 from files import Server
 from locks import EXCLUSIVE
-from loopback import DAV
+from loopback import DAV, TIMEOUT
 from prop_client import CUSTOM, QUERY, SET
 
 
@@ -19,16 +21,45 @@ class Contract:
         headers, _ = self.expect(200, "LOCK", path, EXCLUSIVE, Depth=depth)
         return headers["Lock-Token"]
 
+    def test_request_target_path_and_query_syntax(self):
+        origin = f"http://127.0.0.1:{self.port}"
+        path = "/" + quote("snow 雪|[]")
+        self.expect(201, "PUT", path, b"saved")
+        self.expect(200, "OPTIONS", "*")
+        for prefix in ("", origin):
+            for suffix in ("/raw|pipe", "/raw[bracket]", '/raw"quote', "/raw{brace}",
+                           path + "?bad=%", path + "?bad=%0", path + "?bad=%zz", path + "?q=[x]"):
+                with self.subTest(target=prefix + suffix):
+                    self.expect(400, "PUT", prefix + suffix, b"changed")
+            # HTTP request targets carry UTF-8 octets as percent escapes.
+            with socket.create_connection(("127.0.0.1", self.port), TIMEOUT) as conn:
+                conn.sendall((f"GET {prefix}/snow%20雪%7C%5B%5D HTTP/1.1\r\n"
+                              "Host: localhost\r\nConnection: close\r\n\r\n").encode())
+                with http.client.HTTPResponse(conn) as reply:
+                    reply.begin()
+                    self.assertEqual(reply.status, 400)
+                    reply.read()
+            valid = prefix + path + "?x=one?two&next=/a/../b&name=%E9%9B%AA"
+            self.assertEqual(self.expect(200, "GET", valid)[1], b"saved")
+            self.expect(207, "PROPFIND", valid, Depth="0")
+        self.expect(200, "GET", "/" + path)
+        self.expect(200, "OPTIONS", origin + "?query=%20")
+        self.expect(400, "OPTIONS", origin + "?query=%")
+
     def test_origins_and_destination_syntax(self):
         self.expect(201, "PUT", "/file", b"payload")
         origin = f"127.0.0.1:{self.port}"
         headers, _ = self.expect(201, "COPY", "/file", Destination=f"HTTP://{origin}/a%20b")
         self.assertEqual(headers["Location"], "/a%20b")
         for dest in ("//other/file", "relative", "http://user@" + origin + "/file",
-                     "/bad%2Fsegment", "/bad%5Csegment", "/%2e%2e/escape", "/a#fragment"):
+                     "/bad%2Fsegment", "/bad%5Csegment", "/%2e%2e/escape", "/a#fragment",
+                     "/raw|pipe", "/raw[bracket]", '/raw"quote', "/raw{brace}", "/path?q=%zz",
+                     f"http://{origin}/raw|pipe"):
             self.expect(400, "MOVE", "/file", Destination=dest)
         for dest in (f"https://{origin}/other", "http://other.example/new", "http://127.0.0.1/new"):
             self.expect(502, "MOVE", "/file", Destination=dest)
+        self.expect(201, "COPY", "/file", Destination="/valid%7Cpipe?query=/a/../b")
+        self.assertEqual(self.expect(200, "GET", "/valid%7Cpipe")[1], b"payload")
         self.expect(403, "COPY", "/file", Destination="/%66ile")
         self.assertEqual(self.expect(200, "GET", "/file")[1], b"payload")
 

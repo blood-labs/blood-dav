@@ -83,7 +83,10 @@ pub fn valid_host(raw: str) -> bool {
 // This is an origin server. Absolute-form selects the same local store and
 // supplies the authority for DAV references. Never relay to another host.
 pub fn route(mut r: dav.Request) -> bool {
-    if r.target.starts_with("/") || r.target == "*" { return true }
+    if r.target == "*" { return r.method == "OPTIONS" }
+    // Origin-form permits repeated slashes. The first '?' starts the query
+    // and subsequent '?' characters are valid within it (RFC 9112 §3.2).
+    if r.target.starts_with("/") { return valid_component(r.target, true) }
     let .Ok(split) = try r.target.find("://") else { return false }
     let scheme = if r.secure { "https" } else { "http" }
     if !r.target[..split].eq_ignore_ascii_case(scheme) { return false }
@@ -92,6 +95,7 @@ pub fn route(mut r: dav.Request) -> bool {
     if authority(rest[..end], r.secure).is_none() { return false }
     let host = rest[..end].clone()
     let path = if end == rest.len() || rest.byte(end) == 63 { "/${rest[end..]}" } else { rest[end..].clone() }
+    if !valid_component(path, true) { return false }
     r.headers.insert("host", move host)
     r.target = move path
     true
@@ -103,12 +107,55 @@ pub enum Destination {
     Invalid,
 }
 
+// RFC 3986 §§3.3–3.4. Blood 0.0.26 parses the URI components but leaves
+// the path and query bytes uninterpreted, including percent escapes.
+priv fn valid_component(s: str, query: bool) -> bool {
+    let i: u64 = 0
+    while i < s.len() {
+        let c = s.byte(i)
+        if c == 37 {
+            if i + 2 >= s.len() || !std.text.is_ascii_hexdigit(s.byte(i+1)) ||
+                !std.text.is_ascii_hexdigit(s.byte(i+2)) { return false }
+            i += 3
+        } else {
+            if c > 127 || (!std.text.is_ascii_alnum(c) && !"-._~!$&'()*+,;=:@/".contains(s[i..i+1]) &&
+                !(query && c == 63)) { return false }
+            i += 1
+        }
+    }
+    true
+}
+
+priv fn has_dots(path: str) -> bool {
+    for part in path.split("/") {
+        if part == "." || part == ".." || part.eq_ignore_ascii_case("%2e") ||
+            part.eq_ignore_ascii_case("%2e.") || part.eq_ignore_ascii_case(".%2e") ||
+            part.eq_ignore_ascii_case("%2e%2e") { return true }
+    }
+    false
+}
+
+// Both Coded-URL and Simple-ref exclude fragments. The dot-segment
+// prohibition applies to resource references, not opaque state tokens.
+pub fn absolute_uri(uri: str, resource: bool) -> bool {
+    let .Ok(parsed) = try std.url.parse_view(uri) else { return false }
+    if parsed.fragment.is_some() || !valid_component(parsed.path, false) { return false }
+    if parsed.query is .Some(query) && !valid_component(query, true) { return false }
+    !resource || !has_dots(parsed.path)
+}
+
+// A Simple-ref can also be an absolute path with an optional query.
+// Supply a scheme to validate it without rewriting the original bytes.
+pub fn simple_ref(uri: str) -> bool {
+    if uri.starts_with("//") { return false }
+    if uri.starts_with("/") { return absolute_uri("dav:${uri}", true) }
+    absolute_uri(uri, true)
+}
+
 // RFC 4918 §§8.3 and 10.3, erratum 1519. A Destination can be outside
 // the source collection, but this server does not relay requests elsewhere.
 pub fn destination(uri: str, host: str, secure: bool) -> Destination {
-    if uri.contains("#") || uri.contains(" ") || uri.contains("\\") || uri.starts_with("//") {
-        return .Invalid
-    }
+    if !simple_ref(uri) { return .Invalid }
     let target = uri.clone()
     if !uri.starts_with("/") {
         let .Ok(split) = try uri.find("://") else { return .Invalid }
