@@ -30,6 +30,10 @@ Have the client trust the test CA explicitly and verify the hostname. The [TLS t
 - [RFC 4918 §6.4](https://www.rfc-editor.org/rfc/rfc4918.html#section-6.4) binds write privileges to the authenticated creator **and** the lock token. Client-supplied owner XML is descriptive. Independent shared lock holders must use their own tokens. Anonymous callers share one identity and cannot be distinguished by account. Locks expire on restart.
 - TLS termination runs inside the server with the official [tls](https://github.com/anomalyco/blood/tree/v0.0.26/pkg/tls) and [tls.io](https://github.com/anomalyco/blood/tree/v0.0.26/pkg/tls/io) packages locked in [package.lock](../package.lock). The direct HTTP path does not initiate a TLS handshake.
 
+## Client selection
+
+The [macOS matrix](clients.md#swift-and-authentication) records verified HTTP and HTTPS outcomes. Swift URLSession on the tested system used Basic over trusted HTTPS and stopped at 401 over Digest-only HTTP. For a local authenticated session, set `BLOOD_DAV_AUTH` alongside the two TLS variables in the same process environment. Give the client the matching temporary credentials and a verified test CA. No change to system trust is needed.
+
 ## Reproduce
 
 Run `make check` for the HTTP tests and `make check-tls` for HTTPS. Python and the openssl command-line tool are fixture dependencies. The [authentication suite](../tests/auth.py) uses two principals and independent requests on both storage backends. It checks challenges, request targets, out-of-order counts, protected writes, refresh and unlock. The native SHA-256 test uses the published RFC example with [verified erratum 4495](https://www.rfc-editor.org/errata/eid4495). HTTPS tests cover verified certificates, refusal before upload, streaming, keep-alive, interrupted transfers and shutdown.
