@@ -51,6 +51,10 @@ python3 tests/litmus_matrix.py ./build/blood-dav --json build/litmus.json
 
 The [driver](../tests/litmus_matrix.py) validates the Litmus version and runs each group against a fresh, writable loopback instance with the default class settings. Preserve the JSON with the server digest, configuration and suite output. Record [client checks](clients.md) separately.
 
+## Release check for v0.1.0
+
+The macOS arm64 executable from the [v0.1.0 archive](https://github.com/blood-labs/blood-dav/releases/tag/v0.1.0) passed **106/106 default Litmus tests on each storage backend** and **19/19 disk trials** on an M1 Pro. The [Litmus report](litmus-v0.1.0.json) and [HTTP traces](../benchmarks/parity/m1-v0.1.0.jsonl) identify the same executable by SHA-256. Its bytes matched a fresh Blood 0.0.26 release build. The results for every group below and every blood-dav trial in the [seven-server comparison](../benchmarks/parity/README.md) were unchanged.
+
 ## Results on 3299ba8
 
 The release build passed **57 native tests, 137 HTTP tests and 8 TLS tests** on macOS 27.2.1 arm64 using Blood 0.0.26. The [native Linux jobs](https://github.com/blood-labs/blood-dav/actions/runs/52618724203) passed on x86-64 and Arm64. The [Litmus report](litmus-3299ba8.json) includes the executable digest and output for each group. Earlier reports cover [6a0db19](litmus-6a0db19.json) with default discovery and [8ef96ac](litmus-8ef96ac.json) with opt-in discovery.
@@ -67,6 +71,8 @@ The release build passed **57 native tests, 137 HTTP tests and 8 TLS tests** on 
 Both runs recorded zero failures, skips, unrun cases and warnings. Counts include setup, repeats and cleanup. The five default groups exclude large-file, protected-subtree and lock stress programs. Authentication, TLS and third-party clients require separate evidence.
 
 ## Standalone packages
+
+The following sizes refer to development snapshots at `3299ba8`. See the [published release](https://github.com/blood-labs/blood-dav/releases/tag/v0.1.0) for the v0.1.0 archives.
 
 Each [development archive](../scripts/README.md) at `3299ba8` passed **145/145 HTTP and HTTPS checks** after unpacking. Two builds in separate clean directories produced byte-identical archives and [matching SHA-256 checksums](snapshots-3299ba8.sha256). All internal checksums, the [project license](../LICENSE) and upstream notices were verified. The macOS executable matched the Litmus binary and the M4 client build byte for byte. No packages were published.
 
