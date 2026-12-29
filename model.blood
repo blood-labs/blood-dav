@@ -1,0 +1,27 @@
+namespace dav
+
+// The transport normalizes header names to lowercase and decodes framing.
+// The application resolves the original request target against the root.
+pub struct Request {
+    pub method: str,
+    pub target: str,
+    pub headers: Map<str, str>,
+    pub body: Vec<u8>,
+}
+
+// Headers are complete CRLF-terminated lines. The transport supplies framing.
+pub struct Response {
+    pub status: u16,
+    pub headers: str = "",
+    pub body: Vec<u8> = [],
+}
+
+// Paths are decoded, absolute within the served collection, with no trailing
+// slash except for the root. ETags include their double quotes.
+pub struct Entry {
+    pub path: str,
+    pub dir: bool,
+    pub size: u64 = 0,
+    pub etag: str = "",
+    pub modified: u64 = 0,
+}
