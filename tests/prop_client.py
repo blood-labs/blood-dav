@@ -237,6 +237,130 @@ class Properties(unittest.TestCase):
                 self.verify(port, "/blocked/child")
                 self.verify(port, "/other/file")
 
+    def representation(self, port, path, media, language, content):
+        for method in ("GET", "HEAD"):
+            with self.subTest(path=path, method=method):
+                conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+                try:
+                    conn.request(method, path)
+                    with conn.getresponse() as reply:
+                        self.assertEqual(reply.status, 200)
+                        self.assertEqual(reply.headers.get("Content-Type"), media)
+                        self.assertEqual(reply.headers.get("Content-Language"), language)
+                        self.assertEqual(reply.read(), content if method == "GET" else b"")
+                finally:
+                    conn.close()
+        tree = self.request(port, "PROPFIND", 207, path=path, Depth="0")
+        props = self.properties(tree, path)
+        self.assertEqual(props[D + "getcontenttype"][1].text, media)
+        if language is None:
+            self.assertNotIn(D + "getcontentlanguage", props)
+        else:
+            self.assertEqual(props[D + "getcontentlanguage"][1].text, language)
+
+    def exercise_metadata(self, port):
+        media = 'application/json; profile="a & b"'
+        fields = {"Content-Type": media, "Content-Language": "en-US, fr"}
+        self.request(port, "PUT", 409, "{}", "/absent/file", **fields)
+        self.request(port, "PUT", 201, "{}", **fields)
+        self.representation(port, PATH, media, "en-US, fr", b"{}")
+        self.request(port, "PROPPATCH", 207, SET)
+        self.request(port, "PUT", 204, "[]")
+        self.representation(port, PATH, media, "en-US, fr", b"[]")
+        self.verify(port)
+        self.request(port, "PUT", 400, "bad", **{"Content-Language": "bad language"})
+        self.request(port, "PUT", 400, "bad", **{"Content-Type": "missing-slash"})
+        self.request(port, "PUT", 412, "bad", **{"Content-Type": "text/plain", "If-Match": '"old"'})
+        self.representation(port, PATH, media, "en-US, fr", b"[]")
+        self.request(port, "COPY", 201, Destination="/copy")
+        self.request(port, "MOVE", 201, path="/copy", Destination="/moved")
+        self.representation(port, "/moved", media, "en-US, fr", b"[]")
+        patch = ('<propertyupdate xmlns="DAV:"><set><prop><getcontentlanguage>de</getcontentlanguage>'
+                 '<getcontenttype>text/plain; charset=utf-8</getcontenttype>'
+                 '<displayname>Project notes</displayname></prop></set></propertyupdate>')
+        self.request(port, "PROPPATCH", 207, patch)
+        self.representation(port, PATH, "text/plain; charset=utf-8", "de", b"[]")
+        self.representation(port, "/moved", media, "en-US, fr", b"[]")
+        remove = ('<propertyupdate xmlns="DAV:"><remove><prop><getcontentlanguage/>'
+                  '<getcontenttype/></prop></remove></propertyupdate>')
+        self.request(port, "PROPPATCH", 207, remove, "/moved")
+        self.representation(port, "/moved", "application/octet-stream", None, b"[]")
+        self.request(port, "PUT", 204, "saved", "/moved", **fields)
+        self.request(port, "DELETE", 204, path="/moved")
+        self.request(port, "PUT", 201, "new", "/moved")
+        self.representation(port, "/moved", "application/octet-stream", None, b"new")
+
+    def test_metadata_lifecycle(self):
+        with tempfile.TemporaryDirectory() as root:
+            for backend in ("--memory", root):
+                with self.subTest(backend=backend), serve(backend) as port:
+                    self.exercise_metadata(port)
+            with serve(root) as port:
+                self.representation(port, PATH, "text/plain; charset=utf-8", "de", b"[]")
+                self.representation(port, "/moved", "application/octet-stream", None, b"new")
+                self.verify(port)
+                listing = self.request(port, "PROPFIND", 207, path="/", Depth="1")
+                hrefs = [node.text for node in listing.findall(D + "response/" + D + "href")]
+                self.assertCountEqual(hrefs, ["/", PATH, "/moved"])
+
+    def test_staged_metadata_and_failed_publication(self):
+        with tempfile.TemporaryDirectory() as root:
+            snapshot = Path(root, ".blood-dav", "properties.v1")
+            with serve(root) as port:
+                body = "x" * (1048576 + 1)
+                self.request(port, "PUT", 201, body, **{"Content-Type": "text/plain"})
+                self.representation(port, PATH, "text/plain", None, body.encode())
+                previous = snapshot.with_name("previous")
+                snapshot.rename(previous)
+                snapshot.mkdir()
+                # A sidecar destination occupied by a directory makes
+                # publication fail without depending on OS quota behavior.
+                failed = self.properties(self.request(port, "PROPPATCH", 207, SET))
+                self.assertEqual(failed[CUSTOM][0], 507)
+                blocked = self.properties(self.request(port, "PROPPATCH", 207, ROLLBACK))
+                self.assertEqual(blocked[D + "getetag"][0], 403)
+                self.assertEqual(blocked[CUSTOM][0], 424)
+                self.assertEqual(self.properties(self.request(port, "PROPFIND", 207, QUERY))[CUSTOM][0], 404)
+                self.request(port, "PUT", 507, "next", **{"Content-Type": "text/csv"})
+                self.request(port, "GET", 503)
+                self.assertTrue(snapshot.with_name("properties.committed").is_file())
+            snapshot.rmdir()
+            previous.rename(snapshot)
+            with serve(root) as port:
+                self.representation(port, PATH, "text/csv", None, b"next")
+                self.assertFalse(snapshot.with_name("properties.committed").exists())
+
+    def test_include_and_patch_failures(self):
+        include = ('<propfind xmlns="DAV:" xmlns:a="urn:example" xmlns:b="urn:example">'
+                   '<allprop/><include><getetag/><a:title/><b:title/><b:absent/></include></propfind>')
+        invalid = ('<propertyupdate xmlns="DAV:" xmlns:p="urn:example"><set><prop>'
+                   '<getetag/><p:title>new</p:title><getcontentlanguage>not valid</getcontentlanguage>'
+                   '<displayname><child/></displayname></prop></set></propertyupdate>')
+        with tempfile.TemporaryDirectory() as root:
+            for backend in ("--memory", root):
+                with self.subTest(backend=backend), serve(backend) as port:
+                    self.request(port, "PUT", 201, "file")
+                    self.request(port, "PROPPATCH", 207, SET)
+                    tree = self.request(port, "PROPFIND", 207, include, Depth="0")
+                    props = self.properties(tree)
+                    self.assertEqual(props[CUSTOM][0], 200)
+                    self.assertEqual(props["{urn:example}absent"][0], 404)
+                    self.assertEqual(len(tree.findall(".//" + CUSTOM)), 1)
+                    self.assertEqual(len(tree.findall(".//" + D + "getetag")), 1)
+                    tree = self.request(port, "PROPPATCH", 207, invalid)
+                    props = self.properties(tree)
+                    self.assertEqual(props[CUSTOM][0], 424)
+                    self.assertEqual(props[D + "getetag"][0], 403)
+                    self.assertEqual(props[D + "getcontentlanguage"][0], 409)
+                    self.assertEqual(props[D + "displayname"][0], 409)
+                    protected = next(group for group in tree.iter(D + "propstat")
+                                     if group.find(f"{D}prop/{D}getetag") is not None)
+                    self.assertIsNotNone(protected.find(f"{D}error/{D}cannot-modify-protected-property"))
+                    remove = ('<propertyupdate xmlns="DAV:"><remove><prop>'
+                              '<title xmlns="urn:example">nonempty</title></prop></remove></propertyupdate>')
+                    self.request(port, "PROPPATCH", 400, remove)
+                    self.verify(port)
+
     def test_disk_restart(self):
         with tempfile.TemporaryDirectory() as root:
             with serve(root) as port:
