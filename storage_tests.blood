@@ -79,3 +79,39 @@ test "disk links are absent from listings and cannot act as parents" {
         assert std.sys.Fs.list(target)?.is_empty()
     }
 }
+
+test "failed recursive copy leaves the old destination and no staging directory" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("dav-rollback-")?
+        defer { temp.close() ?? () }
+        let s = open(temp.path())?
+        assert mkdir(mut s, "/src") == 201
+        assert put(mut s, "/src/file", "new") == 201
+        assert mkdir(mut s, "/dst") == 201
+        assert put(mut s, "/dst/file", "old") == 201
+        std.sys.Fs.symlink("file", temp.join("src/link")?)?
+        assert copy(mut s, "/src", "/dst", false, true, false) == 403
+        assert read(s, "/dst/file")? == std.bytes.of_str("old")
+        assert read(s, "/src/file")? == std.bytes.of_str("new")
+        assert std.sys.Fs.list(temp.path())?.len() == 2
+    }
+}
+
+test "disk entity tags cover binary data across multiple reads" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("dav-etag-")?
+        defer { temp.close() ?? () }
+        let s = open(temp.path())?
+        let bytes = Vec.filled<u8>(200000, 255)
+        bytes[0] = 0
+        let digest = std.enc.hex_32(std.crypto.sha256(bytes))
+        assert put(mut s, "/binary", bytes) == 201
+        assert stat(s, "/binary") is .Some(item) && item.etag.contains(digest)
+        assert copy(mut s, "/binary", "/copy", false, false, false) == 201
+        assert read(s, "/copy")? == bytes
+        assert copy(mut s, "/binary", "/copy", true, true, false) == 204
+        assert stat(s, "/binary").is_none()
+        assert remove(mut s, "/copy") == 204
+        assert std.sys.Fs.list(temp.path())?.is_empty()
+    }
+}
