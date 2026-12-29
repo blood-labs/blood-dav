@@ -9,7 +9,10 @@ In a [42-request CI benchmark](#github-actions-benchmark), blood-dav used **18â€
 > [!WARNING]
 > **Experimental developer preview.** Use disposable data on an isolated machine. Local processes can read and write anonymously over plain HTTP by default. [TLS 1.3](docs/authentication.md) is experimental and unaudited.
 
-**v0.1.0 listens only on loopback** (`127.0.0.1`), so other devices cannot connect directly. It has no [built-in CORS support](docs/comparison.md) for browser apps on another origin, even a different local port.
+**v0.1.0** serves only `127.0.0.1` and has no browser CORS support. The **source build** keeps those defaults and adds two options.
+
+- **Web apps** can use [CORS for trusted origins](docs/authentication.md#browser-access-with-cors).
+- **Other devices** can connect to [one private IPv4 address](docs/authentication.md#choose-a-listener) with HTTPS and authentication.
 
 ## Try it
 

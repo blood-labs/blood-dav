@@ -27,10 +27,10 @@ KEY = "BLOOD_DAV_TLS_KEY"
 ENV = {k: v for k, v in os.environ.items() if not k.startswith("BLOOD_DAV_")}
 
 
-def certificate(folder, name):
+def certificate(folder, name, *, ip="127.0.0.1"):
     folder.mkdir(exist_ok=True)
     config = folder / "request.cnf"
-    config.write_text("""[req]
+    config.write_text(f"""[req]
 prompt = no
 distinguished_name = dn
 x509_extensions = extensions
@@ -40,7 +40,7 @@ CN = localhost
 basicConstraints = critical,CA:false
 keyUsage = critical,digitalSignature
 extendedKeyUsage = serverAuth
-subjectAltName = DNS:localhost,IP:127.0.0.1
+subjectAltName = DNS:localhost,IP:{ip}
 """)
     cert = folder / (name + ".crt")
     key = folder / (name + ".key")
@@ -53,15 +53,16 @@ subjectAltName = DNS:localhost,IP:127.0.0.1
 
 
 @contextlib.contextmanager
-def server(binary, config, root="--memory"):
-    proc = subprocess.Popen([binary, root, "--port", "0"], stdout=subprocess.PIPE,
+def server(binary, config, root="--memory", *, bind_ip=None):
+    bind = ["--bind", bind_ip] if bind_ip else []
+    proc = subprocess.Popen([binary, root, *bind, "--port", "0"], stdout=subprocess.PIPE,
                             text=True, env={**ENV, **config})
     try:
         if not select.select([proc.stdout], [], [], TIMEOUT)[0]:
             raise AssertionError("server startup timeout")
         url = urllib.parse.urlsplit(proc.stdout.readline().strip())
-        if url.scheme != "https" or url.hostname != "127.0.0.1" or not url.port:
-            raise AssertionError("expected a TLS loopback endpoint")
+        if url.scheme != "https" or url.hostname != (bind_ip or "127.0.0.1") or not url.port:
+            raise AssertionError("expected a TLS endpoint on the requested address")
         yield proc, url.port
     finally:
         if proc.poll() is None:
@@ -191,6 +192,30 @@ class HTTPS(unittest.TestCase):
                     self.assertEqual(proc.wait(timeout=3), 0)
                     self.assertEqual(doc.read_bytes(), b"original")
                     self.assertFalse(list(Path(root, ".blood-dav").glob("upload-*")))
+
+    def test_cors_and_tls_authentication(self):
+        origin = "https://app.example"
+        pair = "writer:temporary"
+        env = {**self.env, "BLOOD_DAV_AUTH": pair, "BLOOD_DAV_CORS_ORIGINS": origin}
+        with server(sys.argv[1], env, bind_ip="127.0.0.1") as (_, port):
+            c = http.client.HTTPSConnection("127.0.0.1", port, timeout=TIMEOUT, context=self.ctx)
+            with contextlib.closing(c):
+                auth = "Basic " + base64.b64encode(pair.encode()).decode()
+                for method, status, extra in [
+                    ("OPTIONS", 204, {"Access-Control-Request-Method": "PROPFIND",
+                                      "Access-Control-Request-Headers": "authorization, depth"}),
+                    ("PROPFIND", 401, {}),
+                    ("PROPFIND", 207, {"Authorization": auth, "Depth": "0"}),
+                ]:
+                    c.request(method, "/", headers={"Origin": origin, **extra})
+                    with c.getresponse() as reply:
+                        self.assertEqual(reply.status, status)
+                        self.assertEqual(reply.headers["Access-Control-Allow-Origin"], origin)
+                        self.assertEqual(reply.headers["Access-Control-Allow-Credentials"], "true")
+                        if status == 401:
+                            schemes = reply.headers.get_all("WWW-Authenticate")
+                            self.assertEqual([s.split()[0] for s in schemes], ["Digest", "Basic"])
+                        reply.read()
 
     def test_basic_over_tls(self):
         pair = "sample:temporary-test-password"

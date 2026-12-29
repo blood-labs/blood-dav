@@ -1,10 +1,16 @@
 # Local clients and access boundaries
 
-The development listener binds IPv4 loopback only. Run one process per private, disposable directory. With no arguments it makes the current directory writable to other local processes. Prefer an explicit, empty directory or `--memory --port 0`. Use `--read-only` to block PUT, DELETE, MKCOL, COPY, MOVE, PROPPATCH, LOCK and UNLOCK. A read-only listener can still reveal data. Never forward this port or serve sensitive files.
+The development listener defaults to IPv4 loopback. See the [private interface preview](authentication.md#choose-a-listener) before using `--bind`. Run one process per private, disposable directory. With no arguments it makes the current directory writable to other local processes. Prefer an explicit, empty directory or `--memory --port 0`. Use `--read-only` to block PUT, DELETE, MKCOL, COPY, MOVE, PROPPATCH, LOCK and UNLOCK. A read-only listener can still reveal data. Never forward this port or serve sensitive files.
 
 By default all callers share an anonymous identity. For local tests, set `BLOOD_DAV_AUTH` to a temporary `username:password` pair or multiple pairs separated by newlines. Plain HTTP supports Digest SHA-256 and leaves payloads visible. Basic is refused on plain HTTP. Every account has access to the same root. Use only throwaway credentials. See the [authentication review](authentication.md) and [conformance matrix](conformance.md) before testing clients.
 
 The root reserves `.blood-dav` for stages and properties. Keep other processes from changing the served tree. The filesystem backend uses paths and assumes an exclusive writer, stable directory components and unambiguous names. The server uses macOS volume lookup for case and Unicode spellings. Use a case-sensitive Linux filesystem. Locks are in memory for the life of the server. A disk restart preserves published files and dead properties. See [recovery](property-recovery.md) before intervening after an interrupted operation.
+
+## Browser access from a different origin
+
+In the [CORS build](https://github.com/blood-labs/blood-dav/pull/105), a macOS WebKit client passed an 11-request workflow on both disk and memory. A page on a separate loopback port used Fetch with credentials, a temporary Basic account and a verified HTTPS certificate. The allowed page listed a folder, created a collection, uploaded and downloaded binary data, read its ETag, updated it and saw a stale save rejected with `412`. It then read the lock token, unlocked, moved the file, verified its bytes and deleted the collection.
+
+With CORS disabled or a different origin configured, the browser stopped at the initial `PROPFIND`. See the [origin settings](authentication.md#browser-access-with-cors) and the [automated HTTP checks](../tests/cors.py). The v0.1.0 download predates this feature.
 
 ## What worked on macOS
 

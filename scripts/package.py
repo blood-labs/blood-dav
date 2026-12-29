@@ -94,7 +94,7 @@ def check_host(binary, src, tmp, version):
         raise RuntimeError("Packaged macOS version does not match package.blood")
     env = dict(os.environ, TMPDIR=str(tmp))
     env.pop("BLOOD_DAV_AUTH", None)
-    for suite in ("loopback", "transport", "bodies", "files", "auth", "prop_client", "locks", "aliases", "tls"):
+    for suite in ("loopback", "transport", "bodies", "files", "auth", "cors", "bind", "prop_client", "locks", "aliases", "tls"):
         sp.run([sys.executable, "-B", src / f"tests/{suite}.py", binary],
                cwd=tmp, env=env, check=True, timeout=120)
 

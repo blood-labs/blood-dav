@@ -1,6 +1,6 @@
 Package {
     name: "blood_dav"
-    version: "0.1.0"
+    version: "0.2.0-dev"
     entry: "dav.main"
     deps: [
         Dep { name: "xml", source: .Blood, caps: [] },

@@ -47,15 +47,22 @@ priv fn exchange(mut conn: Connection, mut buf: std.bytes.Bytes, app: std.sync.M
     fails { std.sys.IoError, dav.protocol.Rejected } {
     let head = read(mut conn, mut buf, stop)?
     let close = head.close || last
-    target = if head.request.method == "OPTIONS" { .Options }
+    target.method = if head.request.method == "OPTIONS" { .Options }
         else if head.request.method == "HEAD" { .Head } else { .Other }
     let is_put = head.request.method == "PUT"
-    let (denial, root) = app.with { mut state =>
-        (dav.app.authorize(mut state, mut head.request), state.files.root.clone())
+    let (early, root): (Option<dav.Response>, str) = app.with { mut state =>
+        let code = dav.cors.evaluate(state.origins, state.read_only, head, mut target.cors)
+        if code != 0 {
+            (.Some(dav.Response { status: code }), "")
+        } else {
+            (dav.app.authorize(mut state, mut head.request), state.files.root.clone())
+        }
     }
-    if denial is .Some(refusal) {
-        send(mut conn, refusal, true, target, app)?
-        return true
+    if early is .Some(reply) {
+        // Only a successful, bodyless preflight can reuse this connection.
+        let end = close || reply.status != 204
+        send(mut conn, reply, end, target, app)?
+        return end
     }
     let path = if is_put && !root.is_empty() && (head.chunked || head.length > 1048576) {
         let .Ok(file) = try dav.storage.stage(root) else { fail dav.protocol.Rejected { status: 507 } }
