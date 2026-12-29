@@ -37,7 +37,7 @@ Expect `207 Multi-Status` with a DAV collection at `/`. Send Ctrl-C to stop. Omi
 - Use `--memory` for disposable storage, or pass an existing directory to serve it. With no arguments the current directory is writable. Use `--read-only` to disallow mutations.
 - Try PUT, GET, HEAD, MKCOL, COPY, MOVE and DELETE. Conditional writes check the ETag at commit. Use single byte ranges for reads. Use PROPFIND and PROPPATCH for properties, and LOCK and UNLOCK for shared or exclusive editing. Disk-backed properties live under the reserved `.blood-dav` directory. Locks last at most one hour without renewal and expire on restart.
 - Only IPv4 loopback is supported. Use temporary test data in a dedicated directory. Local processes can write by default. Set `BLOOD_DAV_AUTH` to a temporary `username:password` pair to require Basic authentication. HTTP is unencrypted. Never reuse a real password.
-- Requests are capped at 16 MiB in this build. Each connection handles up to 100 requests within 30 seconds. Keep the served tree under exclusive control of one process. The path-based disk backend assumes other processes do not replace folders while it is running.
+- Disk PUT streams up to 8 GiB through a private stage for chunked requests and files larger than 1 MiB. Disk reads stream from an open descriptor. Other request bodies, including memory uploads, are capped at 16 MiB. Interrupt and terminate signals clean up uploads. A crash or power loss can leave unused staging files under `.blood-dav`. Each connection handles up to 100 requests within 30 seconds. Keep the served tree under exclusive control of one process. The path-based disk backend assumes other processes do not replace folders while it is running.
 
 ## Compatibility checks
 

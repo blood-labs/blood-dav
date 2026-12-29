@@ -69,7 +69,14 @@ priv fn download(files: dav.storage.Store, item: dav.Entry, r: dav.Request) -> d
         headers.push("Content-Length: ${item.size}\r\n")
         return dav.Response { status: code, headers }
     }
-    if item.size > 67108864 && !files.root.is_empty() { return status(507) }
+    if !files.root.is_empty() {
+        let path = dav.storage.stream_path(files, item.path)
+        if path.is_empty() { return status(500) }
+        return dav.Response {
+            status: code, headers, stream_path: path,
+            stream_offset: first, stream_length: limit - first,
+        }
+    }
     let .Ok(bytes) = try dav.storage.read(files, item.path) else { return status(500) }
     if bytes.len() != item.size { return status(409) }
     if code == 206 { return dav.Response { status: code, headers, body: bytes.slice(first, limit) } }
@@ -174,7 +181,11 @@ pub fn handle(mut state: State, request: dav.Request) -> dav.Response needs { st
     if method == "PROPPATCH" && existing is .Some(entry) { return patch(mut state, entry, request) }
     if method == "PUT" {
         if request.headers.contains("content-range") || request.target.ends_with("/") { return status(400) }
-        let result = dav.storage.put(mut state.files, path, request.body)
+        let result = if request.staged.is_empty() {
+            dav.storage.put(mut state.files, path, request.body)
+        } else {
+            dav.storage.commit(mut state.files, path, request.staged)
+        }
         if result < 300 && dav.storage.stat(state.files, path) is .Some(new_file) {
             return dav.Response { status: result, headers: validators(new_file) }
         }
