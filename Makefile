@@ -23,12 +23,16 @@ check-http:
 	./build/blood-dav --help
 	@status=0; ./build/blood-dav --unknown 2>/dev/null || status=$$?; test "$$status" = 2
 	python3 tests/loopback.py ./build/blood-dav
+	python3 tests/request_log.py ./build/blood-dav
 	python3 tests/transport.py ./build/blood-dav
 	python3 tests/bodies.py ./build/blood-dav
 	python3 tests/files.py ./build/blood-dav
+	python3 tests/partial_uploads.py ./build/blood-dav
 	python3 tests/auth.py ./build/blood-dav
+	python3 tests/user_roots.py ./build/blood-dav
 	python3 tests/cors.py ./build/blood-dav
 	python3 tests/bind.py ./build/blood-dav
+	python3 tests/browse.py ./build/blood-dav
 	python3 tests/prop_client.py ./build/blood-dav
 	python3 tests/locks.py ./build/blood-dav
 	python3 tests/aliases.py ./build/blood-dav

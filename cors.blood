@@ -61,12 +61,12 @@ pub fn config() -> Vec<str> needs { std.sys.Env } fails { std.sys.IoError } {
     origins
 }
 
-priv const ALLOWED: str = "accept, accept-language, authorization, cache-control, content-language, content-type, depth, destination, if, if-match, if-modified-since, if-none-match, if-range, if-unmodified-since, lock-token, overwrite, pragma, prefer, range, timeout, x-requested-with"
-priv const EXPOSED: str = "Accept-Ranges, Allow, Content-Location, Content-Range, DAV, ETag, Last-Modified, Location, Lock-Token, Time-Out, Timeout, WWW-Authenticate"
+priv const ALLOWED: str = "accept, accept-language, authorization, cache-control, content-language, content-type, depth, destination, if, if-match, if-modified-since, if-none-match, if-range, if-unmodified-since, lock-token, overwrite, pragma, prefer, range, timeout, x-requested-with, x-update-range"
+priv const EXPOSED: str = "Accept-Patch, Accept-Ranges, Allow, Content-Location, Content-Range, DAV, ETag, Last-Modified, Location, Lock-Token, Time-Out, Timeout, WWW-Authenticate"
 
 priv fn permitted(method: str, read_only: bool) -> bool {
     if method == "GET" || method == "HEAD" || method == "OPTIONS" || method == "PROPFIND" { return true }
-    !read_only && (method == "PUT" || method == "DELETE" || method == "MKCOL" || method == "PROPPATCH" ||
+    !read_only && (method == "PUT" || method == "PATCH" || method == "DELETE" || method == "MKCOL" || method == "PROPPATCH" ||
         method == "COPY" || method == "MOVE" || method == "LOCK" || method == "UNLOCK")
 }
 
@@ -121,7 +121,7 @@ test "CORS accepts exact serialized HTTP origins only" {
 
 test "CORS preflight compares method bytes and header names independently" {
     for method in ["OPTIONS", "HEAD", "GET", "PROPFIND"] { assert permitted(method, true) }
-    for method in ["PUT", "DELETE", "MKCOL", "PROPPATCH", "COPY", "MOVE", "LOCK", "UNLOCK"] {
+    for method in ["PUT", "PATCH", "DELETE", "MKCOL", "PROPPATCH", "COPY", "MOVE", "LOCK", "UNLOCK"] {
         assert permitted(method, false) && !permitted(method, true)
     }
     assert !permitted("put", false) && !permitted("POST", false)

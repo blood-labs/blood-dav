@@ -1,18 +1,36 @@
 # Local clients and access boundaries
 
-The development listener defaults to IPv4 loopback. See the [private interface preview](authentication.md#choose-a-listener) before using `--bind`. Run one process per private, disposable directory. With no arguments it makes the current directory writable to other local processes. Prefer an explicit, empty directory or `--memory --port 0`. Use `--read-only` to block PUT, DELETE, MKCOL, COPY, MOVE, PROPPATCH, LOCK and UNLOCK. A read-only listener can still reveal data. Never forward this port or serve sensitive files.
+The development listener defaults to IPv4 loopback. See the [private interface preview](authentication.md#choose-a-listener) before using `--bind`. Run one process per private, disposable directory. With no arguments it makes the current directory writable to other local processes. Prefer an explicit, empty directory or `--memory --port 0`. Use `--read-only` to block PUT, PATCH, DELETE, MKCOL, COPY, MOVE, PROPPATCH, LOCK and UNLOCK. A read-only listener can still reveal data. Never forward this port or serve sensitive files.
 
-By default all callers share an anonymous identity. For local tests, set `BLOOD_DAV_AUTH` to a temporary `username:password` pair or multiple pairs separated by newlines. Plain HTTP supports Digest SHA-256 and leaves payloads visible. Basic is refused on plain HTTP. Every account has access to the same root. Use only throwaway credentials. See the [authentication review](authentication.md) and [conformance matrix](conformance.md) before testing clients.
+By default all callers share an anonymous identity. For local tests, set `BLOOD_DAV_AUTH` to a temporary `username:password` pair or multiple pairs separated by newlines. Plain HTTP supports Digest SHA-256 and leaves payloads visible. Basic is refused on plain HTTP. Accounts share one root unless you [assign a separate folder to each user](user-roots.md). Use only throwaway credentials. See the [authentication review](authentication.md) and [conformance matrix](conformance.md) before testing clients.
 
 The root reserves `.blood-dav` for stages and properties. Keep other processes from changing the served tree. The filesystem backend uses paths and assumes an exclusive writer, stable directory components and unambiguous names. The server uses macOS volume lookup for case and Unicode spellings. Use a case-sensitive Linux filesystem. Locks are in memory for the life of the server. A disk restart preserves published files and dead properties. See [recovery](property-recovery.md) before intervening after an interrupted operation.
 
+## Browse a folder
+
+Add `--browse` to show an HTML index when you open a collection URL. For example, start a disposable directory in read-only mode and open the URL printed by the server.
+
+```sh
+./build/blood-dav ./example-folder --browse --read-only --port 0
+```
+
+The view also works with `--memory`. It lists direct children, folders first, with links to files, subfolders and the parent within the served root. It omits the reserved `.blood-dav` directory, symlinks and special files. Ordinary dotfiles are visible. The page has no scripts, external assets, upload controls or administration features. The server returns `507` if a listing reaches 50,000 children or exceeds 16 MiB of HTML.
+
+Without the flag, GET and HEAD on collections still return `405`. With it, HEAD reports the HTML length and the same ETag as GET. The tag tracks the rendered listing. Use the file's own ETag for edits. Authentication, DAV properties and write permissions are unchanged. Use `--read-only` to block writes from DAV clients.
+
 ## Browser access from a different origin
 
-In the [CORS build](https://github.com/blood-labs/blood-dav/pull/105), a macOS WebKit client passed an 11-request workflow on both disk and memory. A page on a separate loopback port used Fetch with credentials, a temporary Basic account and a verified HTTPS certificate. The allowed page listed a folder, created a collection, uploaded and downloaded binary data, read its ETag, updated it and saw a stale save rejected with `412`. It then read the lock token, unlocked, moved the file, verified its bytes and deleted the collection.
+On v0.2.0, macOS WebKit completed 13 requests on each backend. A page on another loopback port used Fetch with credentials, a temporary Basic account, a [dedicated root](user-roots.md) and a verified HTTPS certificate. It listed a folder, created a collection, uploaded and read binary data, then used an ETag to update the file. A stale save returned `412`. The page checked the length, [appended bytes](partial-uploads.md), locked, unlocked and moved the file, verified its bytes and deleted the collection.
 
-With CORS disabled or a different origin configured, the browser stopped at the initial `PROPFIND`. See the [origin settings](authentication.md#browser-access-with-cors) and the [automated HTTP checks](../tests/cors.py). The v0.1.0 download predates this feature.
+With CORS disabled or a different origin configured, the browser stopped at the initial `PROPFIND`. See the [origin settings](authentication.md#browser-access-with-cors) and the [automated HTTP checks](../tests/cors.py).
 
 ## What worked on macOS
+
+The [v0.2.0 executable](conformance.md#release-check-for-v020) produced the same results as the earlier tests below. On an M4, **24/24 HTTPS and 14/16 HTTP workflows passed**. Swift URLSession still returned 401 on Digest-only HTTP for both stores. Anonymous WebDAVFS mounts passed on disk and in memory. On the M1 Pro, the executable extracted from the macOS archive passed all six combinations of rclone, Cyberduck CLI and WebDAVFS with the two storage modes.
+
+A separate M4 test used verified TLS 1.3, `--browse`, `--log` and three dedicated account roots on each storage backend. The HTML and WebDAV listings showed only that account’s files. A conditional append changed the bytes and ETag. A stale validator, incorrect offset and read-only user received 412, 409 and 403 respectively.
+
+### Original client matrix
 
 Tested [3299ba8](https://github.com/blood-labs/blood-dav/commit/3299ba8242467aa17cc9a16206ce4e4133047b08) on macOS 27.2.1 arm64, Blood 0.0.26, over loopback with disposable data. Unless indicated otherwise, each check passed on both disk and memory.
 

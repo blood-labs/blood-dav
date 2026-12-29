@@ -1,6 +1,6 @@
 # WebDAV conformance and interoperability
 
-[RFC 4918 §18](https://www.rfc-editor.org/rfc/rfc4918.html#section-18) defines compliance per resource. This review covers [3299ba8](https://github.com/blood-labs/blood-dav/commit/3299ba8242467aa17cc9a16206ce4e4133047b08). The server implements the core methods, properties, conditional requests and locking in RFC 4918. The class header is the implementation's declaration. Independent clients and automated checks exercise the cases listed below. They do not establish certification, suitability for production or support for separate protocols such as CalDAV, CardDAV, ACL or versioning.
+[RFC 4918 §18](https://www.rfc-editor.org/rfc/rfc4918.html#section-18) defines compliance per resource. The original review covered [3299ba8](https://github.com/blood-labs/blood-dav/commit/3299ba8242467aa17cc9a16206ce4e4133047b08). The server implements the core methods, properties, conditional requests and locking in RFC 4918. The class header is the implementation's declaration. Independent clients and automated checks exercise the cases listed below. They do not establish certification, suitability for production or support for separate protocols such as CalDAV, CardDAV, ACL or versioning.
 
 ## Discovery
 
@@ -33,11 +33,11 @@ Section links refer to RFC 4918. The [verified errata](https://www.rfc-editor.or
 | [8.1–8.5](https://www.rfc-editor.org/rfc/rfc4918.html#section-8.1), 17, 19 | [Body tests](../tests/bodies.py) cover UTF-8, UTF-16, unsupported bodies and encodings. [Property tests](../properties_tests.blood) check inherited xml:lang, namespaces, mixed content and extensions. | XML is limited to 1 MiB before and after conversion. DTDs are rejected. Declarations are checked after normalization. Unknown XML extensions are ignored where allowed. |
 | [8.6–8.8](https://www.rfc-editor.org/rfc/rfc4918.html#section-8.6), 12 | [File tests](../tests/files.py) exercise validators, ranges and competing writes. [Restart tests](../tests/prop_client.py) check replacement timestamps. The [HTTP-date parser](../dates.blood) accepts IMF-fixdate, RFC 850 and asctime, including the [50-year rule](https://www.rfc-editor.org/rfc/rfc9110.html#section-5.6.7). | HTTP dates have one-second precision. Use ETags for changes within one second. Unsigned timestamps clamp dates before 1970 to zero. |
 | [9.1–9.2](https://www.rfc-editor.org/rfc/rfc4918.html#section-9.1), 11, 13–14, 16 | [PROPFIND](../properties.blood) supports propname, selected names and allprop plus include. [Listing tests](../discovery_tests.blood) distinguish empty and unreadable collections. [PROPPATCH](../properties_patch.blood) applies changes in order and reports protected, dependent and persistence failures per property. | Discovery stops at 50,000 entries. Interrupted storage changes can require [journal review](property-recovery.md). |
-| [9.3–9.5](https://www.rfc-editor.org/rfc/rfc4918.html#section-9.3), 9.7, 15 | [Representation metadata](https://github.com/blood-labs/blood-dav/pull/65) carries media type and language through PUT, GET, HEAD, properties, copies and restarts. [HTTP checks](../tests/prop_client.py) include rollback and persistence failures. | No collection GET representation or POST. Creation time is unavailable. An unset display name falls back to the path. |
+| [9.3–9.5](https://www.rfc-editor.org/rfc/rfc4918.html#section-9.3), 9.7, 15 | [Representation metadata](https://github.com/blood-labs/blood-dav/pull/65) carries media type and language through PUT, GET, HEAD, properties, copies and restarts. [HTTP checks](../tests/prop_client.py) include rollback and persistence failures. | Collection GET and HEAD require [`--browse`](clients.md#browse-a-folder). No POST support. Creation time is unavailable. An unset display name falls back to the path. |
 | [9.6](https://www.rfc-editor.org/rfc/rfc4918.html#section-9.6), 9.8–9.9, 10.2, 10.6 | [Collection changes](https://github.com/blood-labs/blood-dav/pull/68) handle shallow COPY, file Depth, Overwrite, member errors and [recursive DELETE, COPY and MOVE conditions](../storage_conditions.blood). [Storage tests](../storage_tests.blood) check rollback and private cleanup. | A detected member error stops the tree operation before publication. Disk publication requires same-filesystem rename and, for replacements, atomic exchange. |
 | [10.1–10.7](https://www.rfc-editor.org/rfc/rfc4918.html#section-10), 16 | [Lock tests](../tests/locks.py) exercise tagged If alternatives, token submission, DAV errors and timeouts. [LOCK](../locks.blood) emits the granted timeout in XML, Time-Out and Timeout. | Keywords follow [§2](https://www.rfc-editor.org/rfc/rfc4918.html#section-2). Tokens and opaque ETags retain their exact spelling, even when a quoted tag contains a closing bracket. |
 | [18](https://www.rfc-editor.org/rfc/rfc4918.html#section-18) | [Transport tests](../tests/transport.py) exercise Date, chunked uploads, connection reuse, Continue and interrupted writes. | [File tests](../tests/files.py) check [absolute-form targets and Host validation](https://www.rfc-editor.org/rfc/rfc9112.html#section-3.2), 8 KiB URI and 16 KiB header limits and method errors before validators. |
-| [20.1–20.8](https://www.rfc-editor.org/rfc/rfc4918.html#section-20.1) | [Digest](https://github.com/blood-labs/blood-dav/pull/63) uses SHA-256. [TLS](https://github.com/blood-labs/blood-dav/pull/66) enables Basic only over HTTPS. [TLS tests](../tests/tls.py) cover certificate checks, startup failures and refusal before upload. | [Local modes](authentication.md) share one root and lack per-user ACLs. Digest alone leaves content visible. The Blood TLS implementation is pre-alpha. |
+| [20.1–20.8](https://www.rfc-editor.org/rfc/rfc4918.html#section-20.1) | [Digest](https://github.com/blood-labs/blood-dav/pull/63) uses SHA-256. [TLS](https://github.com/blood-labs/blood-dav/pull/66) enables Basic only over HTTPS. [TLS tests](../tests/tls.py) cover certificate checks, startup failures and refusal before upload. | [Separate account roots](user-roots.md) are optional. WebDAV ACLs are unsupported. Digest alone leaves content visible. The Blood TLS implementation is pre-alpha. |
 
 ## Reproduce the checks
 
@@ -50,6 +50,24 @@ python3 tests/litmus_matrix.py ./build/blood-dav --json build/litmus.json
 ```
 
 The [driver](../tests/litmus_matrix.py) validates the Litmus version and runs each group against a fresh, writable loopback instance with the default class settings. Preserve the JSON with the server digest, configuration and suite output. Record [client checks](clients.md) separately.
+
+## Release check for v0.2.0
+
+The [v0.2.0 preview](https://github.com/blood-labs/blood-dav/releases/tag/v0.2.0) passed **106/106 default Litmus tests on each backend** and **19/19 disk trials** on an M1 Pro running macOS 27.2.1. The [Litmus output](litmus-v0.2.0.json) and [HTTP trials](../benchmarks/parity/m1-v0.2.0.jsonl) record the SHA-256 of the macOS arm64 executable. It matched the packaged binary byte for byte. Every disk trial reproduced the v0.1.0 result.
+
+The default Litmus groups cover the core protocol. Separate tests exercise [directory browsing](../tests/browse.py), [per-user roots](../tests/user_roots.py), [append-only uploads](../tests/partial_uploads.py), [request logs](../tests/request_log.py) and [private IPv4 access](../tests/lan.py). The network fixture uses isolated Linux interfaces. It does not exercise physical devices or VPN software.
+
+### Preview executables
+
+These digests identify the executables **after extraction**. Use the release’s `SHA256SUMS` to verify the downloaded archives. The Apple Silicon binary links only to libSystem. Both packaged Linux binaries are static musl builds. The native Ubuntu benchmark uses separately built executables.
+
+| Target | Executable bytes | SHA-256 |
+| --- | ---: | --- |
+| aarch64-linux-musl | 1,997,256 | `afa9c11b8b0ff20c8b148bab9810ca70c26c37d1f888bd4c3dbc0a92b8814453` |
+| macos-arm64 | 1,996,502 | `73b902837ccab569eca4bacc90180d57ff50d82a6a3817af629743093213a798` |
+| x86_64-linux-musl | 2,192,504 | `a9713a98a385dfad4d5ebf086d5687f35b15052a7ae17b6890c607cff5c48164` |
+
+The [packaging checks](../scripts/README.md#developer-preview-packages) ran 190 HTTP and 10 HTTPS tests on each extracted executable. Linux also ran the private listener fixture. The Linux guest ran Arm64 directly and x86-64 under QEMU. The [native Linux jobs](https://github.com/blood-labs/blood-dav/actions/runs/52640210316) cover both architectures from source.
 
 ## Release check for v0.1.0
 
@@ -72,7 +90,7 @@ Both runs recorded zero failures, skips, unrun cases and warnings. Counts includ
 
 ## Standalone packages
 
-The following sizes refer to development snapshots at `3299ba8`. See the [published release](https://github.com/blood-labs/blood-dav/releases/tag/v0.1.0) for the v0.1.0 archives.
+The following sizes refer to development snapshots at `3299ba8`. See the [v0.1.0 release](https://github.com/blood-labs/blood-dav/releases/tag/v0.1.0) for the v0.1.0 archives.
 
 Each [development archive](../scripts/README.md) at `3299ba8` passed **145/145 HTTP and HTTPS checks** after unpacking. Two builds in separate clean directories produced byte-identical archives and [matching SHA-256 checksums](snapshots-3299ba8.sha256). All internal checksums, the [project license](../LICENSE) and upstream notices were verified. The macOS executable matched the Litmus binary and the M4 client build byte for byte. No packages were published.
 

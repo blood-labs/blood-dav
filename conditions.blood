@@ -26,16 +26,26 @@ priv fn matches(value: str, etag: str, exists: bool, weak: bool) -> bool {
 
 /// RFC 9110 section 13.2.2. Call within the same critical section as mutation.
 pub fn check(r: dav.Request, exists: bool, tag: str, modified: u64) -> u16 needs { std.sys.Clock } {
+    evaluate(r, exists, tag, .Some(modified))
+}
+
+// A generated view has an entity tag but no reliable modification date.
+// A child edit need not change the parent directory's timestamp.
+pub fn check_generated(r: dav.Request, tag: str) -> u16 needs { std.sys.Clock } {
+    evaluate(r, true, tag, .None)
+}
+
+priv fn evaluate(r: dav.Request, exists: bool, tag: str, modified: Option<u64>) -> u16 needs { std.sys.Clock } {
     let read = r.method == "GET" || r.method == "HEAD"
     if r.headers.get_view("if-match") is .Some(list) {
         if !matches(list, tag, exists, false) { return 412 }
-    } else if exists && r.headers.get_view("if-unmodified-since") is .Some(date) {
-        if dav.dates.parse(date) is .Some(t) && modified > t { return 412 }
+    } else if exists && modified is .Some(time) && r.headers.get_view("if-unmodified-since") is .Some(date) {
+        if dav.dates.parse(date) is .Some(t) && time > t { return 412 }
     }
     if r.headers.get_view("if-none-match") is .Some(list) {
         if matches(list, tag, exists, true) { return if read { 304 } else { 412 } }
-    } else if read && exists && r.headers.get_view("if-modified-since") is .Some(date) {
-        if dav.dates.parse(date) is .Some(t) && modified <= t { return 304 }
+    } else if read && exists && modified is .Some(time) && r.headers.get_view("if-modified-since") is .Some(date) {
+        if dav.dates.parse(date) is .Some(t) && time <= t { return 304 }
     }
     0
 }

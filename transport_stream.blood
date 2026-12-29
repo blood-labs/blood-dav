@@ -42,37 +42,58 @@ priv fn stream(mut conn: Connection, file: std.os.Fd, offset: u64, size: u64, st
     }
 }
 
-priv fn exchange(mut conn: Connection, mut buf: std.bytes.Bytes, app: std.sync.Mutex<dav.app.State>, last: bool, stop: std.tasks.CancelToken, mut target: ReplyTo)
-    -> bool needs { std.sys.Poll, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks }
+priv fn exchange(mut conn: Connection, mut buf: std.bytes.Bytes, app: std.sync.Mutex<dav.app.Server>, last: bool, stop: std.tasks.CancelToken, mut target: ReplyTo)
+    -> (bool, u16) needs { std.sys.Poll, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks }
     fails { std.sys.IoError, dav.protocol.Rejected } {
     let head = read(mut conn, mut buf, stop)?
     let close = head.close || last
     target.method = if head.request.method == "OPTIONS" { .Options }
         else if head.request.method == "HEAD" { .Head } else { .Other }
     let is_put = head.request.method == "PUT"
+    let needs_stage = head.request.method == "PATCH" || (is_put && (head.chunked || head.length > 1048576))
     let (early, root): (Option<dav.Response>, str) = app.with { mut state =>
         let code = dav.cors.evaluate(state.origins, state.read_only, head, mut target.cors)
         if code != 0 {
             (.Some(dav.Response { status: code }), "")
         } else {
-            (dav.app.authorize(mut state, mut head.request), state.files.root.clone())
+            let response = dav.app.authorize(mut state, mut head.request, mut target.selected)
+            let folder = if needs_stage && target.selected is .Some(i) {
+                state.roots[i].files.root.clone()
+            } else { "" }
+            (response, folder)
         }
     }
+    if target.logging { target.label = request_label(head.request) }
     if early is .Some(reply) {
         // Only a successful, bodyless preflight can reuse this connection.
         let end = close || reply.status != 204
         send(mut conn, reply, end, target, app)?
-        return end
+        return (end, reply.status)
     }
-    let path = if is_put && !root.is_empty() && (head.chunked || head.length > 1048576) {
+    let .Some(index) = target.selected else { fail dav.protocol.Rejected { status: 403 } }
+    // A PATCH validates the existing resource before receiving any data.
+    // Retain its disk descriptor while copying the prefix outside the mutex.
+    let resumed: (u64, Option<std.os.Fd>) = if head.request.method == "PATCH" {
+        let (snapshot, source) = app.with { mut state => prepare(mut state.roots[index], head.request) }
+        if snapshot.status != 200 {
+            if move source is .Some(file) { std.sys.Fs.close_quiet(move file) }
+            send(mut conn, snapshot, true, target, app)?
+            return (true, snapshot.status)
+        }
+        head.request.patch_base = snapshot.patch_base.clone()
+        (snapshot.stream_length, move source)
+    } else { (0, .None) }
+    let (offset, prefix) = move resumed
+    defer { if move prefix is .Some(file) { std.sys.Fs.close_quiet(move file) } }
+    let path = if !root.is_empty() {
         let .Ok(file) = try dav.storage.stage(root) else { fail dav.protocol.Rejected { status: 507 } }
         file
     } else { "" }
-    // Finish stage cleanup before any final response, including a rejected PUT.
+    // Finish stage cleanup before any final response, including rejected writes.
     let prepared: (dav.Response, Option<std.os.Fd>) = {
         defer { if !path.is_empty() { std.sys.Fs.remove(path) ?? () } }
         head.request.staged = path.clone()
-        head.request.body = body_of(mut conn, mut buf, head, stop)?
+        head.request.body = body_of(mut conn, mut buf, head, stop, prefix, offset)?
         check_stop(stop)?
         if (try dav.protocol.prepare_body(mut head.request)) is .Err(dav.protocol.Rejected { status }) {
             let headers = if status == 415 && dav.protocol.unsupported_coding(head.request) {
@@ -80,12 +101,12 @@ priv fn exchange(mut conn: Connection, mut buf: std.bytes.Bytes, app: std.sync.M
             } else { "" }
             (dav.Response { status, headers }, .None)
         } else {
-            app.with { mut state => prepare(mut state, head.request) }
+            app.with { mut state => prepare(mut state.roots[index], head.request) }
         }
     }
     let (reply, source) = move prepared
     defer { if move source is .Some(file) { std.sys.Fs.close_quiet(move file) } }
     send(mut conn, reply, close, target, app)?
     if source is .Some(file) { stream(mut conn, file, reply.stream_offset, reply.stream_length, stop)? }
-    close
+    (close, reply.status)
 }

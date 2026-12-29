@@ -1,0 +1,15 @@
+namespace dav.server
+
+// Use the routed, still-encoded path. An early refusal can leave an
+// absolute URI unparsed. Never print its authority or the query string.
+priv fn request_label(request: dav.Request) -> str {
+    let verb = if request.method.len() <= 32 { request.method.clone() } else { "-" }
+    let end = request.target.find("?") ?? request.target.len()
+    let path = request.target[..end]
+    if path != "*" && !path.starts_with("/") { return "${verb} -" }
+    if end > 400 { return "${verb} [long-path]" }
+    for c in path.chars() {
+        if c < 33 || c > 126 { return "${verb} -" }
+    }
+    "${verb} ${path}"
+}

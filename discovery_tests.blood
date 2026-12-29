@@ -38,7 +38,7 @@ test "PROPFIND distinguishes an unreadable directory from an empty one" {
         provide { ListingDisk, std.sys.SimFs } {
             let state = State {
                 files: dav.storage.open("/root")?, props: dav.properties.init(),
-                auth: dav.auth.Config {}, read_only: true, advertise_classes: false,
+                read_only: true,
             }
             let r = dav.Request { method: "PROPFIND", target: "/denied", body: [], headers: Map.new<str,str>() }
             r.headers.insert("depth", "0")
@@ -58,6 +58,25 @@ test "PROPFIND distinguishes an unreadable directory from an empty one" {
             let xml = std.text.from_utf8_slice(reply.body) ?? ""
             assert xml.contains("<D:href>/denied/</D:href><D:status>HTTP/1.1 403 Forbidden</D:status>")
             assert xml.contains("<D:href>/empty/</D:href><D:propstat>")
+        }
+    }
+}
+
+test "browse preserves directory listing errors and never substitutes an empty index" {
+    provide { std.sys.Host } {
+        provide { ListingDisk, std.sys.SimFs } {
+            let state = State {
+                files: dav.storage.open("/root")?, props: dav.properties.init(),
+                read_only: true, index: .Html,
+            }
+            let r = dav.Request { method: "GET", target: "/denied", body: [], headers: Map.new<str,str>() }
+            assert handle(mut state, r).status == 403
+            r.target = "/opaque"
+            assert handle(mut state, r).status == 403
+            r.target = "/gone"
+            assert handle(mut state, r).status == 404
+            r.target = "/empty"
+            assert handle(mut state, r).status == 200
         }
     }
 }

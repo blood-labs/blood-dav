@@ -1,37 +1,36 @@
 namespace dav.app
 
+priv enum Access { Anonymous, Shared, Dedicated { owner: str } }
+
 pub struct State {
     pub files: dav.storage.Store,
     pub read_only: bool,
-    pub origins: Vec<str> = [],
-    auth: dav.auth.Config,
-    advertise_classes: bool,
+    index: DirectoryIndex = .Disabled,
+    access: Access = .Anonymous,
     blocked: bool = false,
     props: dav.properties.Store,
     locks: dav.locks.Book = dav.locks.Book {},
-}
-
-pub fn init(root: str, read_only: bool, move auth: dav.auth.Config) -> State needs { std.sys.Fs, std.sys.Clock, std.sys.Env } fails { std.sys.IoError } {
-    let origins = dav.cors.config()?
-    let files = dav.storage.open(root)?
-    let props = dav.properties.load(files.root)?
-    let advertise_classes = (std.sys.Env.var("BLOOD_DAV_EXPERIMENTAL_CLASSES") ?? "1") != "0"
-    State { files, read_only, auth, origins, props, advertise_classes }
 }
 
 priv fn status(code: u16) -> dav.Response {
     dav.Response { status: code }
 }
 
-// Authorize once, before Expect: 100-continue and before any PUT staging.
-pub fn authorize(mut state: State, mut r: dav.Request) -> Option<dav.Response>
+// Authorize once, before Expect: 100-continue and before staging uploads.
+pub fn authorize(mut server: Server, mut r: dav.Request, mut selected: Option<u64>) -> Option<dav.Response>
     needs { std.sys.Clock, std.sys.Random } {
-    if dav.auth.authorize(mut state.auth, mut r) is .Some(refusal) { return .Some(move refusal) }
+    if dav.auth.authorize(mut server.auth, mut r) is .Some(refusal) { return .Some(move refusal) }
+    let index: u64 = 0
+    if !server.assignments.is_empty() {
+        let .Ok(i) = try server.assignments.get(r.principal) else { return .Some(status(403)) }
+        index = i
+    }
+    selected = .Some(index)
     // Digest authenticates the exact request target before absolute-form
     // routing selects the effective origin (RFC 9112 section 3.2.2).
     if !dav.paths.route(mut r) { return .Some(status(400)) }
-    if state.blocked { return .Some(status(503)) }
-    if state.read_only && r.method == "PUT" { return .Some(status(403)) }
+    if server.roots[index].blocked { return .Some(status(503)) }
+    if server.roots[index].read_only && (r.method == "PUT" || r.method == "PATCH") { return .Some(status(403)) }
     .None
 }
 
@@ -40,10 +39,11 @@ pub fn authorize(mut state: State, mut r: dav.Request) -> Option<dav.Response>
 priv fn methods(state: State, path: str, existing: Option<dav.Entry>) -> str {
     let all = path == "*"
     let base = "Allow: OPTIONS"
-    if all || (existing is .Some(item) && !item.dir) { base.push(", GET, HEAD") }
+    if all || (existing is .Some(item) && (!item.dir || state.index is .Html)) { base.push(", GET, HEAD") }
     if all || existing.is_some() { base.push(", PROPFIND") }
     if !state.read_only {
         if all || existing.is_none() || (existing is .Some(item) && !item.dir) { base.push(", PUT") }
+        if all || (existing is .Some(item) && !item.dir) { base.push(", PATCH") }
         if all || existing.is_none() { base.push(", MKCOL") }
         if all || (existing.is_some() && path != "/") { base.push(", COPY, MOVE, DELETE") }
         if all || existing.is_some() { base.push(", PROPPATCH") }
@@ -51,6 +51,7 @@ priv fn methods(state: State, path: str, existing: Option<dav.Entry>) -> str {
         if all || existing.is_some() { base.push(", UNLOCK") }
     }
     base.push("\r\n")
+    if !state.read_only && (existing is .Some(item) && !item.dir) { base.push(ACCEPT_PATCH) }
     base
 }
 
@@ -68,8 +69,9 @@ priv fn options(mut state: State, path: str, existing: Option<dav.Entry>, r: dav
 }
 
 // Include class discovery on all final OPTIONS responses, even 401 and 415.
-pub fn class_header(state: State) -> str {
-    if state.advertise_classes && !state.read_only { "DAV: 1, 2, 3\r\n" } else { "" }
+pub fn class_header(server: Server, selected: Option<u64>) -> str {
+    let limited = if selected is .Some(i) { server.roots[i].read_only } else { server.read_only }
+    if server.advertise_classes && !limited { "DAV: 1, 2, 3\r\n" } else { "" }
 }
 
 priv fn disallowed(state: State, path: str, existing: Option<dav.Entry>) -> dav.Response {
@@ -219,7 +221,8 @@ priv fn relocate(mut state: State, path: str, dir: bool, target: Relocation, r: 
 /// The transport holds the state mutex through validation and commit. It reads
 /// the request before taking the mutex and writes the response after releasing it.
 pub fn handle(mut state: State, request: dav.Request) -> dav.Response needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
-    if dav.auth.required(state.auth) && request.principal.is_empty() { return status(403) }
+    if state.access is .Shared && request.principal.is_empty() { return status(403) }
+    if state.access is .Dedicated { owner } && request.principal != owner { return status(403) }
     if state.blocked { return status(503) }
     let method = request.method
     if method == "OPTIONS" && request.target == "*" { return options(mut state, "*", .None, request) }
@@ -229,7 +232,7 @@ pub fn handle(mut state: State, request: dav.Request) -> dav.Response needs { st
     let dir = existing is .Some(item) && item.dir
     let trailing = dav.paths.trailing(request.target)
     if trailing && !dir {
-        if method == "PUT" || method == "LOCK" { return status(400) }
+        if method == "PUT" || method == "PATCH" || method == "LOCK" { return status(400) }
         if existing.is_some() { return status(404) }
     }
     let reply = dispatch(mut state, request, path, existing)
@@ -249,15 +252,16 @@ priv fn dispatch(mut state: State, request: dav.Request, path: str, existing: Op
     if state.read_only && !read && method != "PROPFIND" { return status(403) }
     // RFC 9110 section 13.2.1 gives ordinary method errors precedence
     // over preconditions. A conditional GET cannot turn a 405 into a 304.
-    if (read && existing is .Some(item) && item.dir) || (method == "MKCOL" && existing.is_some()) {
+    if (read && state.index is .Disabled && existing is .Some(item) && item.dir) ||
+        (method == "MKCOL" && existing.is_some()) {
         return disallowed(state, path, existing)
     }
-    if !read && method != "PUT" && method != "MKCOL" && method != "DELETE" &&
+    if !read && method != "PUT" && method != "PATCH" && method != "MKCOL" && method != "DELETE" &&
         method != "COPY" && method != "MOVE" && method != "PROPFIND" &&
         method != "PROPPATCH" && method != "LOCK" && method != "UNLOCK" {
         return status(501)
     }
-    if existing.is_none() && (read || method == "PROPFIND" || method == "PROPPATCH" ||
+    if existing.is_none() && (read || method == "PATCH" || method == "PROPFIND" || method == "PROPPATCH" ||
         method == "MOVE" || method == "COPY" || method == "DELETE") { return status(404) }
     if method == "DELETE" && path == "/" { return status(403) }
     let dir = existing is .Some(item) && item.dir
@@ -266,6 +270,10 @@ priv fn dispatch(mut state: State, request: dav.Request, path: str, existing: Op
         let depth = (request.headers.get("depth") ?? "infinity").lower()
         if depth != "infinity" && !(depth == "0" && method != "DELETE") &&
             !(depth == "1" && method == "PROPFIND") { return status(400) }
+    }
+    if method == "PATCH" {
+        if dir { return disallowed(state, path, existing) }
+        if check_patch(request) is .Some(error) { return error }
     }
     if method == "PUT" {
         if dir { return disallowed(state, path, existing) }
@@ -292,6 +300,7 @@ priv fn dispatch(mut state: State, request: dav.Request, path: str, existing: Op
     }
     if check != 0 { return status(check) }
     if existing is .Some(item) {
+        if read && item.dir { return browse(state.files, path, request) }
         let result = dav.conditions.check(request, true, item.etag, item.modified)
         if result != 0 { return dav.Response { status: result, headers: validators(item) } }
         if read { return download(state.files, state.props, item, request) }
@@ -307,6 +316,9 @@ priv fn dispatch(mut state: State, request: dav.Request, path: str, existing: Op
     let tree = method == "DELETE" || method == "MOVE"
     if method != "COPY" && dav.locks.blocker(state.locks, state.files, path, submitted, request.principal, tree || existing.is_none(), tree) is .Some(member) {
         return dav.locks.denied(member, method == "MOVE")
+    }
+    if method == "PATCH" && existing is .Some(entry) {
+        return append_file(mut state.files, entry, request)
     }
     if method == "PROPPATCH" && existing is .Some(entry) {
         return dav.properties.patch_saved(mut state.props, entry, request.body, state.files.root)
