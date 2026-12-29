@@ -70,7 +70,7 @@ priv fn normalize_xml(mut body: Vec<u8>, media: str) fails { Rejected } {
 pub fn unsupported_coding(r: dav.Request) -> bool {
     let .Some(encoding) = r.headers.get_view("content-encoding") else { return false }
     let method = r.method
-    if method != "PUT" && method != "PROPFIND" && method != "PROPPATCH" && method != "LOCK" { return false }
+    if method != "PUT" && method != "PATCH" && method != "PROPFIND" && method != "PROPPATCH" && method != "LOCK" { return false }
     !encoding.eq_ignore_ascii_case("identity")
 }
 

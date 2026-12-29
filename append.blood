@@ -1,0 +1,85 @@
+namespace dav.app
+
+// Append-only subset of SabreDAV's partial update format. Only an existing
+// file can be resumed. A PUT with Content-Range is still rejected.
+priv const PATCH_TYPE: str = "application/x-sabredav-partialupdate"
+priv const ACCEPT_PATCH: str = "Accept-Patch: application/x-sabredav-partialupdate\r\n"
+
+priv fn resume_offset(value: str, size: u64) -> u16 {
+    if value == "append" { return 0 }
+    if !value.starts_with("bytes=") || !value.ends_with("-") || value.len() < 8 { return 400 }
+    let offset = value[6..value.len()-1]
+    for c in offset.chars() {
+        if c < 48 || c > 57 { return 400 }
+    }
+    let start: Option<u64> = try std.num.parse_u64(offset)
+    let .Some(n) = start else { return 400 }
+    if n != size { return 409 }
+    0
+}
+
+priv fn check_patch(r: dav.Request) -> Option<dav.Response> {
+    if r.headers.contains("content-range") || r.headers.contains("range") {
+        return .Some(status(400))
+    }
+    if !(r.headers.get("content-type") ?? "").eq_ignore_ascii_case(PATCH_TYPE) {
+        return .Some(dav.Response { status: 415, headers: ACCEPT_PATCH.clone() })
+    }
+    if dav.protocol.unsupported_coding(r) {
+        return .Some(dav.Response { status: 415, headers: "Accept-Encoding: identity\r\n" })
+    }
+    if !r.headers.contains("content-length") && !r.headers.contains("transfer-encoding") {
+        return .Some(status(411))
+    }
+    .None
+}
+
+// Dispatch runs twice for PATCH, once before accepting the body and once
+// immediately before publication. Both passes validate permissions, the
+// DAV If header, locks and HTTP validators. The transport owns the stage.
+priv fn append_file(mut files: dav.storage.Store, item: dav.Entry, r: dav.Request) -> dav.Response
+    needs { std.sys.Fs, std.sys.Clock } {
+    if item.etag.is_empty() { return status(500) }
+    if r.patch_base.is_empty() {
+        let check = resume_offset(r.headers.get("x-update-range") ?? "", item.size)
+        if check != 0 { return status(check) }
+        let path = dav.storage.stream_path(files, item.path)
+        if !files.root.is_empty() && path.is_empty() { return status(500) }
+        return dav.Response {
+            status: 200, stream_path: path, stream_length: item.size, patch_base: item.etag.clone(),
+        }
+    }
+    if r.patch_base != item.etag { return status(409) }
+    // Patch media type and language describe the suffix, not the file.
+    // Keep existing representation headers and all DAV properties intact.
+    let result = if files.root.is_empty() {
+        if item.size > dav.protocol.MAX_BODY || r.body.len() > dav.protocol.MAX_BODY - item.size {
+            return status(413)
+        }
+        if r.body.is_empty() { return status(400) }
+        let .Ok(prefix) = try dav.storage.read(files, item.path) else { return status(500) }
+        let data = std.bytes.Bytes.from_vec(move prefix)
+        data.push_bytes(r.body)
+        dav.storage.put(mut files, item.path, data)
+    } else {
+        let .Ok(staged) = try std.sys.Fs.stat(r.staged) else { return status(507) }
+        if staged.len <= item.size { return status(400) }
+        if staged.len > dav.protocol.MAX_DISK { return status(413) }
+        dav.storage.commit(mut files, item.path, r.staged)
+    }
+    if result == 204 && dav.storage.stat(files, item.path) is .Some(current) {
+        return dav.Response { status: result, headers: validators(current) }
+    }
+    status(result)
+}
+
+test "PATCH accepts only append or a decimal offset at EOF" {
+    assert resume_offset("append", 4) == 0
+    assert resume_offset("bytes=4-", 4) == 0
+    assert resume_offset("bytes=0-", 0) == 0
+    assert resume_offset("bytes=3-", 4) == 409
+    assert resume_offset("bytes=5-", 4) == 409
+    for value in ["", "bytes=-", "bytes=-4", "bytes=0-3", "bytes=0-,1-", "bytes=+4-", "bytes=18446744073709551616-"] {
+        assert resume_offset(value, 4) == 400
+    }
+}

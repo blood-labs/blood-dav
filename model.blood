@@ -8,6 +8,8 @@ pub struct Request {
     pub headers: Map<str, str>,
     pub body: Vec<u8>,
     pub staged: str = "",
+    // Captured before receiving a PATCH body, checked again at commit.
+    pub patch_base: str = "",
     pub principal: str = "",
     pub secure: bool = false,
 }
@@ -20,6 +22,8 @@ pub struct Response {
     pub stream_path: str = "",
     pub stream_offset: u64 = 0,
     pub stream_length: u64 = 0,
+    // Internal snapshot from the first PATCH pass. Never sent on the wire.
+    pub patch_base: str = "",
 }
 
 // Paths are decoded, absolute within the served collection, with no trailing
