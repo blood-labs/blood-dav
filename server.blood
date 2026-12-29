@@ -93,13 +93,14 @@ priv struct ReplyTo {
     cors: str = "",
     logging: bool,
     label: str = "- -",
+    selected: Option<u64> = .None,
 }
 
-priv fn send(mut conn: Connection, reply: dav.Response, close: bool, target: ReplyTo, app: std.sync.Mutex<dav.app.State>)
+priv fn send(mut conn: Connection, reply: dav.Response, close: bool, target: ReplyTo, app: std.sync.Mutex<dav.app.Server>)
     needs { std.sys.Poll, std.sys.Net, std.sys.Clock } fails { std.sys.IoError } {
     let now = std.sys.Clock.wall().ns
     let date = dav.dates.format(if now < 0 { 0 } else { (now / 1000000000).to_u64() })
-    let discovery = if target.method is .Options { app.with { state => dav.app.class_header(state) } } else { "" }
+    let discovery = if target.method is .Options { app.with { state => dav.app.class_header(state, target.selected) } } else { "" }
     let no_body = reply.status == 204 || reply.status == 304
     let size = if reply.stream_path.is_empty() { reply.body.len() } else { reply.stream_length }
     let length = if no_body || reply.headers.lower().contains("content-length:") { "" }
@@ -111,7 +112,7 @@ priv fn send(mut conn: Connection, reply: dav.Response, close: bool, target: Rep
 
 // Each worker owns a single connection. Only the application transaction is
 // serialized. Reading uploads and sending replies never hold the shared lock.
-priv fn serve(mut conn: Connection, app: std.sync.Mutex<dav.app.State>, stop: std.tasks.CancelToken, logging: bool)
+priv fn serve(mut conn: Connection, app: std.sync.Mutex<dav.app.Server>, stop: std.tasks.CancelToken, logging: bool)
     needs { std.sys.Stdio, std.sys.Poll, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks } fails { std.sys.IoError } {
     let buf = std.bytes.Bytes.new()
     let count: u64 = 0
@@ -152,7 +153,7 @@ priv fn close_listener(move listener: Listener) needs { std.sys.Net } {
 
 // With competing acceptors, the runtime checks cancellation in 20–250 ms
 // slices. Keep a single interruptible accept on the listener instead.
-priv fn worker(listener: std.sync.Mutex<Listener>, app: std.sync.Mutex<dav.app.State>, stop: std.tasks.CancelToken, logging: bool)
+priv fn worker(listener: std.sync.Mutex<Listener>, app: std.sync.Mutex<dav.app.Server>, stop: std.tasks.CancelToken, logging: bool)
     needs { std.sys.Stdio, std.sys.Poll, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
     loop {
         let next: Option<Incoming> = listener.with { mut socket =>

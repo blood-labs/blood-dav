@@ -236,6 +236,33 @@ class HTTPS(unittest.TestCase):
                 self.assertEqual(self.request(c, "GET", "/secret", 200,
                                               Authorization=digest.sign("GET", "/secret")), b"test")
 
+    def test_user_roots_survive_restart(self):
+        from prop_client import CUSTOM, QUERY, SET
+        import xml.etree.ElementTree as ET
+
+        pairs = ["one:local", "two:local"]
+        auth = ["Basic " + base64.b64encode(p.encode()).decode() for p in pairs]
+        env = {**self.env, "BLOOD_DAV_AUTH": "\n".join(pairs),
+               "BLOOD_DAV_USER_ROOTS": "one:folder1:rw\ntwo:folder2:rw"}
+        with tempfile.TemporaryDirectory() as root:
+            for folder in ["folder1", "folder2"]:
+                Path(root, folder).mkdir()
+            for restart in (False, True):
+                with server(sys.argv[1], env, root) as (_, port):
+                    c = http.client.HTTPSConnection("127.0.0.1", port, timeout=TIMEOUT, context=self.ctx)
+                    with contextlib.closing(c):
+                        for i, data in enumerate((b"first", b"second")):
+                            if not restart:
+                                self.request(c, "PUT", "/file", 201, data, Authorization=auth[i])
+                                if i == 0:
+                                    self.request(c, "PROPPATCH", "/file", 207, SET.encode(), Authorization=auth[i])
+                            self.assertEqual(self.request(c, "GET", "/file", 200, Authorization=auth[i]), data)
+                            xml = self.request(c, "PROPFIND", "/file", 207, QUERY.encode(), Authorization=auth[i])
+                            self.assertEqual(bool(ET.fromstring(xml).findtext(".//" + CUSTOM)), i == 0)
+                self.assertEqual(Path(root, "folder1", "file").read_bytes(), b"first")
+                self.assertEqual(Path(root, "folder2", "file").read_bytes(), b"second")
+                self.assertFalse(Path(root, ".blood-dav").exists())
+
     def test_refuse_before_continue(self):
         env = {**self.env, "BLOOD_DAV_AUTH": "sample:temporary-test-password"}
         with tempfile.TemporaryDirectory() as root, server(sys.argv[1], env, root) as (_, port):
