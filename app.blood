@@ -4,6 +4,7 @@ pub struct State {
     pub files: dav.storage.Store,
     pub read_only: bool,
     pub origins: Vec<str> = [],
+    index: DirectoryIndex = .Disabled,
     auth: dav.auth.Config,
     advertise_classes: bool,
     blocked: bool = false,
@@ -11,12 +12,13 @@ pub struct State {
     locks: dav.locks.Book = dav.locks.Book {},
 }
 
-pub fn init(root: str, read_only: bool, move auth: dav.auth.Config) -> State needs { std.sys.Fs, std.sys.Clock, std.sys.Env } fails { std.sys.IoError } {
+pub fn init(root: str, read_only: bool, index: DirectoryIndex, move auth: dav.auth.Config) -> State
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Env } fails { std.sys.IoError } {
     let origins = dav.cors.config()?
     let files = dav.storage.open(root)?
     let props = dav.properties.load(files.root)?
     let advertise_classes = (std.sys.Env.var("BLOOD_DAV_EXPERIMENTAL_CLASSES") ?? "1") != "0"
-    State { files, read_only, auth, origins, props, advertise_classes }
+    State { files, read_only, index, auth, origins, props, advertise_classes }
 }
 
 priv fn status(code: u16) -> dav.Response {
@@ -40,7 +42,7 @@ pub fn authorize(mut state: State, mut r: dav.Request) -> Option<dav.Response>
 priv fn methods(state: State, path: str, existing: Option<dav.Entry>) -> str {
     let all = path == "*"
     let base = "Allow: OPTIONS"
-    if all || (existing is .Some(item) && !item.dir) { base.push(", GET, HEAD") }
+    if all || (existing is .Some(item) && (!item.dir || state.index is .Html)) { base.push(", GET, HEAD") }
     if all || existing.is_some() { base.push(", PROPFIND") }
     if !state.read_only {
         if all || existing.is_none() || (existing is .Some(item) && !item.dir) { base.push(", PUT") }
@@ -249,7 +251,8 @@ priv fn dispatch(mut state: State, request: dav.Request, path: str, existing: Op
     if state.read_only && !read && method != "PROPFIND" { return status(403) }
     // RFC 9110 section 13.2.1 gives ordinary method errors precedence
     // over preconditions. A conditional GET cannot turn a 405 into a 304.
-    if (read && existing is .Some(item) && item.dir) || (method == "MKCOL" && existing.is_some()) {
+    if (read && state.index is .Disabled && existing is .Some(item) && item.dir) ||
+        (method == "MKCOL" && existing.is_some()) {
         return disallowed(state, path, existing)
     }
     if !read && method != "PUT" && method != "MKCOL" && method != "DELETE" &&
@@ -292,6 +295,7 @@ priv fn dispatch(mut state: State, request: dav.Request, path: str, existing: Op
     }
     if check != 0 { return status(check) }
     if existing is .Some(item) {
+        if read && item.dir { return browse(state.files, path, request) }
         let result = dav.conditions.check(request, true, item.etag, item.modified)
         if result != 0 { return dav.Response { status: result, headers: validators(item) } }
         if read { return download(state.files, state.props, item, request) }

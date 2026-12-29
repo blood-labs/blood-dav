@@ -4,6 +4,7 @@ namespace dav.server
 pub struct Options {
     pub read_only: bool,
     pub logging: bool,
+    pub index: dav.app.DirectoryIndex,
 }
 
 priv const WORKERS: u64 = 8
@@ -189,7 +190,7 @@ pub fn run(ip: std.sys.Ipv4Addr, port: u16, root: str, options: Options)
     let auth = dav.auth.config(config.is_some())?
     let active: Vec<std.sys.Ipv4Addr> = if loopback(ip) { [] } else { std.sys.Net.local_addrs()? }
     let address = endpoint(ip, port, auth, active)?
-    let app = std.sync.Mutex.new(dav.app.init(root, options.read_only, move auth)?)
+    let app = std.sync.Mutex.new(dav.app.init(root, options.read_only, options.index, move auth)?)
     defer { let _ = std.sync.Mutex.into_inner(move app) }
     let socket = std.sys.Net.listen(address, std.sys.ListenOptions { backlog: 64 })?
     let listener = std.sync.Mutex.new(Listener { fd: move socket, config: std.Option.take(mut config) })
