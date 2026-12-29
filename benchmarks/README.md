@@ -1,6 +1,6 @@
 # WebDAV benchmarks
 
-See the [hosted Ubuntu comparison](hosted/README.md) for the anonymous CI fixture, [Apple M4](m4/6a0db19/README.md) for seven local servers and [M1 Pro](m1/README.md) for authenticated workloads. Compare servers within the same run and method.
+See the [hosted Ubuntu comparison](hosted/README.md) for the anonymous CI fixture, [Apple M4](m4/6a0db19/README.md) for seven local servers and [M1 Pro](m1/README.md) for authenticated workloads. Compare servers within the same run and method. The [WebDAV capability matrix](parity/README.md) checks what each server did with files, custom properties, locks and concurrent edits.
 
 ## Authenticated workloads
 

@@ -24,7 +24,7 @@ For a repeatability check, save the outer manifest, rerun the same command with 
 
 ## Snapshot evidence
 
-The [6a0db19 report](../docs/conformance.md#standalone-packages) records two matching builds and 112 HTTP and HTTPS checks per archive. Both that report and the earlier results below predate the project license file. Rebuild and verify the exact commit before distributing any snapshot.
+The [3299ba8 report](../docs/conformance.md#standalone-packages) records two matching builds and 145 HTTP and HTTPS checks per archive. Each archive includes the MIT license. The [verified manifest](../docs/snapshots-3299ba8.sha256) applies to that exact build. The 6a0db19 packages and the earlier results below predate the project license.
 
 ### Earlier snapshot
 

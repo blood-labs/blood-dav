@@ -8,7 +8,7 @@ The root reserves `.blood-dav` for stages and properties. Keep other processes f
 
 ## What worked on macOS
 
-Tested [6a0db19](https://github.com/blood-labs/blood-dav/commit/6a0db197e5a28bdaf3dccfec7eae83b9c76c64df) on macOS 27.2.1 arm64, Blood 0.0.26, over loopback with disposable data. Unless indicated otherwise, each check passed on both disk and memory.
+Tested [3299ba8](https://github.com/blood-labs/blood-dav/commit/3299ba8242467aa17cc9a16206ce4e4133047b08) on macOS 27.2.1 arm64, Blood 0.0.26, over loopback with disposable data. Unless indicated otherwise, each check passed on both disk and memory.
 
 | Client | Verified setup | Exercise |
 | --- | --- | --- |
@@ -19,7 +19,9 @@ Tested [6a0db19](https://github.com/blood-labs/blood-dav/commit/6a0db197e5a28bda
 | Python Requests 2.34.2 | Anonymous and Digest over HTTP and HTTPS, Basic over HTTPS | Independent DAV read/write and authentication sequences |
 | Swift 6.4.4 URLSession | Anonymous HTTP and HTTPS, Basic over HTTPS | Challenge handling, binary bytes, collection XML, conditional writes, rename and deletion. **Digest-only HTTP returned 401** on both stores. |
 
-The M4 completed 38 of 40 default client cases. curl passed 14/14, Requests 10/10, rclone 6/6 and Swift 8/10. TLS 1.3 and HTTP/1.1 were checked using a temporary CA and an IP subject alternative name for 127.0.0.1. Trust was scoped to the individual client. The mounts and the separate M1 Pro runs are outside this count.
+The M4 repeated the earlier 6a0db19 client matrix with identical results. **38 of 40 workflows passed** with default discovery. All 24 HTTPS workflows passed. HTTP passed 14 of 16. By client, curl passed 14/14, Requests 10/10, rclone 6/6 and Swift 8/10. Each HTTPS client trusted a temporary CA with a certificate for the 127.0.0.1 IP address. There was no change to system trust.
+
+Separately, anonymous WebDAVFS mounts and remounts passed on both M4 stores. On an M1 Pro, all six anonymous HTTP combinations of rclone, Cyberduck and WebDAVFS with disk and memory passed. Both Macs ran an executable with the [same SHA-256 digest](litmus-3299ba8.json). The M1 Pro also repeated all [19 disk behavior trials](../benchmarks/parity/m1-3299ba8.jsonl) successfully.
 
 ### Swift and authentication
 

@@ -92,6 +92,13 @@ process in a new temporary directory with one seeded file. The first GET
 in each trace verified that file before the test. The driver stopped the
 process and removed the fixture after each trial.
 
+## Recheck after the review
+
+A separate M1 Pro run on macOS 27.2.1 with Python 3.14.6 repeated all
+19 blood-dav trials against [3299ba8](https://github.com/blood-labs/blood-dav/commit/3299ba8242467aa17cc9a16206ce4e4133047b08) built with Blood 0.0.26. The
+[observed HTTP sequences](m1-3299ba8.jsonl) matched all 19 blood-dav
+sequences in the M4 report. The peer columns above come from the M4 run.
+
 ## Run on demand
 
 From the repository root, test just one blood-dav binary. The client uses

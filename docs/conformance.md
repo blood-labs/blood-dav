@@ -1,6 +1,6 @@
 # WebDAV conformance and interoperability
 
-[RFC 4918 §18](https://www.rfc-editor.org/rfc/rfc4918.html#section-18) defines compliance per resource. This review covers [6a0db19](https://github.com/blood-labs/blood-dav/commit/6a0db197e5a28bdaf3dccfec7eae83b9c76c64df). The server implements the core methods, properties, conditional requests and locking in RFC 4918. The class header is the implementation's declaration. Independent clients and automated checks exercise the cases listed below. They do not establish certification, suitability for production or support for separate protocols such as CalDAV, CardDAV, ACL or versioning.
+[RFC 4918 §18](https://www.rfc-editor.org/rfc/rfc4918.html#section-18) defines compliance per resource. This review covers [3299ba8](https://github.com/blood-labs/blood-dav/commit/3299ba8242467aa17cc9a16206ce4e4133047b08). The server implements the core methods, properties, conditional requests and locking in RFC 4918. The class header is the implementation's declaration. Independent clients and automated checks exercise the cases listed below. They do not establish certification, suitability for production or support for separate protocols such as CalDAV, CardDAV, ACL or versioning.
 
 ## Discovery
 
@@ -11,6 +11,16 @@ On a writable root, [OPTIONS](../app.blood) reports `DAV: 1, 2, 3` by default. T
 | [1](https://www.rfc-editor.org/rfc/rfc4918.html#section-18.1) | HTTP/1.1, all applicable mandatory DAV behavior and `1` on all OPTIONS responses. | Writable roots. [Challenge and error cases](../tests/auth.py) include 401, 400 and 415. |
 | [2](https://www.rfc-editor.org/rfc/rfc4918.html#section-18.2) | Class 1, LOCK, supportedlock, lockdiscovery, Time-Out responses, Lock-Token requests and `1, 2` on OPTIONS. | Writable roots. Tests cover independent authenticated lock holders and both timeout spellings. |
 | [3](https://www.rfc-editor.org/rfc/rfc4918.html#section-18.3) | Class 1 and the RFC 4918 revisions to RFC 2518. Advertise `1, 3` or `1, 2, 3`. | Writable roots. Checks include locks on unmapped URLs, refresh, allprop with include, error conditions and property preservation. |
+
+## Findings from the independent review
+
+The [review of PR #35](https://github.com/blood-labs/blood-dav/issues/78) found cases the default Litmus groups did not exercise. The regression tests run against disk and memory.
+
+- [Properties](../tests/prop_client.py) and [request bodies](../tests/bodies.py) cover invalid XML names, namespace rules, duplicate owners, language resets and quoted media parameters. Read the [upgrade note](property-recovery.md) before using a disk store from a prerelease build.
+- [Lock tests](../tests/locks.py) distinguish protecting a new member from matching a lock on an unmapped URL. They also cover overlapping shared locks, inheritance on COPY and MOVE and the [error for a failed refresh](https://www.rfc-editor.org/rfc/rfc4918.html#section-9.10.6). A stale ETag alone does not indicate a stale token.
+- [Request tests](../tests/files.py) exercise repeated list fields, valid URI forms, ordinary method errors before validators and DAV If on OPTIONS. Percent-encode non-ASCII path bytes. The [If-Range rule](https://www.rfc-editor.org/rfc/rfc9110.html#section-13.1.5) requires a strong validator. A matching strong tag allows a partial response. A date alone cannot disambiguate same-second replacements here, so the server returns the whole file.
+
+The [seven-server comparison](../benchmarks/parity/README.md) covers a smaller set of observable behaviors. Use the [client matrix](clients.md) to check a particular client and transport.
 
 ## Requirements and evidence
 
@@ -35,15 +45,15 @@ Use Blood 0.0.26, Python 3 and [Litmus 0.18](https://notroj.github.io/litmus/lit
 
 ```sh
 make check
-make check-tls
+make check-release
 python3 tests/litmus_matrix.py ./build/blood-dav --json build/litmus.json
 ```
 
 The [driver](../tests/litmus_matrix.py) validates the Litmus version and runs each group against a fresh, writable loopback instance with the default class settings. Preserve the JSON with the server digest, configuration and suite output. Record [client checks](clients.md) separately.
 
-## Results on 6a0db19
+## Results on 3299ba8
 
-Blood 0.0.26 on macOS 27.2.1 arm64 passed 56 native tests, 104 HTTP tests and eight TLS tests. Both [native Linux jobs](https://github.com/blood-labs/blood-dav/actions/runs/52612614393) passed. The [Litmus report](litmus-6a0db19.json) records the default settings and executable SHA-256 `24a7daf8305da8fcf9ee99384c025fcf582e7567c5ecfd2efb5bf154c2a8c6ee`. The [previous report](litmus-8ef96ac.json) used the opt-in header.
+The release build passed **57 native tests, 137 HTTP tests and 8 TLS tests** on macOS 27.2.1 arm64 using Blood 0.0.26. The [native Linux jobs](https://github.com/blood-labs/blood-dav/actions/runs/52618724203) passed on x86-64 and Arm64. The [Litmus report](litmus-3299ba8.json) includes the executable digest and output for each group. Earlier reports cover [6a0db19](litmus-6a0db19.json) with default discovery and [8ef96ac](litmus-8ef96ac.json) with opt-in discovery.
 
 | Litmus 0.18 group | Memory passed / scheduled | Disk passed / scheduled |
 | --- | ---: | ---: |
@@ -58,12 +68,14 @@ Both runs recorded zero failures, skips, unrun cases and warnings. Counts includ
 
 ## Standalone packages
 
-Each [development archive](../scripts/README.md) was unpacked and passed 112/112 HTTP and HTTPS checks with its own executable. Two independent builds from the same commit produced byte-identical archives and matching checksums. The macOS archive also passed all 212 Litmus checks, rclone and curl on both stores. No package was published.
+Each [development archive](../scripts/README.md) at `3299ba8` passed **145/145 HTTP and HTTPS checks** after unpacking. Two builds in separate clean directories produced byte-identical archives and [matching SHA-256 checksums](snapshots-3299ba8.sha256). All internal checksums, the [project license](../LICENSE) and upstream notices were verified. The macOS executable matched the Litmus binary and the M4 client build byte for byte. No packages were published.
 
 | Target | Executable bytes | Archive bytes | Runtime and test environment |
 | --- | ---: | ---: | --- |
-| macOS arm64 | 1,880,134 | 974,874 | Ad hoc signature verified, only libSystem. M1 Pro. |
-| Linux arm64 | 1,870,840 | 1,099,644 | Static musl. Native architecture in a Linux guest. |
-| Linux x86-64 | 2,063,224 | 1,089,762 | Static musl. QEMU user mode in a Linux guest. |
+| macOS arm64 | 1,913,318 | 992,762 | Ad hoc signature verified, only libSystem. M1 Pro. |
+| Linux arm64 | 1,911,160 | 1,120,446 | Static musl. Native architecture in a Linux guest. |
+| Linux x86-64 | 2,104,760 | 1,111,125 | Static musl. QEMU user mode in a Linux guest. |
 
 The native Ubuntu workflow checks a separate build from source on each architecture. The static Linux archives have no dynamic interpreter. The pre-alpha TLS dependency and the single-writer disk policy still limit use to isolated, disposable environments.
+
+For comparison, the [earlier 6a0db19 packages](https://github.com/blood-labs/blood-dav/blob/c6ea8e6ba9f8b3fb49500847d4be8264f3a12f8d/docs/conformance.md#standalone-packages) passed 112 tests each. The macOS archive in that report was 974,874 bytes. These earlier snapshots predate the project license.
