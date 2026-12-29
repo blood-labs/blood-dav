@@ -8,6 +8,8 @@ pub struct Request {
     pub headers: Map<str, str>,
     pub body: Vec<u8>,
     pub staged: str = "",
+    pub principal: str = "",
+    pub secure: bool = false,
 }
 
 // Headers are complete CRLF-terminated lines. The transport supplies framing.

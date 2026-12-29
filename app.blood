@@ -3,22 +3,15 @@ namespace dav.app
 pub struct State {
     pub files: dav.storage.Store,
     pub read_only: bool,
-    auth: str,
+    auth: dav.auth.Config,
     experimental_classes: bool,
     blocked: bool = false,
     props: dav.properties.Store,
     locks: dav.locks.Book = dav.locks.Book {},
 }
 
-pub fn init(root: str, read_only: bool) -> State needs { std.sys.Fs, std.sys.Clock, std.sys.Env } fails { std.sys.IoError } {
-    let auth = ""
-    if std.sys.Env.var("BLOOD_DAV_AUTH") is .Some(pair) {
-        let first = pair.find(":") ?? 0
-        if first == 0 || first + 1 == pair.len() {
-            fail std.sys.IoError { kind: .Invalid, path: "BLOOD_DAV_AUTH" }
-        }
-        auth = std.enc.base64_str(pair, .Standard)
-    }
+pub fn init(root: str, read_only: bool, secure: bool) -> State needs { std.sys.Fs, std.sys.Clock, std.sys.Env } fails { std.sys.IoError } {
+    let auth = dav.auth.config(secure)?
     let files = dav.storage.open(root)?
     let props = dav.properties.load(files.root)?
     let experimental_classes = (std.sys.Env.var("BLOOD_DAV_EXPERIMENTAL_CLASSES") ?? "") == "1"
@@ -29,12 +22,13 @@ priv fn status(code: u16) -> dav.Response {
     dav.Response { status: code }
 }
 
-pub fn authorized(state: State, r: dav.Request) -> bool {
-    let expected = state.auth
-    if expected.is_empty() { return true }
-    let .Some(raw) = r.headers.get_view("authorization") else { return false }
-    let pair = raw.split_whitespace()
-    pair.len() == 2 && pair[0].eq_ignore_ascii_case("Basic") && pair[1] == expected
+// Authorize once, before Expect: 100-continue and before any PUT staging.
+pub fn authorize(mut state: State, mut r: dav.Request) -> Option<dav.Response>
+    needs { std.sys.Clock, std.sys.Random } {
+    if dav.auth.authorize(mut state.auth, mut r) is .Some(refusal) { return .Some(move refusal) }
+    if state.blocked { return .Some(status(503)) }
+    if state.read_only && r.method == "PUT" { return .Some(status(403)) }
+    .None
 }
 
 // Keep OPTIONS and all 405 responses consistent. Asterisk-form OPTIONS
@@ -186,9 +180,7 @@ priv fn relocate(mut state: State, path: str, r: dav.Request, submitted: Vec<str
 /// The transport holds the state mutex through validation and commit. It reads
 /// the request before taking the mutex and writes the response after releasing it.
 pub fn handle(mut state: State, request: dav.Request) -> dav.Response needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
-    if !authorized(state, request) {
-        return dav.Response { status: 401, headers: "WWW-Authenticate: Basic realm=\"blood-dav\"\r\n" }
-    }
+    if dav.auth.required(state.auth) && request.principal.is_empty() { return status(403) }
     if state.blocked { return status(503) }
     let method = request.method
     if method == "OPTIONS" && request.target == "*" { return options(state, "*", .None) }

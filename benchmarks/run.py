@@ -26,6 +26,9 @@ import xml.etree.ElementTree as ET
 
 from launchers import check_args, prepare
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tests"))
+from digest_client import Digest
+
 MIB = 1 << 20
 DAV = "{DAV:}"
 HOST = "127.0.0.1"
@@ -108,12 +111,15 @@ class Client:
                 verify=None, authenticated=True, realm=None, observe=None):
         fields = {"Connection": "close", **(headers or {})}
         if authenticated:
-            fields["Authorization"] = self.auth
+            fields["Authorization"] = (self.auth.sign(method, path)
+                                       if isinstance(self.auth, Digest) else self.auth)
         start = CLOCK()
         conn = http.client.HTTPConnection(HOST, self.port, timeout=120)
         try:
             conn.request(method, path, body, fields)
             with conn.getresponse() as res:
+                if not authenticated:
+                    self.challenge = res.getheader("WWW-Authenticate", "")
                 if observe:
                     self.sample["conditions"][observe] = res.status
                 if realm:
@@ -200,6 +206,9 @@ def server(args, mode, sample):
                         if args.server != "apache" or CLOCK() - started >= 5:
                             raise
                         time.sleep(0.001)
+                if args.server == "blood-dav":
+                    client.auth = Digest(client.challenge, pair)
+                sample["auth"] = "Digest SHA-256" if isinstance(client.auth, Digest) else "Basic"
                 client.request("HEAD", "/missing", (404,))
                 sample["ready_ms"] = elapsed(started)
                 yield client

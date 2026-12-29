@@ -1,5 +1,5 @@
 """Real HTTP contract tests, shared by memory and temporary disk collections."""
-import base64
+from digest_client import Digest
 import concurrent.futures
 import http.client
 import socket
@@ -18,6 +18,8 @@ class Server(unittest.TestCase):
     stop = loopback.Loopback.stop
 
     def call(self, method, path, body=None, **headers):
+        if isinstance(headers.get("Authorization"), Digest):
+            headers["Authorization"] = headers["Authorization"].sign(method, path)
         conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=loopback.TIMEOUT)
         try:
             conn.request(method, path, body=body, headers=headers)
@@ -204,9 +206,9 @@ class ReadOnly(Server):
     environment = {"BLOOD_DAV_AUTH": "example:test", "BLOOD_DAV_EXPERIMENTAL_CLASSES": "1"}
 
     def test_access(self):
-        auth = "Basic " + base64.b64encode(b"example:test").decode()
         headers, _ = self.expect(401, "PROPFIND", "/")
-        self.assertIn("Basic", headers["WWW-Authenticate"])
+        self.assertNotIn("Basic", headers["WWW-Authenticate"])
+        auth = Digest(headers["WWW-Authenticate"], "example:test")
         self.expect(401, "GET", "/", Authorization="Basic bWlzc2luZw==")
         self.expect(207, "PROPFIND", "/", Authorization=auth, Depth="0")
         opts = self.expect(200, "OPTIONS", "/", Authorization=auth)[0]
@@ -233,7 +235,8 @@ class ReadOnlyDisk(ReadOnly):
         super().setUp()
 
     def test_read_existing(self):
-        auth = "Basic " + base64.b64encode(b"example:test").decode()
+        headers, _ = self.expect(401, "GET", "/saved")
+        auth = Digest(headers["WWW-Authenticate"], "example:test")
         self.assertEqual(self.expect(200, "GET", "/saved", Authorization=auth)[1], b"persistent")
         self.expect(403, "PUT", "/saved", b"denied", Authorization=auth)
         self.assertEqual(self.file.read_bytes(), b"persistent")
