@@ -144,6 +144,8 @@ pub fn acquire(mut book: Book, mut files: dav.storage.Store, r: dav.Request, pat
     let expiry = now + timeout(r) * 1000000000
     if r.body.is_empty() {
         if tokens.len() != 1 { return failure(400) }
+        // A tagged If can match the parent even if the Request-URI is unmapped.
+        if !dav.storage.mapped(files, path, false) { return forbidden(412, "lock-token-matches-request-uri", "") }
         let i: u64 = 0
         while i < book.active.len() {
             if book.active[i].token == tokens[0] && covers(book.active[i], path) {
@@ -153,7 +155,7 @@ pub fn acquire(mut book: Book, mut files: dav.storage.Store, r: dav.Request, pat
             }
             i += 1
         }
-        return failure(412)
+        return forbidden(412, "lock-token-matches-request-uri", "")
     }
 
     let .Some(shared) = dav.properties.lock_info(r.body) else { return failure(400) }
@@ -187,9 +189,10 @@ pub fn acquire(mut book: Book, mut files: dav.storage.Store, r: dav.Request, pat
     response
 }
 
-pub fn unlock(mut book: Book, path: str, r: dav.Request) -> dav.Response {
+pub fn unlock(mut book: Book, path: str, r: dav.Request, mapped: bool) -> dav.Response {
     let .Some(raw) = r.headers.get_view("lock-token") else { return failure(400) }
     if !raw.starts_with("<") || !raw.ends_with(">") || raw.len() < 3 { return failure(400) }
+    if !mapped { return forbidden(409, "lock-token-matches-request-uri", "") }
     let token = raw[1..raw.len()-1]
     let kept = Vec.new<Lock>()
     for lock in book.active {
@@ -268,11 +271,13 @@ pub fn evaluate(book: Book, mut files: dav.storage.Store, path: str, r: dav.Requ
     while i < s.len() {
         let resource = path.clone()
         let mapped = true
+        let trailing = false
         if tagged {
             if s.byte(i) != 60 { return 400 }
             let end = s.find_from(">", i + 1) ?? s.len()
             if end == s.len() { return 400 }
             if end == i + 1 { return 400 }
+            trailing = dav.paths.trailing(s[i+1..end])
             if dav.paths.local(s[i+1..end], host, r.secure) is .Some(local) &&
                 dav.storage.canonical(mut files, local) is .Some(canonical) {
                 resource = canonical
@@ -281,6 +286,9 @@ pub fn evaluate(book: Book, mut files: dav.storage.Store, path: str, r: dav.Requ
             skip(s, mut i)
         }
         if i == s.len() || s.byte(i) != 40 { return 400 }
+        // Unmapped URLs have no state (§10.4.4). A collection lock protects
+        // creation here but only applies to the member once it exists.
+        mapped = mapped && dav.storage.mapped(files, resource, trailing)
         while i < s.len() && s.byte(i) == 40 {
             i += 1
             skip(s, mut i)

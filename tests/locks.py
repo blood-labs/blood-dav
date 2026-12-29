@@ -27,8 +27,37 @@ class Locks(Server):
         reply, _ = self.expect(200, "LOCK", "/a", EXCLUSIVE, Depth="Infinity", Timeout="second-31")
         self.assertEqual(reply["Timeout"], "Second-31")
         token = reply["Lock-Token"]
-        self.expect(412, "PUT", "/a/file", b"blocked", If=f"(not{token})")
-        self.expect(201, "PUT", "/a/file", b"ok", If=f"(NOT<DAV:no-lock> {token})")
+        self.expect(412, "PUT", "/a/file", b"blocked", If=f"</a/> (not{token})")
+        self.expect(201, "PUT", "/a/file", b"ok", If=f"</a/> (NOT<DAV:no-lock> {token})")
+
+    def test_unmapped_members_have_no_lock_state(self):
+        self.expect(201, "MKCOL", "/group")
+        headers, _ = self.expect(201, "PUT", "/group/file", b"saved")
+        token = self.lock("/group", "infinity")
+        tag = headers["ETag"]
+        # Both an absent child and the collection spelling of a file are unmapped.
+        for path in ("/group/missing", "/group/file/"):
+            with self.subTest(path=path):
+                self.expect(412, "GET", "/group/file", If=f"<{path}> ({token})")
+                self.expect(412, "GET", "/group/file", If=f"<{path}> ([{tag}])")
+                self.expect(200, "GET", "/group/file", If=f"<{path}> (Not {token} Not [{tag}])")
+        self.expect(412, "LOCK", "/group/missing", If=f"({token})")
+        self.expect(412, "LOCK", "/group/missing", If=f"</group/> ({token})")
+        _, body = self.expect(409, "UNLOCK", "/group/missing", **{"Lock-Token": token})
+        self.assertIsNotNone(ET.fromstring(body).find(DAV + "lock-token-matches-request-uri"))
+        self.expect(423, "PUT", "/group/file", b"still locked")
+        self.expect(404, "GET", "/group/missing")
+        # Matching a token and submitting it are separate operations (§10.4.1).
+        self.expect(412, "PUT", "/group/new", b"unmapped", If=f"({token})")
+        self.expect(423, "PUT", "/group/new", b"no token")
+        self.expect(201, "PUT", "/group/new", b"created", If=f"</group/> ({token})")
+        self.expect(201, "PUT", "/group/other", b"created", If=f"(Not {token})")
+        self.expect(204, "PUT", "/group/new", b"edited", If=f"({token})")
+        # A mapped child can refresh or remove the inherited lock.
+        head, _ = self.expect(200, "LOCK", "/group/new", If=f"({token})", Depth="1")
+        self.assertNotIn("Lock-Token", head)
+        self.expect(204, "UNLOCK", "/group/new", **{"Lock-Token": token})
+        self.expect(204, "PUT", "/group/file", b"unlocked")
 
     def test_dav_if_opaque_etag(self):
         self.expect(201, "PUT", "/opaque", b"saved")

@@ -192,6 +192,16 @@ priv fn kind(s: Store, path: str) -> Option<std.sys.FileKind> needs { std.sys.Fs
     }
 }
 
+// Test whether a URL identifies a DAV resource without hashing the file.
+// A trailing slash only maps to a collection, as in the request dispatcher.
+pub fn mapped(s: Store, path: str, trailing: bool) -> bool needs { std.sys.Fs } {
+    match kind(s, path) {
+        .Some(.File) => !trailing,
+        .Some(.Dir) => true,
+        _ => false,
+    }
+}
+
 // Hash incrementally so a metadata query never allocates a file-sized buffer.
 priv fn hash_file(path: str, info: std.sys.Stat) -> [u8; 32] needs { std.sys.Fs } fails { std.sys.IoError } {
     let fd = std.sys.Fs.open(path, .ReadNonBlockNoFollow)?
