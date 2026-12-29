@@ -118,3 +118,70 @@ test "disk entity tags cover binary data across multiple reads" {
         assert std.sys.Fs.list(temp.path())?.is_empty()
     }
 }
+
+test "private upload stages are independent and published by rename" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("dav-upload-")?
+        defer { temp.close() ?? () }
+        let s = open(temp.path())?
+        let a = stage(s.root)?
+        let b = stage(s.root)?
+        assert a != b
+        assert list(s, "/").is_empty()
+        assert stream_path(s, "/.blood-dav") == ""
+        let fd = std.sys.Fs.open(a, .WriteOnlyNoFollow)?
+        defer { std.sys.Fs.close_quiet(move fd) }
+        std.sys.Fs.write_all(fd, "first")?
+        assert commit(mut s, "/file", a) == 201
+        let published = stream_path(s, "/file")
+        assert !published.is_empty()
+        assert std.sys.Fs.read(published)? == std.bytes.of_str("first")
+        assert !(std.sys.Fs.exists(a)?)
+        assert commit(mut s, "/other", published) == 403
+        assert commit(mut s, "/missing/file", b) == 409
+        assert read(s, "/file")? == std.bytes.of_str("first")
+        assert commit(mut s, "/file", b) == 204
+        assert read(s, "/file")?.is_empty()
+        assert std.sys.Fs.list(temp.join(".blood-dav")?)?.is_empty()
+    }
+}
+
+test "upload staging refuses to follow a metadata directory link" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("dav-stage-link-")?
+        defer { temp.close() ?? () }
+        std.sys.Fs.create_dir(temp.join("other")?)?
+        std.sys.Fs.symlink("other", temp.join(".blood-dav")?)?
+        assert (try stage(temp.path())).is_err()
+        assert std.sys.Fs.list(temp.join("other")?)?.is_empty()
+    }
+}
+
+test "streamed files exceed the buffered cap and refresh their digest after same-size edits" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("dav-large-")?
+        defer { temp.close() ?? () }
+        let s = open(temp.path())?
+        let path = stage(s.root)?
+        let size = 67108865u64
+        let writer = std.sys.Fs.open(path, .WriteOnlyNoFollow)?
+        defer { std.sys.Fs.close_quiet(move writer) }
+        std.sys.Fs.truncate(writer, size)?
+        std.sys.Fs.write_at(writer, size-1, "A")?
+        assert commit(mut s, "/large", path) == 201
+        assert (try read(s, "/large")).is_err()
+        let before = stat(s, "/large")
+        assert before is .Some(a) && a.size == size && !a.etag.is_empty()
+        assert stat(s, "/large") is .Some(b) && before is .Some(a) && b.etag == a.etag
+        let fd = std.sys.Fs.open(stream_path(s, "/large"), .ReadNonBlockNoFollow)?
+        defer { std.sys.Fs.close_quiet(move fd) }
+        std.sys.Fs.write_at(writer, size-1, "B")?
+        let after = stat(s, "/large")
+        assert after is .Some(b) && before is .Some(a) && b.etag != a.etag && !b.etag.is_empty()
+        assert put(mut s, "/large", "replacement") == 204
+        let tail = std.bytes.Bytes.new()
+        assert std.sys.Fs.read_at(fd, size-1, 1, mut tail)? == 1
+        assert tail.view_of().eq(b"B")
+        assert read(s, "/large")? == std.bytes.of_str("replacement")
+    }
+}

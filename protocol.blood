@@ -3,6 +3,7 @@ namespace dav.protocol
 // Keep extension method tokens intact. Blood 0.0.26's http.Method excludes DAV.
 pub const MAX_HEAD: u64 = 16384
 pub const MAX_BODY: u64 = 16777216
+pub const MAX_DISK: u64 = 8589934592
 pub const MAX_LINE: u64 = 1024
 
 @derive(Copy)
@@ -39,8 +40,8 @@ priv fn length_of(value: str) -> u64 fails { Rejected } {
     for c in value.chars() {
         if c < 48 || c > 57 { fail Rejected { status: 400 } }
     }
-    let n = std.num.parse_u64(value) ?? (MAX_BODY + 1)
-    if n > MAX_BODY { fail Rejected { status: 413 } }
+    let n = std.num.parse_u64(value) ?? (MAX_DISK + 1)
+    if n > MAX_DISK { fail Rejected { status: 413 } }
     n
 }
 
@@ -92,7 +93,7 @@ pub fn parse_head(raw: [u8]) -> Head fails { Rejected } {
 }
 
 pub fn chunk_size(line: [u8], available: u64) -> u64 fails { Rejected } {
-    let mut_size: u64 = 0
+    let size: u64 = 0
     let digits = std.bytes.find_byte(line, 0, line.len, 59u8)
     if digits == 0 { fail Rejected { status: 400 } }
     let i: u64 = 0
@@ -102,12 +103,12 @@ pub fn chunk_size(line: [u8], available: u64) -> u64 fails { Rejected } {
             else if c >= 65 && c <= 70 { c - 55 }
             else if c >= 97 && c <= 102 { c - 87 }
             else { fail Rejected { status: 400 } }
-        if mut_size > available / 16 { fail Rejected { status: 413 } }
-        mut_size = 16 * mut_size + digit
-        if mut_size > available { fail Rejected { status: 413 } }
+        if size > available / 16 { fail Rejected { status: 413 } }
+        size = 16 * size + digit
+        if size > available { fail Rejected { status: 413 } }
         i += 1
     }
-    mut_size
+    size
 }
 
 test "preserve extension verbs and lowercase headers" {
@@ -122,7 +123,7 @@ test "require valid request framing" {
     assert (try parse_head("GET / HTTP/1.1\r\nHost: a\r\nhost: b")) is .Err(_)
     assert (try parse_head("PUT / HTTP/1.1\r\nHost: a\r\nContent-Length: 2\r\nTransfer-Encoding: chunked")) is .Err(_)
     assert (try parse_head("PUT / HTTP/1.1\r\nHost: a\r\nContent-Length: -1")) is .Err(_)
-    assert (try parse_head("PUT / HTTP/1.1\r\nHost: a\r\nContent-Length: 1000000000")) is .Err(Rejected { status: 413 })
+    assert (try parse_head("PUT / HTTP/1.1\r\nHost: a\r\nContent-Length: 10000000000")) is .Err(Rejected { status: 413 })
 }
 
 test "chunk sizes include a running budget" {

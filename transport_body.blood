@@ -1,0 +1,78 @@
+namespace dav.server
+
+priv const BUFFER: u64 = 65536
+
+priv fn write_chunk(sink: std.os.Fd, bytes: [u8]) needs { std.sys.Fs } fails { dav.protocol.Rejected } {
+    if (try std.sys.Fs.write_all(sink, bytes)) is .Err(_) { fail dav.protocol.Rejected { status: 507 } }
+}
+
+priv fn collect(fd: std.os.Fd, mut buf: std.bytes.Bytes, mut body: std.bytes.Bytes, size: u64, sink: Option<std.os.Fd>)
+    needs { std.sys.Net, std.sys.Fs } fails { std.sys.IoError, dav.protocol.Rejected } {
+    let buffered = std.num.min(size, buf.len())
+    if sink is .Some(file) {
+        write_chunk(file, buf.view_range(0, buffered))?
+    } else {
+        body.push_bytes(buf.view_range(0, buffered))
+    }
+    buf.consume(buffered)
+    let left = size - buffered
+    while left > 0 {
+        let n = std.sys.Net.recv_upto(fd, mut body, std.num.min(left, BUFFER))?
+        if n == 0 { fail dav.protocol.Rejected { status: 400 } }
+        if sink is .Some(file) {
+            write_chunk(file, body)?
+            body.clear()
+        }
+        left -= n
+    }
+}
+
+priv fn chunks(fd: std.os.Fd, mut buf: std.bytes.Bytes, mut body: std.bytes.Bytes, sink: Option<std.os.Fd>)
+    needs { std.sys.Net, std.sys.Fs } fails { std.sys.IoError, dav.protocol.Rejected } {
+    let available = if sink.is_some() { dav.protocol.MAX_DISK } else { dav.protocol.MAX_BODY }
+    loop {
+        let line = until(fd, mut buf, "\r\n", dav.protocol.MAX_LINE, 400)?
+        let size = dav.protocol.chunk_size(buf.view_range(0, line), available)?
+        buf.consume(line + 2)
+        if size == 0 { break }
+        collect(fd, mut buf, mut body, size, sink)?
+        available -= size
+        if until(fd, mut buf, "\r\n", 2, 400)? != 0 { fail dav.protocol.Rejected { status: 400 } }
+        buf.consume(2)
+    }
+    // Trailers are consumed for framing only. They cannot modify conditions or headers.
+    let remaining = dav.protocol.MAX_HEAD
+    loop {
+        let n = until(fd, mut buf, "\r\n", remaining, 431)?
+        buf.consume(n + 2)
+        if n == 0 { return }
+        remaining -= n + 2
+    }
+}
+
+priv fn body_of(fd: std.os.Fd, mut buf: std.bytes.Bytes, head: dav.protocol.Head)
+    -> Vec<u8> needs { std.sys.Net, std.sys.Fs } fails { std.sys.IoError, dav.protocol.Rejected } {
+    let sink: Option<std.os.Fd> = if head.request.staged.is_empty() {
+        if head.length > dav.protocol.MAX_BODY { fail dav.protocol.Rejected { status: 413 } }
+        .None
+    } else {
+        let .Ok(file) = try std.sys.Fs.open(head.request.staged, .WriteOnlyNoFollow) else {
+            fail dav.protocol.Rejected { status: 507 }
+        }
+        .Some(move file)
+    }
+    defer { if move sink is .Some(file) { std.sys.Fs.close_quiet(move file) } }
+    if head.expect_continue && (head.length > 0 || head.chunked) {
+        std.sys.Net.send(fd, "HTTP/1.1 100 Continue\r\n\r\n")?
+    }
+    let body = std.bytes.Bytes.new()
+    if head.chunked {
+        chunks(fd, mut buf, mut body, sink)?
+    } else if head.length > 0 {
+        collect(fd, mut buf, mut body, head.length, sink)?
+    }
+    if sink is .Some(file) {
+        if (try std.sys.Fs.sync(file, .Ordered)) is .Err(_) { fail dav.protocol.Rejected { status: 507 } }
+    }
+    std.bytes.Bytes.into_vec(move body)
+}
