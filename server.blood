@@ -1,5 +1,11 @@
 namespace dav.server
 
+@derive(Copy)
+pub struct Options {
+    pub read_only: bool,
+    pub logging: bool,
+}
+
 priv const WORKERS: u64 = 8
 priv const REQUESTS: u64 = 100
 
@@ -84,6 +90,8 @@ priv enum Method { Unknown, Head, Options, Other }
 priv struct ReplyTo {
     method: Method = .Unknown,
     cors: str = "",
+    logging: bool,
+    label: str = "- -",
 }
 
 priv fn send(mut conn: Connection, reply: dav.Response, close: bool, target: ReplyTo, app: std.sync.Mutex<dav.app.State>)
@@ -102,24 +110,29 @@ priv fn send(mut conn: Connection, reply: dav.Response, close: bool, target: Rep
 
 // Each worker owns a single connection. Only the application transaction is
 // serialized. Reading uploads and sending replies never hold the shared lock.
-priv fn serve(mut conn: Connection, app: std.sync.Mutex<dav.app.State>, stop: std.tasks.CancelToken)
-    needs { std.sys.Poll, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks } fails { std.sys.IoError } {
+priv fn serve(mut conn: Connection, app: std.sync.Mutex<dav.app.State>, stop: std.tasks.CancelToken, logging: bool)
+    needs { std.sys.Stdio, std.sys.Poll, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks } fails { std.sys.IoError } {
     let buf = std.bytes.Bytes.new()
     let count: u64 = 0
     while count < REQUESTS && !stop.is_cancelled() {
         if buf.is_empty() && receive(mut conn, mut buf, dav.protocol.MAX_HEAD)? == 0 { return }
         count += 1
-        let target = ReplyTo {}
-        let close = try { exchange(mut conn, mut buf, app, count == REQUESTS, stop, mut target)? } catch {
+        let start = if logging { std.sys.Clock.now() } else { 0 }
+        let target = ReplyTo { logging }
+        let (close, status) = try { exchange(mut conn, mut buf, app, count == REQUESTS, stop, mut target)? } catch {
             dav.protocol.Rejected { status } => {
                 if target.method is .Unknown {
                     if std.bytes.starts_with(buf, "OPTIONS ") { target.method = .Options }
                     if std.bytes.starts_with(buf, "HEAD ") { target.method = .Head }
                 }
                 send(mut conn, dav.Response { status }, true, target, app)?
-                return
+                (true, status)
             },
             _ => ?,
+        }
+        if logging {
+            let us = (std.sys.Clock.now() - start) / 1000
+            std.sys.Stdio.write_err_bytes("${status} ${target.label} ${us}us\n") ?? ()
         }
         if close { return }
     }
@@ -138,8 +151,8 @@ priv fn close_listener(move listener: Listener) needs { std.sys.Net } {
 
 // With competing acceptors, the runtime checks cancellation in 20–250 ms
 // slices. Keep a single interruptible accept on the listener instead.
-priv fn worker(listener: std.sync.Mutex<Listener>, app: std.sync.Mutex<dav.app.State>, stop: std.tasks.CancelToken)
-    needs { std.sys.Poll, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
+priv fn worker(listener: std.sync.Mutex<Listener>, app: std.sync.Mutex<dav.app.State>, stop: std.tasks.CancelToken, logging: bool)
+    needs { std.sys.Stdio, std.sys.Poll, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
     loop {
         let next: Option<Incoming> = listener.with { mut socket =>
             if stop.is_cancelled() { .None } else {
@@ -159,7 +172,7 @@ priv fn worker(listener: std.sync.Mutex<Listener>, app: std.sync.Mutex<dav.app.S
             with_timeout(std.time.seconds(30)) {
                 let expiry = std.tasks.scope_token()
                 channel.with { mut conn =>
-                    if (try serve(mut conn, app, expiry)) is .Ok(()) { finish(mut conn) }
+                    if (try serve(mut conn, app, expiry, logging)) is .Ok(()) { finish(mut conn) }
                 }
             }
         }
@@ -167,7 +180,7 @@ priv fn worker(listener: std.sync.Mutex<Listener>, app: std.sync.Mutex<dav.app.S
     }
 }
 
-pub fn run(ip: std.sys.Ipv4Addr, port: u16, root: str, read_only: bool)
+pub fn run(ip: std.sys.Ipv4Addr, port: u16, root: str, options: Options)
     needs { std.sys.Poll, std.sys.Net, std.sys.Stdio, std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks, std.sys.Env, std.sys.Signals }
     fails { std.sys.IoError } {
     let config = load_tls(root)?
@@ -176,7 +189,7 @@ pub fn run(ip: std.sys.Ipv4Addr, port: u16, root: str, read_only: bool)
     let auth = dav.auth.config(config.is_some())?
     let active: Vec<std.sys.Ipv4Addr> = if loopback(ip) { [] } else { std.sys.Net.local_addrs()? }
     let address = endpoint(ip, port, auth, active)?
-    let app = std.sync.Mutex.new(dav.app.init(root, read_only, move auth)?)
+    let app = std.sync.Mutex.new(dav.app.init(root, options.read_only, move auth)?)
     defer { let _ = std.sync.Mutex.into_inner(move app) }
     let socket = std.sys.Net.listen(address, std.sys.ListenOptions { backlog: 64 })?
     let listener = std.sync.Mutex.new(Listener { fd: move socket, config: std.Option.take(mut config) })
@@ -189,7 +202,7 @@ pub fn run(ip: std.sys.Ipv4Addr, port: u16, root: str, read_only: bool)
         let workers = fork {
             scope {
                 let stop = std.tasks.scope_token()
-                let _ = std.tasks.for_n_bounded(WORKERS, WORKERS) { _i => worker(listener, app, stop) }
+                let _ = std.tasks.for_n_bounded(WORKERS, WORKERS) { _i => worker(listener, app, stop, options.logging) }
             }
         }
         let signal = try std.sys.Signals.wait(signals, .None)
