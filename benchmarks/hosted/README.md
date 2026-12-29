@@ -1,5 +1,62 @@
 # Hosted Linux results
 
+[Run 52640329397](https://github.com/blood-labs/blood-dav/actions/runs/52640329397) tested the [v0.2.0 source at bb2c10e](https://github.com/blood-labs/blood-dav/commit/bb2c10ecdae1fee84885e4d23c1348b88993aaa4). All **216 timed trials** passed. The workflow built blood-dav with Blood 0.0.26 on each runner. These measurements cover native Ubuntu builds. The downloadable Linux archives use static musl builds.
+
+| Ubuntu runner | CPU model | Guest RAM | Job and data |
+| --- | --- | ---: | --- |
+| ubuntu-24.04 | AMD EPYC 9V74 80-Core Processor | 15.61 GiB | [x86-64](https://github.com/blood-labs/blood-dav/actions/runs/52640329397/job/162900266078) · [hardware](52640329397/x86_64-runner.json) · [samples](52640329397/x86_64.json) |
+| ubuntu-24.04-arm | Neoverse-N2 | 15.57 GiB | [Arm64](https://github.com/blood-labs/blood-dav/actions/runs/52640329397/job/162900265821) · [hardware](52640329397/arm64-runner.json) · [samples](52640329397/arm64.json) |
+
+Each VM exposed four logical CPUs and ran Ubuntu 24.04.5 LTS, kernel `7.0.0-1020-azure`, with ext4. The [runner report](../runner.py) records the CPU model and total memory visible to Linux. The reference servers were Ubuntu Apache 2.4.58 with mod_dav_fs and prefork `-X`, and Ubuntu rclone v1.60.1-DEV with `serve webdav`. The sample files include binary hashes. Both downloaded ZIP digests matched GitHub’s artifact metadata.
+
+## One short-lived server per test
+
+Each fresh server handled 42 HTTP requests over loopback with an empty disk directory. The driver checked the initial Depth 0 PROPFIND, wrote ten 4 KiB files, checked a Depth 1 listing, read every byte back and verified each deletion. Each server ran first, second and last 12 times on each host. The [method](../ci.md) covers timing boundaries, connection policy and scheduling.
+
+All times are median milliseconds except total p95. Total includes temporary setup, startup, the verified workload, shutdown, port rebind and cleanup. Ready ends at the first validated PROPFIND. CPU covers the server process. Memory is resident size at readiness and high-water mark immediately before stopping, in MiB. Every measured process exited without a forced kill. Apache and blood-dav exited with status 0. rclone terminated on SIGTERM.
+
+### x86-64
+
+| Benchmark | 🩸 **blood-dav** | Apache | rclone |
+| :--- | ---: | ---: | ---: |
+| Full run (ms) | **13.45** | 19.48 | 61.42 |
+| Full run, p95 (ms) | **14.58** | 22.34 | 65.64 |
+| Ready (ms) | **1.57** | 5.31 | 41.89 |
+| Server CPU (ms) | **10.18** | 12.72 | 65.25 |
+| Ready RSS (MiB) | **4.34** | 4.23 | 44.32 |
+| Peak RSS (MiB) | **4.65** | 5.64 | 46.73 |
+| Runs passed | **36/36** | 36/36 | 36/36 |
+
+Untimed conditional writes · blood-dav pass · rclone fail · apache incomplete
+
+### Arm64
+
+| Benchmark | 🩸 **blood-dav** | Apache | rclone |
+| :--- | ---: | ---: | ---: |
+| Full run (ms) | **16.86** | 24.30 | 68.39 |
+| Full run, p95 (ms) | **18.89** | 27.62 | 81.08 |
+| Ready (ms) | **1.90** | 5.00 | 44.69 |
+| Server CPU (ms) | **10.73** | 13.64 | 69.11 |
+| Ready RSS (MiB) | **3.61** | 3.80 | 41.74 |
+| Peak RSS (MiB) | **3.86** | 5.14 | 44.19 |
+| Runs passed | **36/36** | 36/36 | 36/36 |
+
+Untimed conditional writes · blood-dav pass · rclone fail · apache incomplete
+
+Across x86-64 and Arm64, blood-dav used **20% and 21% less median server CPU time** than Apache, respectively. Median elapsed time fell by 6.03 ms and 7.44 ms. Compared with rclone, elapsed time fell by **78% and 75%** (47.97 ms and 51.53 ms). Calculations use unrounded medians from each job. Apache used less memory at readiness on x86-64. With 36 trials the nearest-rank p95 is the second-slowest observation.
+
+These numbers describe fresh, sequential fixtures on two runners. A test suite that starts a server once pays the startup cost once. Long-lived workloads, other versions, concurrency, authentication and TLS can change the result. Each client sent and retrieved the same file payload. This run measured neither external network traffic nor savings on a bill. It excludes package installation, compilation, job scheduling and unrelated tests.
+
+## Conditional writes
+
+Separate untimed processes checked duplicate creation and an unmatched If-Match. If a newly written file supplied a strong ETag, the driver also checked a valid replacement and an immediately stale edit. Results agreed across both architectures.
+
+- Blood-dav returned 412 for both invalid writes, 204 for the current tag, then 412 for the stale one. The final bytes matched the valid write.
+- Apache returned 412 for both invalid writes. Its fresh ETag was weak, so the current and stale strong-tag checks were skipped. Incomplete indicates a missing observation.
+- This rclone build returned 201 to both invalid writes and the stale edit, replacing the previous bytes. Do not generalize these server results to other releases or to rclone as a client.
+
+## Previous two-CPU comparison
+
 [Run 52619156088](https://github.com/blood-labs/blood-dav/actions/runs/52619156088) tested [this merge](https://github.com/blood-labs/blood-dav/commit/a9dc3f843facad5b2b6b3c7047044155df972938). Its tree matches [7c35e49](https://github.com/blood-labs/blood-dav/tree/7c35e49c0cb420469640fef248b79d97a8d47944). The server source is unchanged from [3299ba8](https://github.com/blood-labs/blood-dav/commit/3299ba8242467aa17cc9a16206ce4e4133047b08). Both jobs passed all **216 timed trials** combined.
 
 | Ubuntu runner | CPU model | Guest RAM | Job and data |
@@ -11,13 +68,7 @@ Both jobs used Ubuntu 24.04.5 LTS, kernel `7.0.0-1020-azure` and ext4. The [runn
 
 Each job exposed two logical CPUs. It ran Blood 0.0.26 in release mode, Ubuntu Apache 2.4.58 with mod_dav_fs and prefork `-X`, and Ubuntu rclone v1.60.1-DEV with `serve webdav`. Package hashes appear in the job logs. Binary hashes and all 216 trials are in the JSON files. The archive ZIP digests matched the GitHub artifact metadata.
 
-## One short-lived server per test
-
-Each fresh server handled 42 HTTP requests over loopback with an empty disk directory. The driver checked the initial Depth 0 PROPFIND, wrote ten 4 KiB files, checked a Depth 1 listing, read every byte back and verified each deletion. Each server ran first, second and last 12 times on each host. The [method](../ci.md) covers timing boundaries, connection policy and scheduling.
-
-All times are median milliseconds except total p95. Total includes temporary setup, startup, the verified workload, shutdown, port rebind and cleanup. Ready ends at the first validated PROPFIND. CPU covers the server process. Memory is resident size at readiness and high-water mark immediately before stopping, in MiB. Every measured process exited without a forced kill. Apache and blood-dav exited with status 0. rclone terminated on SIGTERM.
-
-### x86-64
+### Earlier x86-64
 
 | Benchmark | 🩸 **blood-dav** | Apache | rclone |
 | :--- | ---: | ---: | ---: |
@@ -31,7 +82,7 @@ All times are median milliseconds except total p95. Total includes temporary set
 
 Untimed conditional writes · blood-dav pass · rclone fail · apache incomplete
 
-### Arm64
+### Earlier Arm64
 
 | Benchmark | 🩸 **blood-dav** | Apache | rclone |
 | :--- | ---: | ---: | ---: |
@@ -46,16 +97,6 @@ Untimed conditional writes · blood-dav pass · rclone fail · apache incomplete
 Untimed conditional writes · blood-dav pass · rclone fail · apache incomplete
 
 Compared with Apache, blood-dav used **25% less median server CPU on x86-64 and 18% less on Arm64**. Median elapsed time fell by 5.40 ms and 4.05 ms respectively. Compared with rclone, elapsed time fell by **82% and 73%** (49.76 ms and 54.91 ms). These are ratios of unrounded medians from the same job. Apache had lower x86-64 RSS at readiness. With 36 samples the nearest-rank p95 is the second-slowest observation.
-
-These numbers describe fresh, sequential fixtures on two runners. A test suite that starts a server once pays the startup cost once. Long-lived workloads, other versions, concurrency, authentication and TLS can change the result. Each client sent and retrieved the same file payload. This run measured neither external network traffic nor savings on a bill. It excludes package installation, compilation, job scheduling and unrelated tests.
-
-## Conditional writes
-
-Separate untimed processes checked duplicate creation and an unmatched If-Match. If a newly written file supplied a strong ETag, the driver also checked a valid replacement and an immediately stale edit. Results agreed across both architectures.
-
-- Blood-dav returned 412 for both invalid writes, 204 for the current tag, then 412 for the stale one. The final bytes matched the valid write.
-- Apache returned 412 for both invalid writes. Its fresh ETag was weak, so the current and stale strong-tag checks were skipped. Incomplete indicates a missing observation.
-- This rclone build returned 201 to both invalid writes and the stale edit, replacing the previous bytes. Do not generalize these server results to other releases or to rclone as a client.
 
 ## Earlier prefork run
 
@@ -96,6 +137,7 @@ Each affected Apache process completed all 42 requests, then exited with signal 
 Run from the repository root. The [script](../ci_table.py) checks the driver digest, completeness, port cleanup and every percentile against the raw measurements.
 
 ```sh
+python3 benchmarks/ci_table.py --columns benchmarks/hosted/52640329397/x86_64.json benchmarks/hosted/52640329397/arm64.json
 python3 benchmarks/ci_table.py --columns benchmarks/hosted/52619156088/x86_64.json benchmarks/hosted/52619156088/arm64.json
 python3 benchmarks/ci_table.py benchmarks/hosted/52613602163/x86_64.json benchmarks/hosted/52613602163/arm64.json
 ```

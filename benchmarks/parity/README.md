@@ -107,6 +107,8 @@ A separate M1 Pro run on macOS 27.2.1 with Python 3.14.6 repeated all
 [observed HTTP sequences](m1-3299ba8.jsonl) matched all 19 blood-dav
 sequences in the M4 report. The peer columns above come from the M4 run.
 
+On the same M1 Pro, [v0.1.0](m1-v0.1.0.jsonl) and [v0.2.0](m1-v0.2.0.jsonl) each reproduced all 19 blood-dav trial records. Only blood-dav was rerun for the releases. The other six server columns retain the [original M4 versions](#recorded-environment).
+
 ## Run on demand
 
 From the repository root, test just one blood-dav binary. The client uses
