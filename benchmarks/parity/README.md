@@ -16,7 +16,7 @@ change a result.
 **Yes** means the observed outcome met the stated check. **No** means a
 tested outcome differed. **405** and **501** show the actual HTTP refusal.
 **Blocked** means a prerequisite failed before the named operation could be
-verified. Fractions count successful trials. The [JSON Lines report](m4.jsonl)
+verified. Fractions count successful trials. The [JSON Lines report](m4-3299ba8.jsonl)
 records the ordered HTTP responses and the reason for each difference.
 
 | Test | blood-dav | Apache | dufs | hacdias/webdav | nginx | rclone | WsgiDAV |
@@ -78,7 +78,8 @@ records the ordered HTTP responses and the reason for each difference.
 
 ## Recorded environment
 
-The M4 ran macOS 27.2.1 arm64 and Python 3.11.17. Blood 0.0.26 built
+The M4 ran macOS 27.2.1 arm64 and Python 3.11.17. For the
+[original run](m4.jsonl), Blood 0.0.26 built
 blood-dav 0.1.0-dev from `c6ea8e6ba9f8b3fb49500847d4be8264f3a12f8d`.
 The binary matched the release at `6a0db197e5a28bdaf3dccfec7eae83b9c76c64df`
 byte for byte. The report includes its SHA-256 digest.
@@ -93,6 +94,13 @@ in each trace verified that file before the test. The driver stopped the
 process and removed the fixture after each trial.
 
 ## Recheck after the review
+
+The M4 repeated all 133 trials with the [reviewed build](m4-3299ba8.jsonl)
+at [3299ba8](https://github.com/blood-labs/blood-dav/commit/3299ba8242467aa17cc9a16206ce4e4133047b08).
+Every trial line matched the original. Only the blood-dav executable digest
+in the header changed. The 98 matches, 31 differences and four blocked
+checks cover all seven servers combined. The updated report has SHA-256
+`530364c24b2aa60e3ad9543c6fc2e0d3c1e766488be43a751e351f0c626a8d9b`.
 
 A separate M1 Pro run on macOS 27.2.1 with Python 3.14.6 repeated all
 19 blood-dav trials against [3299ba8](https://github.com/blood-labs/blood-dav/commit/3299ba8242467aa17cc9a16206ce4e4133047b08) built with Blood 0.0.26. The
@@ -125,7 +133,7 @@ python3 -B "$check" --table "$trial/all.jsonl"
 ```
 
 To regenerate the published table without running any servers, use
-`python3 -B benchmarks/parity/check.py --table benchmarks/parity/m4.jsonl`.
+`python3 -B benchmarks/parity/check.py --table benchmarks/parity/m4-3299ba8.jsonl`.
 
 The first JSON line lists the platform and versions. Remaining lines are
 keyed by server, case and trial. An unavailable server renders as N/A,

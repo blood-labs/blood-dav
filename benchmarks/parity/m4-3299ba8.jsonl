@@ -1,0 +1,134 @@
+{"system": "Darwin", "macOS": "27.2.1", "arch": "arm64", "python": "3.11.17", "servers": {"blood": {"version": "0.1.0-dev", "sha256": "38634c39d143ba33339f3637f05855cd73f9ead85889adebf4076dce778b6666"}, "apache": {"version": "2.4.67"}, "dufs": {"version": "0.49.0"}, "webdav": {"version": "6.0.2"}, "nginx": {"version": "1.31.11"}, "rclone": {"version": "1.76.1"}, "wsgidav": {"version": "4.4.1 / Cheroot 11.1.2"}}}
+{"server": "blood", "case": "files", "trial": 1, "status": "match", "http": [["GET", 200], ["MKCOL", 201], ["PUT", 201], ["GET", 200], ["DELETE", 204], ["GET", 404], ["DELETE", 204], ["GET", 404]]}
+{"server": "blood", "case": "depth1", "trial": 1, "status": "match", "http": [["GET", 200], ["PROPFIND", 207]]}
+{"server": "blood", "case": "range", "trial": 1, "status": "match", "http": [["GET", 200], ["GET", 206]]}
+{"server": "blood", "case": "copy", "trial": 1, "status": "match", "http": [["GET", 200], ["COPY", 201], ["GET", 200], ["GET", 200]]}
+{"server": "blood", "case": "move", "trial": 1, "status": "match", "http": [["GET", 200], ["MOVE", 201], ["GET", 200], ["GET", 404]]}
+{"server": "blood", "case": "copy_f", "trial": 1, "status": "match", "http": [["GET", 200], ["PUT", 201], ["GET", 200], ["COPY", 412], ["GET", 200], ["GET", 200]]}
+{"server": "blood", "case": "move_f", "trial": 1, "status": "match", "http": [["GET", 200], ["PUT", 201], ["GET", 200], ["MOVE", 412], ["GET", 200], ["GET", 200]]}
+{"server": "blood", "case": "property", "trial": 1, "status": "match", "http": [["GET", 200], ["PROPPATCH", 207], ["PROPFIND", 207]], "patch_status": [200], "read_status": [200]}
+{"server": "blood", "case": "exclusive", "trial": 1, "status": "match", "http": [["GET", 200], ["LOCK", 200]]}
+{"server": "blood", "case": "conflict", "trial": 1, "status": "match", "http": [["GET", 200], ["LOCK", 200], ["PUT", 423], ["GET", 200]]}
+{"server": "blood", "case": "unlock", "trial": 1, "status": "match", "http": [["GET", 200], ["LOCK", 200], ["PUT", 423], ["GET", 200], ["UNLOCK", 204], ["PUT", 204], ["GET", 200]]}
+{"server": "blood", "case": "shared", "trial": 1, "status": "match", "http": [["GET", 200], ["LOCK", 200], ["LOCK", 200], ["UNLOCK", 204], ["UNLOCK", 204]]}
+{"server": "blood", "case": "refresh", "trial": 1, "status": "match", "http": [["GET", 200], ["LOCK", 200], ["LOCK", 200]]}
+{"server": "blood", "case": "create_only", "trial": 1, "status": "match", "http": [["GET", 200], ["PUT", 201], ["GET", 200], ["PUT", 412], ["GET", 200]]}
+{"server": "blood", "case": "stale", "trial": 1, "status": "match", "http": [["GET", 200], ["PUT", 201], ["GET", 200], ["PUT", 204], ["GET", 200], ["PUT", 412], ["GET", 200]], "tag_reused": false}
+{"server": "blood", "case": "stale", "trial": 2, "status": "match", "http": [["GET", 200], ["PUT", 201], ["GET", 200], ["PUT", 204], ["GET", 200], ["PUT", 412], ["GET", 200]], "tag_reused": false}
+{"server": "blood", "case": "stale", "trial": 3, "status": "match", "http": [["GET", 200], ["PUT", 201], ["GET", 200], ["PUT", 204], ["GET", 200], ["PUT", 412], ["GET", 200]], "tag_reused": false}
+{"server": "blood", "case": "stale", "trial": 4, "status": "match", "http": [["GET", 200], ["PUT", 201], ["GET", 200], ["PUT", 204], ["GET", 200], ["PUT", 412], ["GET", 200]], "tag_reused": false}
+{"server": "blood", "case": "stale", "trial": 5, "status": "match", "http": [["GET", 200], ["PUT", 201], ["GET", 200], ["PUT", 204], ["GET", 200], ["PUT", 412], ["GET", 200]], "tag_reused": false}
+{"server": "apache", "case": "files", "trial": 1, "status": "match", "http": [["GET", 200], ["MKCOL", 201], ["PUT", 201], ["GET", 200], ["DELETE", 204], ["GET", 404], ["DELETE", 204], ["GET", 404]]}
+{"server": "apache", "case": "depth1", "trial": 1, "status": "match", "http": [["GET", 200], ["PROPFIND", 207]]}
+{"server": "apache", "case": "range", "trial": 1, "status": "match", "http": [["GET", 200], ["GET", 206]]}
+{"server": "apache", "case": "copy", "trial": 1, "status": "match", "http": [["GET", 200], ["COPY", 201], ["GET", 200], ["GET", 200]]}
+{"server": "apache", "case": "move", "trial": 1, "status": "match", "http": [["GET", 200], ["MOVE", 201], ["GET", 200], ["GET", 404]]}
+{"server": "apache", "case": "copy_f", "trial": 1, "status": "match", "http": [["GET", 200], ["PUT", 201], ["GET", 200], ["COPY", 412], ["GET", 200], ["GET", 200]]}
+{"server": "apache", "case": "move_f", "trial": 1, "status": "match", "http": [["GET", 200], ["PUT", 201], ["GET", 200], ["MOVE", 412], ["GET", 200], ["GET", 200]]}
+{"server": "apache", "case": "property", "trial": 1, "status": "match", "http": [["GET", 200], ["PROPPATCH", 207], ["PROPFIND", 207]], "patch_status": [200], "read_status": [200]}
+{"server": "apache", "case": "exclusive", "trial": 1, "status": "match", "http": [["GET", 200], ["LOCK", 200]]}
+{"server": "apache", "case": "conflict", "trial": 1, "status": "match", "http": [["GET", 200], ["LOCK", 200], ["PUT", 423], ["GET", 200]]}
+{"server": "apache", "case": "unlock", "trial": 1, "status": "match", "http": [["GET", 200], ["LOCK", 200], ["PUT", 423], ["GET", 200], ["UNLOCK", 204], ["PUT", 204], ["GET", 200]]}
+{"server": "apache", "case": "shared", "trial": 1, "status": "match", "http": [["GET", 200], ["LOCK", 200], ["LOCK", 200], ["UNLOCK", 204], ["UNLOCK", 204]]}
+{"server": "apache", "case": "refresh", "trial": 1, "status": "match", "http": [["GET", 200], ["LOCK", 200], ["LOCK", 200]]}
+{"server": "apache", "case": "create_only", "trial": 1, "status": "match", "http": [["GET", 200], ["PUT", 201], ["GET", 200], ["PUT", 412], ["GET", 200]]}
+{"server": "apache", "case": "stale", "trial": 1, "status": "match", "http": [["GET", 200], ["PUT", 201], ["GET", 200], ["GET", 200], ["PUT", 204], ["GET", 200], ["PUT", 412], ["GET", 200]], "tag_reused": false}
+{"server": "apache", "case": "stale", "trial": 2, "status": "match", "http": [["GET", 200], ["PUT", 201], ["GET", 200], ["GET", 200], ["PUT", 204], ["GET", 200], ["PUT", 412], ["GET", 200]], "tag_reused": false}
+{"server": "apache", "case": "stale", "trial": 3, "status": "match", "http": [["GET", 200], ["PUT", 201], ["GET", 200], ["GET", 200], ["PUT", 204], ["GET", 200], ["PUT", 412], ["GET", 200]], "tag_reused": false}
+{"server": "apache", "case": "stale", "trial": 4, "status": "match", "http": [["GET", 200], ["PUT", 201], ["GET", 200], ["GET", 200], ["PUT", 204], ["GET", 200], ["PUT", 412], ["GET", 200]], "tag_reused": false}
+{"server": "apache", "case": "stale", "trial": 5, "status": "match", "http": [["GET", 200], ["PUT", 201], ["GET", 200], ["GET", 200], ["PUT", 204], ["GET", 200], ["PUT", 412], ["GET", 200]], "tag_reused": false}
+{"server": "dufs", "case": "files", "trial": 1, "status": "match", "http": [["GET", 200], ["MKCOL", 201], ["PUT", 201], ["GET", 200], ["DELETE", 204], ["GET", 404], ["DELETE", 204], ["GET", 200]], "note": "Collection removed on disk, index URL did not return 404"}
+{"server": "dufs", "case": "depth1", "trial": 1, "status": "match", "http": [["GET", 200], ["PROPFIND", 207]]}
+{"server": "dufs", "case": "range", "trial": 1, "status": "match", "http": [["GET", 200], ["GET", 206]]}
+{"server": "dufs", "case": "copy", "trial": 1, "status": "match", "http": [["GET", 200], ["COPY", 204], ["GET", 200], ["GET", 200]], "note": "Returned 204 on new destination"}
+{"server": "dufs", "case": "move", "trial": 1, "status": "match", "http": [["GET", 200], ["MOVE", 204], ["GET", 200], ["GET", 404]], "note": "Returned 204 on new destination"}
+{"server": "dufs", "case": "copy_f", "trial": 1, "status": "match", "http": [["GET", 200], ["PUT", 201], ["GET", 200], ["COPY", 412], ["GET", 200], ["GET", 200]]}
+{"server": "dufs", "case": "move_f", "trial": 1, "status": "match", "http": [["GET", 200], ["PUT", 201], ["GET", 200], ["MOVE", 412], ["GET", 200], ["GET", 200]]}
+{"server": "dufs", "case": "property", "trial": 1, "status": "different", "http": [["GET", 200], ["PROPPATCH", 207], ["PROPFIND", 207]], "patch_status": [403], "read_status": [200], "note": "Marker absent or changed on readback"}
+{"server": "dufs", "case": "exclusive", "trial": 1, "status": "different", "http": [["GET", 200], ["LOCK", 200]], "note": "No matching active write lock in XML"}
+{"server": "dufs", "case": "conflict", "trial": 1, "status": "different", "http": [["GET", 200], ["LOCK", 200], ["PUT", 201], ["GET", 200]], "get_matches": false, "disk_matches": false, "note": "Tokenless PUT changed locked bytes"}
+{"server": "dufs", "case": "unlock", "trial": 1, "status": "blocked", "http": [["GET", 200], ["LOCK", 200], ["PUT", 201], ["GET", 200]], "get_matches": false, "disk_matches": false, "note": "Tokenless PUT changed locked bytes"}
+{"server": "dufs", "case": "shared", "trial": 1, "status": "different", "http": [["GET", 200], ["LOCK", 200]], "note": "No matching active write lock in XML"}
+{"server": "dufs", "case": "refresh", "trial": 1, "status": "different", "http": [["GET", 200], ["LOCK", 200], ["LOCK", 200]], "note": "Expected matching refreshed lock"}
+{"server": "dufs", "case": "create_only", "trial": 1, "status": "match", "http": [["GET", 200], ["PUT", 201], ["GET", 200], ["PUT", 412], ["GET", 200]]}
+{"server": "dufs", "case": "stale", "trial": 1, "status": "match", "http": [["GET", 200], ["PUT", 201], ["GET", 200], ["PUT", 201], ["GET", 200], ["PUT", 412], ["GET", 200]], "tag_reused": false}
+{"server": "dufs", "case": "stale", "trial": 2, "status": "match", "http": [["GET", 200], ["PUT", 201], ["GET", 200], ["PUT", 201], ["GET", 200], ["PUT", 412], ["GET", 200]], "tag_reused": false}
+{"server": "dufs", "case": "stale", "trial": 3, "status": "match", "http": [["GET", 200], ["PUT", 201], ["GET", 200], ["PUT", 201], ["GET", 200], ["PUT", 412], ["GET", 200]], "tag_reused": false}
+{"server": "dufs", "case": "stale", "trial": 4, "status": "match", "http": [["GET", 200], ["PUT", 201], ["GET", 200], ["PUT", 201], ["GET", 200], ["PUT", 412], ["GET", 200]], "tag_reused": false}
+{"server": "dufs", "case": "stale", "trial": 5, "status": "match", "http": [["GET", 200], ["PUT", 201], ["GET", 200], ["PUT", 201], ["GET", 200], ["PUT", 412], ["GET", 200]], "tag_reused": false}
+{"server": "webdav", "case": "files", "trial": 1, "status": "match", "http": [["GET", 200], ["MKCOL", 201], ["PUT", 201], ["GET", 200], ["DELETE", 204], ["GET", 404], ["DELETE", 204], ["GET", 404]]}
+{"server": "webdav", "case": "depth1", "trial": 1, "status": "match", "http": [["GET", 200], ["PROPFIND", 207]]}
+{"server": "webdav", "case": "range", "trial": 1, "status": "match", "http": [["GET", 200], ["GET", 206]]}
+{"server": "webdav", "case": "copy", "trial": 1, "status": "match", "http": [["GET", 200], ["COPY", 201], ["GET", 200], ["GET", 200]]}
+{"server": "webdav", "case": "move", "trial": 1, "status": "match", "http": [["GET", 200], ["MOVE", 201], ["GET", 200], ["GET", 404]]}
+{"server": "webdav", "case": "copy_f", "trial": 1, "status": "match", "http": [["GET", 200], ["PUT", 201], ["GET", 200], ["COPY", 412], ["GET", 200], ["GET", 200]]}
+{"server": "webdav", "case": "move_f", "trial": 1, "status": "match", "http": [["GET", 200], ["PUT", 201], ["GET", 200], ["MOVE", 412], ["GET", 200], ["GET", 200]]}
+{"server": "webdav", "case": "property", "trial": 1, "status": "different", "http": [["GET", 200], ["PROPPATCH", 207], ["PROPFIND", 207]], "patch_status": [403], "read_status": [404], "note": "Marker absent or changed on readback"}
+{"server": "webdav", "case": "exclusive", "trial": 1, "status": "match", "http": [["GET", 200], ["LOCK", 200]]}
+{"server": "webdav", "case": "conflict", "trial": 1, "status": "match", "http": [["GET", 200], ["LOCK", 200], ["PUT", 423], ["GET", 200]]}
+{"server": "webdav", "case": "unlock", "trial": 1, "status": "match", "http": [["GET", 200], ["LOCK", 200], ["PUT", 423], ["GET", 200], ["UNLOCK", 204], ["PUT", 201], ["GET", 200]]}
+{"server": "webdav", "case": "shared", "trial": 1, "status": "different", "http": [["GET", 200], ["LOCK", 501]], "note": "Lock request declined"}
+{"server": "webdav", "case": "refresh", "trial": 1, "status": "match", "http": [["GET", 200], ["LOCK", 200], ["LOCK", 200]]}
+{"server": "webdav", "case": "create_only", "trial": 1, "status": "match", "http": [["GET", 200], ["PUT", 201], ["GET", 200], ["PUT", 412], ["GET", 200]]}
+{"server": "webdav", "case": "stale", "trial": 1, "status": "match", "http": [["GET", 200], ["PUT", 201], ["GET", 200], ["PUT", 201], ["GET", 200], ["PUT", 412], ["GET", 200]], "tag_reused": false}
+{"server": "webdav", "case": "stale", "trial": 2, "status": "match", "http": [["GET", 200], ["PUT", 201], ["GET", 200], ["PUT", 201], ["GET", 200], ["PUT", 412], ["GET", 200]], "tag_reused": false}
+{"server": "webdav", "case": "stale", "trial": 3, "status": "match", "http": [["GET", 200], ["PUT", 201], ["GET", 200], ["PUT", 201], ["GET", 200], ["PUT", 412], ["GET", 200]], "tag_reused": false}
+{"server": "webdav", "case": "stale", "trial": 4, "status": "match", "http": [["GET", 200], ["PUT", 201], ["GET", 200], ["PUT", 201], ["GET", 200], ["PUT", 412], ["GET", 200]], "tag_reused": false}
+{"server": "webdav", "case": "stale", "trial": 5, "status": "match", "http": [["GET", 200], ["PUT", 201], ["GET", 200], ["PUT", 201], ["GET", 200], ["PUT", 412], ["GET", 200]], "tag_reused": false}
+{"server": "nginx", "case": "files", "trial": 1, "status": "match", "http": [["GET", 200], ["MKCOL", 201], ["PUT", 201], ["GET", 200], ["DELETE", 204], ["GET", 404], ["DELETE", 204], ["GET", 404]]}
+{"server": "nginx", "case": "depth1", "trial": 1, "status": "different", "http": [["GET", 200], ["PROPFIND", 405]], "note": "Expected a multistatus"}
+{"server": "nginx", "case": "range", "trial": 1, "status": "match", "http": [["GET", 200], ["GET", 206]]}
+{"server": "nginx", "case": "copy", "trial": 1, "status": "match", "http": [["GET", 200], ["COPY", 204], ["GET", 200], ["GET", 200]], "note": "Returned 204 on new destination"}
+{"server": "nginx", "case": "move", "trial": 1, "status": "match", "http": [["GET", 200], ["MOVE", 204], ["GET", 200], ["GET", 404]], "note": "Returned 204 on new destination"}
+{"server": "nginx", "case": "copy_f", "trial": 1, "status": "match", "http": [["GET", 200], ["PUT", 201], ["GET", 200], ["COPY", 412], ["GET", 200], ["GET", 200]]}
+{"server": "nginx", "case": "move_f", "trial": 1, "status": "match", "http": [["GET", 200], ["PUT", 201], ["GET", 200], ["MOVE", 412], ["GET", 200], ["GET", 200]]}
+{"server": "nginx", "case": "property", "trial": 1, "status": "different", "http": [["GET", 200], ["PROPPATCH", 405]], "note": "Expected PROPPATCH multistatus"}
+{"server": "nginx", "case": "exclusive", "trial": 1, "status": "different", "http": [["GET", 200], ["LOCK", 405]], "note": "Lock request declined"}
+{"server": "nginx", "case": "conflict", "trial": 1, "status": "blocked", "http": [["GET", 200], ["LOCK", 405]], "note": "Lock request declined"}
+{"server": "nginx", "case": "unlock", "trial": 1, "status": "blocked", "http": [["GET", 200], ["LOCK", 405]], "note": "Lock request declined"}
+{"server": "nginx", "case": "shared", "trial": 1, "status": "different", "http": [["GET", 200], ["LOCK", 405]], "note": "Lock request declined"}
+{"server": "nginx", "case": "refresh", "trial": 1, "status": "blocked", "http": [["GET", 200], ["LOCK", 405]], "note": "Lock request declined"}
+{"server": "nginx", "case": "create_only", "trial": 1, "status": "different", "http": [["GET", 200], ["PUT", 201], ["GET", 200], ["PUT", 204], ["GET", 200]], "get_matches": false, "disk_matches": false, "note": "Duplicate creation changed stored bytes"}
+{"server": "nginx", "case": "stale", "trial": 1, "status": "different", "http": [["GET", 200], ["PUT", 201], ["GET", 200], ["PUT", 204], ["GET", 200], ["PUT", 204], ["GET", 200]], "tag_reused": true, "get_matches": false, "disk_matches": false, "note": "Old ETag write changed edited bytes"}
+{"server": "nginx", "case": "stale", "trial": 2, "status": "different", "http": [["GET", 200], ["PUT", 201], ["GET", 200], ["PUT", 204], ["GET", 200], ["PUT", 204], ["GET", 200]], "tag_reused": true, "get_matches": false, "disk_matches": false, "note": "Old ETag write changed edited bytes"}
+{"server": "nginx", "case": "stale", "trial": 3, "status": "different", "http": [["GET", 200], ["PUT", 201], ["GET", 200], ["PUT", 204], ["GET", 200], ["PUT", 204], ["GET", 200]], "tag_reused": true, "get_matches": false, "disk_matches": false, "note": "Old ETag write changed edited bytes"}
+{"server": "nginx", "case": "stale", "trial": 4, "status": "different", "http": [["GET", 200], ["PUT", 201], ["GET", 200], ["PUT", 204], ["GET", 200], ["PUT", 204], ["GET", 200]], "tag_reused": true, "get_matches": false, "disk_matches": false, "note": "Old ETag write changed edited bytes"}
+{"server": "nginx", "case": "stale", "trial": 5, "status": "different", "http": [["GET", 200], ["PUT", 201], ["GET", 200], ["PUT", 204], ["GET", 200], ["PUT", 204], ["GET", 200]], "tag_reused": true, "get_matches": false, "disk_matches": false, "note": "Old ETag write changed edited bytes"}
+{"server": "rclone", "case": "files", "trial": 1, "status": "match", "http": [["GET", 200], ["MKCOL", 201], ["PUT", 201], ["GET", 200], ["DELETE", 204], ["GET", 404], ["DELETE", 204], ["GET", 404]]}
+{"server": "rclone", "case": "depth1", "trial": 1, "status": "match", "http": [["GET", 200], ["PROPFIND", 207]]}
+{"server": "rclone", "case": "range", "trial": 1, "status": "match", "http": [["GET", 200], ["GET", 206]]}
+{"server": "rclone", "case": "copy", "trial": 1, "status": "match", "http": [["GET", 200], ["COPY", 201], ["GET", 200], ["GET", 200]]}
+{"server": "rclone", "case": "move", "trial": 1, "status": "match", "http": [["GET", 200], ["MOVE", 201], ["GET", 200], ["GET", 404]]}
+{"server": "rclone", "case": "copy_f", "trial": 1, "status": "match", "http": [["GET", 200], ["PUT", 201], ["GET", 200], ["COPY", 412], ["GET", 200], ["GET", 200]]}
+{"server": "rclone", "case": "move_f", "trial": 1, "status": "match", "http": [["GET", 200], ["PUT", 201], ["GET", 200], ["MOVE", 412], ["GET", 200], ["GET", 200]]}
+{"server": "rclone", "case": "property", "trial": 1, "status": "different", "http": [["GET", 200], ["PROPPATCH", 207], ["PROPFIND", 207]], "patch_status": [200], "read_status": [404], "note": "Marker absent or changed on readback"}
+{"server": "rclone", "case": "exclusive", "trial": 1, "status": "match", "http": [["GET", 200], ["LOCK", 200]]}
+{"server": "rclone", "case": "conflict", "trial": 1, "status": "match", "http": [["GET", 200], ["LOCK", 200], ["PUT", 423], ["GET", 200]]}
+{"server": "rclone", "case": "unlock", "trial": 1, "status": "match", "http": [["GET", 200], ["LOCK", 200], ["PUT", 423], ["GET", 200], ["UNLOCK", 204], ["PUT", 201], ["GET", 200]]}
+{"server": "rclone", "case": "shared", "trial": 1, "status": "different", "http": [["GET", 200], ["LOCK", 501]], "note": "Lock request declined"}
+{"server": "rclone", "case": "refresh", "trial": 1, "status": "match", "http": [["GET", 200], ["LOCK", 200], ["LOCK", 200]]}
+{"server": "rclone", "case": "create_only", "trial": 1, "status": "different", "http": [["GET", 200], ["PUT", 201], ["GET", 200], ["PUT", 201], ["GET", 200]], "get_matches": false, "disk_matches": false, "note": "Duplicate creation changed stored bytes"}
+{"server": "rclone", "case": "stale", "trial": 1, "status": "different", "http": [["GET", 200], ["PUT", 201], ["GET", 200], ["PUT", 201], ["GET", 200], ["PUT", 201], ["GET", 200]], "tag_reused": false, "get_matches": false, "disk_matches": false, "note": "Old ETag write changed edited bytes"}
+{"server": "rclone", "case": "stale", "trial": 2, "status": "different", "http": [["GET", 200], ["PUT", 201], ["GET", 200], ["PUT", 201], ["GET", 200], ["PUT", 201], ["GET", 200]], "tag_reused": false, "get_matches": false, "disk_matches": false, "note": "Old ETag write changed edited bytes"}
+{"server": "rclone", "case": "stale", "trial": 3, "status": "different", "http": [["GET", 200], ["PUT", 201], ["GET", 200], ["PUT", 201], ["GET", 200], ["PUT", 201], ["GET", 200]], "tag_reused": false, "get_matches": false, "disk_matches": false, "note": "Old ETag write changed edited bytes"}
+{"server": "rclone", "case": "stale", "trial": 4, "status": "different", "http": [["GET", 200], ["PUT", 201], ["GET", 200], ["PUT", 201], ["GET", 200], ["PUT", 201], ["GET", 200]], "tag_reused": false, "get_matches": false, "disk_matches": false, "note": "Old ETag write changed edited bytes"}
+{"server": "rclone", "case": "stale", "trial": 5, "status": "different", "http": [["GET", 200], ["PUT", 201], ["GET", 200], ["PUT", 201], ["GET", 200], ["PUT", 201], ["GET", 200]], "tag_reused": false, "get_matches": false, "disk_matches": false, "note": "Old ETag write changed edited bytes"}
+{"server": "wsgidav", "case": "files", "trial": 1, "status": "match", "http": [["GET", 200], ["MKCOL", 201], ["PUT", 201], ["GET", 200], ["DELETE", 204], ["GET", 404], ["DELETE", 204], ["GET", 404]]}
+{"server": "wsgidav", "case": "depth1", "trial": 1, "status": "match", "http": [["GET", 200], ["PROPFIND", 207]]}
+{"server": "wsgidav", "case": "range", "trial": 1, "status": "match", "http": [["GET", 200], ["GET", 206]]}
+{"server": "wsgidav", "case": "copy", "trial": 1, "status": "match", "http": [["GET", 200], ["COPY", 201], ["GET", 200], ["GET", 200]]}
+{"server": "wsgidav", "case": "move", "trial": 1, "status": "match", "http": [["GET", 200], ["MOVE", 201], ["GET", 200], ["GET", 404]]}
+{"server": "wsgidav", "case": "copy_f", "trial": 1, "status": "match", "http": [["GET", 200], ["PUT", 201], ["GET", 200], ["COPY", 412], ["GET", 200], ["GET", 200]]}
+{"server": "wsgidav", "case": "move_f", "trial": 1, "status": "match", "http": [["GET", 200], ["PUT", 201], ["GET", 200], ["MOVE", 412], ["GET", 200], ["GET", 200]]}
+{"server": "wsgidav", "case": "property", "trial": 1, "status": "different", "http": [["GET", 200], ["PROPPATCH", 207], ["PROPFIND", 207]], "patch_status": [403], "read_status": [404], "note": "Marker absent or changed on readback"}
+{"server": "wsgidav", "case": "exclusive", "trial": 1, "status": "match", "http": [["GET", 200], ["LOCK", 200]]}
+{"server": "wsgidav", "case": "conflict", "trial": 1, "status": "match", "http": [["GET", 200], ["LOCK", 200], ["PUT", 423], ["GET", 200]]}
+{"server": "wsgidav", "case": "unlock", "trial": 1, "status": "match", "http": [["GET", 200], ["LOCK", 200], ["PUT", 423], ["GET", 200], ["UNLOCK", 204], ["PUT", 204], ["GET", 200]]}
+{"server": "wsgidav", "case": "shared", "trial": 1, "status": "match", "http": [["GET", 200], ["LOCK", 200], ["LOCK", 200], ["UNLOCK", 204], ["UNLOCK", 204]]}
+{"server": "wsgidav", "case": "refresh", "trial": 1, "status": "match", "http": [["GET", 200], ["LOCK", 200], ["LOCK", 200]]}
+{"server": "wsgidav", "case": "create_only", "trial": 1, "status": "match", "http": [["GET", 200], ["PUT", 201], ["GET", 200], ["PUT", 412], ["GET", 200]]}
+{"server": "wsgidav", "case": "stale", "trial": 1, "status": "different", "http": [["GET", 200], ["PUT", 201], ["GET", 200], ["PUT", 204], ["GET", 200], ["PUT", 204], ["GET", 200]], "tag_reused": true, "get_matches": false, "disk_matches": false, "note": "Old ETag write changed edited bytes"}
+{"server": "wsgidav", "case": "stale", "trial": 2, "status": "different", "http": [["GET", 200], ["PUT", 201], ["GET", 200], ["PUT", 204], ["GET", 200], ["PUT", 204], ["GET", 200]], "tag_reused": true, "get_matches": false, "disk_matches": false, "note": "Old ETag write changed edited bytes"}
+{"server": "wsgidav", "case": "stale", "trial": 3, "status": "different", "http": [["GET", 200], ["PUT", 201], ["GET", 200], ["PUT", 204], ["GET", 200], ["PUT", 204], ["GET", 200]], "tag_reused": true, "get_matches": false, "disk_matches": false, "note": "Old ETag write changed edited bytes"}
+{"server": "wsgidav", "case": "stale", "trial": 4, "status": "different", "http": [["GET", 200], ["PUT", 201], ["GET", 200], ["PUT", 204], ["GET", 200], ["PUT", 204], ["GET", 200]], "tag_reused": true, "get_matches": false, "disk_matches": false, "note": "Old ETag write changed edited bytes"}
+{"server": "wsgidav", "case": "stale", "trial": 5, "status": "different", "http": [["GET", 200], ["PUT", 201], ["GET", 200], ["PUT", 204], ["GET", 200], ["PUT", 204], ["GET", 200]], "tag_reused": true, "get_matches": false, "disk_matches": false, "note": "Old ETag write changed edited bytes"}
