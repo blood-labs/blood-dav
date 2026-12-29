@@ -112,6 +112,29 @@ class Properties(unittest.TestCase):
         with serve("--memory") as port:
             self.request(port, "PROPFIND", 404, QUERY, Depth="0")
 
+    def test_disk_publication_failure_blocks_until_recovery(self):
+        with tempfile.TemporaryDirectory() as root:
+            metadata = Path(root) / ".blood-dav"
+            current = metadata / "properties.v1"
+            prior = metadata / "test-snapshot"
+            with serve(root) as port:
+                self.request(port, "PUT", 201, "original")
+                self.request(port, "PROPPATCH", 207, SET)
+                # This test owns the entire temporary root. A directory in
+                # place of the sidecar forces the final rename to fail.
+                current.rename(prior)
+                current.mkdir()
+                self.request(port, "DELETE", 507)
+                self.assertTrue((metadata / "properties.committed").is_file())
+                self.request(port, "PUT", 503, "too early")
+            current.rmdir()
+            prior.rename(current)
+            with serve(root) as port:
+                self.request(port, "PUT", 201, "replacement")
+                props = self.properties(self.request(port, "PROPFIND", 207, QUERY, Depth="0"))
+                self.assertEqual(props[CUSTOM][0], 404)
+                self.assertFalse((metadata / "properties.committed").exists())
+
     def test_disk_restart(self):
         with tempfile.TemporaryDirectory() as root:
             with serve(root) as port:
