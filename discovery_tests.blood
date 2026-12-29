@@ -1,0 +1,63 @@
+namespace dav.app
+
+// Simulate searchable collections, including one whose names cannot be
+// enumerated. This is deterministic even under privileged test runners.
+priv layer ListingDisk: std.sim.Disk {
+    fn run(op: std.sim.SimOp) -> std.sim.SimOut fails { std.sys.IoError } {
+        if op is .Resolve { path } { return .Text { text: path.clone() } }
+        if op is .Stat { path } {
+            if path == "/root/opaque/child" { fail std.sys.IoError { kind: .Denied, path: path.clone() } }
+            return .Meta { stat: std.sys.Stat {
+                kind: .Dir, len: 0, inode: 1, modified: std.time.Timestamp { ns: 0 },
+            } }
+        }
+        if op is .List { path } {
+            if path == "/root" {
+                return .Entries { entries: [
+                    std.sys.DirEntry { name: "denied", kind: .Dir },
+                    std.sys.DirEntry { name: "empty", kind: .Dir },
+                ] }
+            }
+            if path == "/root/empty" { return .Entries { entries: [] } }
+            if path == "/root/gone" { fail std.sys.IoError { kind: .NotFound, path: path.clone() } }
+            if path == "/root/opaque" {
+                return .Entries { entries: [std.sys.DirEntry { name: "child", kind: .Dir }] }
+            }
+            fail std.sys.IoError { kind: .Denied, path: path.clone() }
+        }
+        fail std.sys.IoError { kind: .Invalid, path: "" }
+    }
+    fn crash(_seed: u64) {}
+    fn crash_from(mut _t: std.Tape) {}
+    fn faults(_f: std.sim.SimFsFaults) {}
+    fn faults_from(mut _t: std.Tape, _max_eio_op: u64, _max_space: u64) {}
+}
+
+test "PROPFIND distinguishes an unreadable directory from an empty one" {
+    provide { std.sys.Host } {
+        provide { ListingDisk, std.sys.SimFs } {
+            let state = State {
+                files: dav.storage.open("/root")?, props: dav.properties.init(),
+                auth: dav.auth.Config {}, read_only: true, advertise_classes: false,
+            }
+            let r = dav.Request { method: "PROPFIND", target: "/denied", body: [], headers: Map.new<str,str>() }
+            r.headers.insert("depth", "0")
+            assert handle(mut state, r).status == 207
+            r.headers.insert("depth", "1")
+            assert handle(mut state, r).status == 403
+            r.target = "/opaque"
+            assert handle(mut state, r).status == 403
+            r.target = "/gone"
+            assert handle(mut state, r).status == 404
+            r.target = "/empty"
+            assert handle(mut state, r).status == 207
+            r.target = "/"
+            r.headers.insert("depth", "infinity")
+            let reply = handle(mut state, r)
+            assert reply.status == 207
+            let xml = std.text.from_utf8_slice(reply.body) ?? ""
+            assert xml.contains("<D:href>/denied/</D:href><D:status>HTTP/1.1 403 Forbidden</D:status>")
+            assert xml.contains("<D:href>/empty/</D:href><D:propstat>")
+        }
+    }
+}

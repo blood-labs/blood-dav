@@ -1,0 +1,197 @@
+namespace dav.properties
+
+priv const CONTENT_TYPE: str = "Content-Type: application/xml; charset=utf-8\r\n"
+priv const BEGIN: str = "<?xml version=\"1.0\" encoding=\"utf-8\"?><D:multistatus xmlns:D=\"DAV:\">"
+
+priv struct Property {
+    name: Name,
+    xml: str,
+    header: str = "",
+}
+
+pub struct Store {
+    priv records: Map<str, Vec<Property>>,
+}
+
+pub fn init() -> Store {
+    Store { records: Map.new<str, Vec<Property>>() }
+}
+
+priv fn property_name(name: Name) -> str {
+    if name.ns == XML_URI { return "<xml:${name.local}/>" }
+    if name.ns == "DAV:" { return "<D:${name.local}/>" }
+    if name.ns.is_empty() { return "<${name.local}/>" }
+    "<P:${name.local} xmlns:P=\"${attribute(name.ns)}\"/>"
+}
+
+priv fn property_group(content: str, status: str) -> str {
+    if content.is_empty() { return "" }
+    "<D:propstat><D:prop>${content}</D:prop><D:status>HTTP/1.1 ${status}</D:status></D:propstat>"
+}
+
+priv fn href(entry: dav.Entry) -> str {
+    let path = dav.paths.encode(entry.path)
+    if entry.dir && !path.ends_with("/") { path.push("/") }
+    "<D:href>${escaped(path)}</D:href>"
+}
+
+priv fn result(xml: str) -> dav.Response {
+    dav.Response { status: 207, headers: CONTENT_TYPE, body: std.bytes.of_str("${xml}</D:multistatus>") }
+}
+
+priv fn equal(left: Name, right: Name) -> bool {
+    left.ns == right.ns && left.local == right.local
+}
+
+priv fn live_value(entry: dav.Entry, local: str) -> Option<str> {
+    if local == "resourcetype" {
+        return .Some(if entry.dir { "<D:collection/>" } else { "" })
+    }
+    if local == "displayname" {
+        if entry.path == "/" { return .Some("/") }
+        let parts = entry.path.split("/")
+        return .Some(escaped(parts[parts.len() - 1]))
+    }
+    if local == "getcontentlength" && !entry.dir { return .Some("${entry.size}") }
+    if local == "getcontenttype" && !entry.dir { return .Some(DEFAULT_TYPE) }
+    if local == "getetag" && !entry.etag.is_empty() { return .Some(escaped(entry.etag)) }
+    if local == "getlastmodified" {
+        return .Some(dav.dates.format(entry.modified))
+    }
+    if local == "lockdiscovery" { return .Some(entry.lock_xml.clone()) }
+    if local == "supportedlock" {
+        if !entry.lockable { return .Some("") }
+        let types = ""
+        for scope in ["exclusive", "shared"] {
+            types.push("<D:lockentry><D:lockscope><D:${scope}/></D:lockscope><D:locktype><D:write/></D:locktype></D:lockentry>")
+        }
+        return .Some(types)
+    }
+    .None
+}
+
+priv fn read_property(entry: dav.Entry, dead: [Property], name: Name, names_only: bool) -> Option<str> {
+    for item in dead {
+        if equal(name, item.name) {
+            if names_only { return .Some(property_name(name)) }
+            return .Some(item.xml.clone())
+        }
+    }
+    if name.ns == "DAV:" {
+        let .Some(value) = live_value(entry, name.local) else { return .None }
+        if names_only { return .Some(property_name(name)) }
+        return .Some("<D:${name.local}>${value}</D:${name.local}>")
+    }
+    .None
+}
+
+priv struct Selection {
+    all: bool = false,
+    names: bool = false,
+    requested: Vec<Name> = [],
+}
+
+priv fn selection(body: [u8]) -> Option<Selection> {
+    if body.len == 0 { return .Some(Selection { all: true }) }
+    let .Some(nodes) = parse(body) else { return .None }
+    if !named(nodes[0], "propfind") || !nodes[0].text.trim().is_empty() { return .None }
+    let query = Selection {}
+    let selected = false
+    let include = false
+    for i in nodes[0].children {
+        let extra = named(nodes[i], "include")
+        if extra {
+            if include { return .None }
+            include = true
+        } else if named(nodes[i], "prop") || named(nodes[i], "propname") || named(nodes[i], "allprop") {
+            if selected { return .None }
+            selected = true
+            query.all = named(nodes[i], "allprop")
+            query.names = named(nodes[i], "propname")
+        } else { continue }
+        if !nodes[i].text.trim().is_empty() { return .None }
+        if extra || named(nodes[i], "prop") {
+            for j in nodes[i].children {
+                if !nodes[j].children.is_empty() || !nodes[j].text.is_empty() { return .None }
+                append_once(mut query.requested, nodes[j].name)
+            }
+        }
+    }
+    if !selected || (include && !query.all) { return .None }
+    .Some(query)
+}
+
+priv fn append_once(mut list: Vec<Name>, name: Name) {
+    for existing in list {
+        if equal(existing, name) { return }
+    }
+    list.push(name.clone())
+}
+
+priv fn describe(entry: dav.Entry, dead: [Property], query: Selection) -> str {
+    if entry.listing_error != 0 {
+        let code = entry.listing_error
+        return "<D:response>${href(entry)}<D:status>HTTP/1.1 ${code} ${dav.server.reason(code)}</D:status></D:response>"
+    }
+    let wanted = Vec.new<Name>()
+    if query.all || query.names {
+        for local in ["displayname", "resourcetype", "getetag", "getcontentlength", "getcontenttype",
+                      "getlastmodified", "supportedlock", "lockdiscovery"] {
+            if local == "getetag" && entry.etag.is_empty() { continue }
+            if entry.dir && (local == "getcontenttype" || local == "getcontentlength") { continue }
+            wanted.push(dav_name(local))
+        }
+        for item in dead { append_once(mut wanted, item.name) }
+    }
+    for name in query.requested { append_once(mut wanted, name) }
+    let found = ""
+    let missing = ""
+    for name in wanted {
+        if read_property(entry, dead, name, query.names) is .Some(value) {
+            found.push(value)
+        } else {
+            missing.push(property_name(name))
+        }
+    }
+    let ok = if wanted.is_empty() {
+        "<D:propstat><D:prop/><D:status>HTTP/1.1 200 OK</D:status></D:propstat>"
+    } else { property_group(found, "200 OK") }
+    let miss = property_group(missing, "404 Not Found")
+    "<D:response>${href(entry)}${ok}${miss}</D:response>"
+}
+
+pub fn find(s: Store, entries: [dav.Entry], body: [u8]) -> dav.Response {
+    let .Some(query) = selection(body) else { return dav.Response { status: 400 } }
+    let out = BEGIN
+    for entry in entries {
+        let dead = s.records.lookup(entry.path) ?? []
+        out.push(describe(entry, dead, query))
+    }
+    result(out)
+}
+
+pub fn remove(mut s: Store, path: str) {
+    let doomed = Vec.new<str>()
+    for key in s.records.keys_view() {
+        if dav.paths.within(key, path) { doomed.push(key.clone()) }
+    }
+    for key in doomed {
+        let _ = s.records.remove(key)
+    }
+}
+
+pub fn copy(mut s: Store, src: str, dst: str, is_move: bool, shallow: bool) {
+    if src == dst { return }
+    remove(mut s, dst)
+    let keys = Vec.new<str>()
+    for key in s.records.keys_view() {
+        if key == src || (!shallow && dav.paths.within(key, src)) {
+            keys.push(key.clone())
+        }
+    }
+    for key in keys {
+        let name = "${dst}${key[src.len()..]}"
+        let value = if is_move { s.records.remove(key) } else { s.records.lookup(key) }
+        if value is .Some(props) { s.records.insert(name, props) }
+    }
+}

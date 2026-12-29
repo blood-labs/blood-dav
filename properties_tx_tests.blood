@@ -1,0 +1,116 @@
+namespace dav.properties
+
+priv fn seed(root: str) -> Store needs { std.sys.Fs } fails { std.sys.IoError } {
+    let s = init()
+    std.sys.Fs.write_atomic(std.path.join(root, "a"), "content")?
+    let response = patch(mut s, item("/a"), SET)
+    if response.status != 207 || !save(s, root) {
+        fail std.sys.IoError { kind: .Invalid, path: root.clone() }
+    }
+    s
+}
+
+test "completed DELETE recovers after a failed property rename and path reuse" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer { std.r#test.TempDir.close(move dir) ?? () }
+        let s = seed(dir.path())?
+        let next = s.clone()
+        remove(mut next, "/a")
+        assert prepare(s, next, dir.path())
+        std.sys.Fs.remove(dir.join("a"))?
+        // Inject a publish failure by placing a directory at the sidecar
+        // destination. Keep all files confined to this disposable directory.
+        let file = dir.join(".blood-dav/properties.v1")?
+        std.sys.Fs.rename(file, dir.join("previous"))?
+        std.sys.Fs.create_dir_mode(file, 448)?
+        assert !finish(dir.path(), true)
+        assert !save(s, dir.path())
+        assert (try load(dir.path())).is_err()
+        std.sys.Fs.remove_tree(file)?
+        std.sys.Fs.rename(dir.join("previous"), file)?
+        std.sys.Fs.write_atomic(dir.join("a"), "new content")?
+        let restored = load(dir.path())?
+        assert text(find(restored, [item("/a")], ASK)).contains("404 Not Found")
+        assert !std.sys.Fs.exists(dir.join(".blood-dav/properties.committed"))?
+        assert text(find(load(dir.path())?, [item("/a")], ASK)).contains("404 Not Found")
+    }
+}
+
+test "a failed storage call or interruption before mutation leaves metadata unchanged" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer { std.r#test.TempDir.close(move dir) ?? () }
+        let s = seed(dir.path())?
+        let pending = s.clone()
+        copy(mut pending, "/a", "/b", true, false)
+        assert prepare(s, pending, dir.path())
+        assert finish(dir.path(), false)
+        assert prepare(s, pending, dir.path())
+        let restored = load(dir.path())?
+        assert text(find(restored, [item("/a")], ASK)).contains("200 OK")
+        assert text(find(restored, [item("/b")], ASK)).contains("404 Not Found")
+        assert !std.sys.Fs.exists(dir.join(".blood-dav/properties.pending"))?
+    }
+}
+
+test "interrupted COPY before the success marker refuses a changed tree" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer { std.r#test.TempDir.close(move dir) ?? () }
+        let s = seed(dir.path())?
+        let next = s.clone()
+        copy(mut next, "/a", "/b", false, false)
+        assert prepare(s, next, dir.path())
+        let _ = std.sys.Fs.copy_file(dir.join("a"), dir.join("b"))?
+        assert !finish(dir.path(), false)
+        assert (try load(dir.path())).is_err()
+        assert std.sys.Fs.exists(dir.join(".blood-dav/properties.pending"))?
+        assert !prepare(s, next, dir.path())
+    }
+}
+
+test "committed MOVE replays both property paths on restart" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer { std.r#test.TempDir.close(move dir) ?? () }
+        let s = seed(dir.path())?
+        let next = s.clone()
+        copy(mut next, "/a", "/b", true, false)
+        assert prepare(s, next, dir.path())
+        std.sys.Fs.rename(dir.join("a"), dir.join("b"))?
+        std.sys.Fs.rename(dir.join(".blood-dav/properties.pending"), dir.join(".blood-dav/properties.committed"))?
+        let restored = load(dir.path())?
+        assert text(find(restored, [item("/a")], ASK)).contains("404 Not Found")
+        assert text(find(restored, [item("/b")], ASK)).contains("200 OK")
+    }
+}
+
+test "memory and property-free operations create no sidecar" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer { std.r#test.TempDir.close(move dir) ?? () }
+        assert prepare(init(), init(), dir.path())
+        assert finish(dir.path(), true)
+        assert !std.sys.Fs.exists(dir.join(".blood-dav"))?
+        assert prepare(init(), init(), "")
+        assert finish("", false)
+    }
+}
+
+test "a normal COPY publishes the staged snapshot and leaves no active marker" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer { std.r#test.TempDir.close(move dir) ?? () }
+        let s = seed(dir.path())?
+        let next = s.clone()
+        copy(mut next, "/a", "/b", false, false)
+        assert prepare(s, next, dir.path())
+        let _ = std.sys.Fs.copy_file(dir.join("a"), dir.join("b"))?
+        assert finish(dir.path(), true)
+        assert !journal_active(dir.join(".blood-dav"))?
+        let restored = load(dir.path())?
+        assert text(find(restored, [item("/a")], ASK)).contains("200 OK")
+        assert text(find(restored, [item("/b")], ASK)).contains("200 OK")
+    }
+}

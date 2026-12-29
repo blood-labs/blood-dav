@@ -1,0 +1,52 @@
+# Local clients and access boundaries
+
+The development listener binds IPv4 loopback only. Run one process per private, disposable directory. With no arguments it makes the current directory writable to other local processes. Prefer an explicit, empty directory or `--memory --port 0`. Use `--read-only` to block PUT, DELETE, MKCOL, COPY, MOVE, PROPPATCH, LOCK and UNLOCK. A read-only listener can still reveal data. Never forward this port or serve sensitive files.
+
+By default all callers share an anonymous identity. For local tests, set `BLOOD_DAV_AUTH` to a temporary `username:password` pair or multiple pairs separated by newlines. Plain HTTP supports Digest SHA-256 and leaves payloads visible. Basic is refused on plain HTTP. Every account has access to the same root. Use only throwaway credentials. See the [authentication review](authentication.md) and [conformance matrix](conformance.md) before testing clients.
+
+The root reserves `.blood-dav` for stages and properties. Keep other processes from changing the served tree. The filesystem backend uses paths and assumes an exclusive writer, stable directory components and unambiguous names. The server uses macOS volume lookup for case and Unicode spellings. Use a case-sensitive Linux filesystem. Locks are in memory for the life of the server. A disk restart preserves published files and dead properties. See [recovery](property-recovery.md) before intervening after an interrupted operation.
+
+## What worked on macOS
+
+Tested [3299ba8](https://github.com/blood-labs/blood-dav/commit/3299ba8242467aa17cc9a16206ce4e4133047b08) on macOS 27.2.1 arm64, Blood 0.0.26, over loopback with disposable data. Unless indicated otherwise, each check passed on both disk and memory.
+
+| Client | Verified setup | Exercise |
+| --- | --- | --- |
+| rclone 1.76.1, WebDAV vendor other | Anonymous HTTP and HTTPS, user and password over HTTPS | Create, sync, list, change and resync, rename, restore, verify bytes and purge |
+| Cyberduck CLI 9.7.0.46636 | Anonymous HTTP | Create, upload, list, overwrite, move, download, verify and delete across separate invocations |
+| Apple WebDAVFS 3.0.0 | Anonymous HTTP | Mount, create, edit, rename, verify through HTTP, unmount, remount, read, delete and unmount |
+| System curl 8.7.1 | Anonymous and SHA-256 Digest over HTTP and HTTPS, Basic over HTTPS | Challenge selection, collections, binary transfers, escaped names, PROPFIND, LOCK, UNLOCK, ETag edit, MOVE and DELETE |
+| Python Requests 2.34.2 | Anonymous and Digest over HTTP and HTTPS, Basic over HTTPS | Independent DAV read/write and authentication sequences |
+| Swift 6.4.4 URLSession | Anonymous HTTP and HTTPS, Basic over HTTPS | Challenge handling, binary bytes, collection XML, conditional writes, rename and deletion. **Digest-only HTTP returned 401** on both stores. |
+
+The M4 repeated the earlier 6a0db19 client matrix with identical results. **38 of 40 workflows passed** with default discovery. All 24 HTTPS workflows passed. HTTP passed 14 of 16. By client, curl passed 14/14, Requests 10/10, rclone 6/6 and Swift 8/10. Each HTTPS client trusted a temporary CA with a certificate for the 127.0.0.1 IP address. There was no change to system trust.
+
+Separately, anonymous WebDAVFS mounts and remounts passed on both M4 stores. On an M1 Pro, all six anonymous HTTP combinations of rclone, Cyberduck and WebDAVFS with disk and memory passed. Both Macs ran an executable with the [same SHA-256 digest](litmus-3299ba8.json). The M1 Pro also repeated all [19 disk behavior trials](../benchmarks/parity/m1-3299ba8.jsonl) successfully.
+
+### Swift and authentication
+
+For local Swift clients needing credentials, use a trusted HTTPS endpoint and the [TLS settings](authentication.md) together with a temporary account. URLSession selected Basic when challenged over HTTPS. Validate the test certificate and keep Basic credentials off HTTP. On HTTP, Foundation 5027.1.8 and CFNetwork 3896.200.61 returned 401 with no Digest callback for GET, OPTIONS and PROPFIND on both stores. An independent local responder showed the same result with and without the optional userhash parameter. curl successfully negotiated the same SHA-256 scheme on the server. See [#70](https://github.com/blood-labs/blood-dav/issues/70).
+
+### Why discovery is on by default
+
+Before the change, [a575de0](https://github.com/blood-labs/blood-dav/commit/a575de0) omitted DAV by default and emitted `1, 2` when enabled. On the M1 Pro both rclone and Cyberduck passed each setting and each store. WebDAVFS returned exit 19 before mounting without the header on both the M1 Pro and M4. Enabling it allowed writable mounts and remounts.
+
+The release build of [6a0db19](https://github.com/blood-labs/blood-dav/commit/6a0db197e5a28bdaf3dccfec7eae83b9c76c64df) passed all 12 M1 Pro combinations of the three clients, two stores and default or explicit enablement. On the M4, all 12 combinations of HTTP or HTTPS, two stores and three discovery settings produced the expected header for both the 401 challenge and the authenticated 200 OPTIONS response. WebDAVFS passed by default and with explicit enablement. With `BLOOD_DAV_EXPERIMENTAL_CLASSES=0` it still exited 19 on each store. See the [class matrix](conformance.md).
+
+### Reproduce the anonymous HTTP checks
+
+Use `--classes enabled` or `--classes disabled` with the [client driver](../tests/clients.py) to force a setting. The macOS mount check suppresses dialogs, creates a fresh non-browsable mount and requires permission to mount user filesystems. These checks cover the command-line clients and filesystem used by Finder. No GUI, authenticated filesystem mount or HTTPS filesystem mount was tested.
+
+```sh
+make release
+python3 tests/clients.py build/blood-dav --rclone "$(command -v rclone)"
+python3 tests/clients.py build/blood-dav --duck "$(command -v duck)"
+python3 tests/clients.py build/blood-dav --mount-webdav
+python3 tests/files.py build/blood-dav
+```
+
+## Two editors
+
+Each client reads the same ETag then submits its new bytes with If-Match. Exactly one PUT replaces the file and returns 204. The other receives 412, rereads the new bytes and must reconcile before retrying. For a new file use `If-None-Match: *`. The winner gets 201. A DELETE guarded by the same tag can also race with a PUT. Only the winner takes effect. Recreating the same bytes after deletion gives a new ETag.
+
+[The two-client tests](../tests/files.py) use independent HTTP connections, synchronization barriers, six rounds per race and a control file on each backend. They also hold a partial PUT open while a second client publishes, then check that the stale upload cannot replace the winner. These tests measure server preconditions. A client that sends unconditional writes can still overwrite a later edit.

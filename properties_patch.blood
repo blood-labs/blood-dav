@@ -1,0 +1,121 @@
+namespace dav.properties
+
+// Keep a single result for each expanded name. Repeated instructions still
+// run in document order, including remove-then-set (RFC 4918 §9.2).
+priv struct Outcome {
+    name: Name,
+    code: u16,
+}
+
+priv struct Changes {
+    items: Vec<Property>,
+    outcomes: Vec<Outcome> = [],
+    failed: bool = false,
+}
+
+priv fn note(mut edits: Changes, name: Name, code: u16) {
+    if code != 200 { edits.failed = true }
+    for i in 0u64..edits.outcomes.len() {
+        if equal(edits.outcomes[i].name, name) {
+            if edits.outcomes[i].code == 200 { edits.outcomes[i].code = code }
+            return
+        }
+    }
+    edits.outcomes.push(Outcome { name: name.clone(), code })
+}
+
+priv fn set_property(mut edits: Changes, entry: dav.Entry, node: Node, raw: [u8]) -> u16 {
+    let name = node.name
+    if !mutable_property(name) { return 403 }
+    // The live fields are plain text. Dead properties retain all embedded XML.
+    if name.ns == "DAV:" && !node.children.is_empty() { return 409 }
+    let header = ""
+    if representation(name) {
+        if entry.dir || !valid_header(name.local, node.text) { return 409 }
+        header = node.text.clone()
+    }
+    let value = standalone(node, raw)
+    // Materializing inherited namespace bindings can enlarge a property.
+    if value.len() > 1_048_576 || parse(value).is_none() { return 507 }
+    edits.items = without(move edits.items, name)
+    edits.items.push(Property { name: name.clone(), xml: value, header })
+    200
+}
+
+priv fn remove_property(mut edits: Changes, entry: dav.Entry, name: Name) -> u16 {
+    if !mutable_property(name) && read_property(entry, edits.items, name, true).is_some() { return 403 }
+    edits.items = without(move edits.items, name)
+    200
+}
+
+priv fn plan(s: Store, entry: dav.Entry, body: [u8]) -> Option<Changes> {
+    let .Some(nodes) = parse(body) else { return .None }
+    if !named(nodes[0], "propertyupdate") || !nodes[0].text.trim().is_empty() { return .None }
+    let edits = Changes { items: s.records.lookup(entry.path) ?? [] }
+    for i in nodes[0].children {
+        let setting = named(nodes[i], "set")
+        if !setting && !named(nodes[i], "remove") { continue }
+        let .Some(container) = one_dav_child(nodes, i, ["prop"]) else { return .None }
+        if !nodes[i].text.trim().is_empty() || !nodes[container].text.trim().is_empty() ||
+            nodes[container].children.is_empty() { return .None }
+        for j in nodes[container].children {
+            let code = if setting {
+                set_property(mut edits, entry, nodes[j], body)
+            } else {
+                if !nodes[j].children.is_empty() || !nodes[j].text.is_empty() { return .None }
+                remove_property(mut edits, entry, nodes[j].name)
+            }
+            note(mut edits, nodes[j].name, code)
+        }
+    }
+    if edits.outcomes.is_empty() { return .None }
+    .Some(edits)
+}
+
+priv fn patch_result(entry: dav.Entry, edits: Changes, saved: bool) -> dav.Response {
+    let ok = ""
+    let denied = ""
+    let invalid = ""
+    let full = ""
+    for item in edits.outcomes {
+        let tag = property_name(item.name)
+        if !saved || item.code == 507 { full.push(tag) }
+        else if item.code == 403 { denied.push(tag) }
+        else if item.code == 409 { invalid.push(tag) }
+        else { ok.push(tag) }
+    }
+    let out = "${BEGIN}<D:response>${href(entry)}"
+    if !denied.is_empty() {
+        out.push("<D:propstat><D:prop>${denied}</D:prop><D:status>HTTP/1.1 403 Forbidden</D:status><D:error><D:cannot-modify-protected-property/></D:error></D:propstat>")
+    }
+    out.push(property_group(invalid, "409 Conflict"))
+    out.push(property_group(full, "507 Insufficient Storage"))
+    out.push(property_group(ok, if edits.failed { "424 Failed Dependency" } else { "200 OK" }))
+    out.push("</D:response>")
+    result(out)
+}
+
+priv fn publish(mut s: Store, path: str, items: Vec<Property>) {
+    if items.is_empty() { let _ = s.records.remove(path) }
+    else { s.records.insert(path.clone(), items.clone()) }
+}
+
+pub fn patch(mut s: Store, entry: dav.Entry, body: [u8]) -> dav.Response {
+    let .Some(edits) = plan(s, entry, body) else { return dav.Response { status: 400 } }
+    if !edits.failed { publish(mut s, entry.path, edits.items) }
+    patch_result(entry, edits, true)
+}
+
+// Reject protected or invalid changes without touching the sidecar. If the
+// single snapshot cannot be persisted, none of its properties can be saved.
+pub fn patch_saved(mut s: Store, entry: dav.Entry, body: [u8], root: str) -> dav.Response needs { std.sys.Fs } {
+    if root.is_empty() { return patch(mut s, entry, body) }
+    let .Some(edits) = plan(s, entry, body) else { return dav.Response { status: 400 } }
+    if !edits.failed {
+        let next = s.clone()
+        publish(mut next, entry.path, edits.items)
+        if !save(next, root) { return patch_result(entry, edits, false) }
+        s = next
+    }
+    patch_result(entry, edits, true)
+}

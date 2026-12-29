@@ -1,0 +1,104 @@
+namespace dav.conditions
+
+// Strong comparison for If-Match, weak comparison for If-None-Match.
+// A comma inside a quoted opaque tag is data, not a separator.
+priv fn matches(value: str, etag: str, exists: bool, weak: bool) -> bool {
+    if !exists { return false }
+    if value == "*" { return true }
+    if etag.is_empty() { return false }
+    let quoted = false
+    let start: u64 = 0
+    let i: u64 = 0
+    while i <= value.len() {
+        if i == value.len() || (!quoted && value.byte(i) == 44) {
+            let tag = value[start..i].trim()
+            if tag == etag || (weak && tag.starts_with("W/") && tag[2..] == etag) {
+                return true
+            }
+            start = i + 1
+        } else if value.byte(i) == 34 {
+            quoted = !quoted
+        }
+        i += 1
+    }
+    false
+}
+
+/// RFC 9110 section 13.2.2. Call within the same critical section as mutation.
+pub fn check(r: dav.Request, exists: bool, tag: str, modified: u64) -> u16 needs { std.sys.Clock } {
+    let read = r.method == "GET" || r.method == "HEAD"
+    if r.headers.get_view("if-match") is .Some(list) {
+        if !matches(list, tag, exists, false) { return 412 }
+    } else if exists && r.headers.get_view("if-unmodified-since") is .Some(date) {
+        if dav.dates.parse(date) is .Some(t) && modified > t { return 412 }
+    }
+    if r.headers.get_view("if-none-match") is .Some(list) {
+        if matches(list, tag, exists, true) { return if read { 304 } else { 412 } }
+    } else if read && exists && r.headers.get_view("if-modified-since") is .Some(date) {
+        if dav.dates.parse(date) is .Some(t) && modified <= t { return 304 }
+    }
+    0
+}
+
+// RFC 9110 §§8.8.2.2, 13.1.5. Both stores permit multiple revisions
+// per second. Last-Modified cannot prove that a partial download is from
+// this revision. Only a matching strong entity tag permits resumption.
+pub fn range_allowed(r: dav.Request, entry: dav.Entry) -> bool {
+    let .Some(value) = r.headers.get_view("if-range") else { return true }
+    !entry.etag.is_empty() && !entry.etag.starts_with("W/") && value == entry.etag
+}
+
+priv fn number(value: str) -> Option<u64> {
+    let n: Option<u64> = try std.num.parse_u64(value)
+    n
+}
+
+@derive(Copy)
+pub enum Range { Full, Part { start: u64, end: u64 }, Unsatisfied }
+
+/// Use half-open byte offsets internally. Ignore unsupported multipart requests.
+pub fn range(value: str, size: u64) -> Range {
+    if value.len() < 6 || !value[..6].eq_ignore_ascii_case("bytes=") || value.contains(",") { return .Full }
+    let parts = value[6..].clone().split("-")
+    if parts.len() != 2 { return .Full }
+    if size == 0 { return .Unsatisfied }
+    if parts[0].is_empty() {
+        let .Some(n) = number(parts[1]) else { return .Full }
+        if n == 0 { return .Unsatisfied }
+        return .Part { start: size - std.num.min(n, size), end: size }
+    }
+    let .Some(first) = number(parts[0]) else { return .Full }
+    if first >= size { return .Unsatisfied }
+    if parts[1].is_empty() { return .Part { start: first, end: size } }
+    let .Some(last) = number(parts[1]) else { return .Full }
+    if last < first { return .Unsatisfied }
+    .Part { start: first, end: std.num.min(last, size - 1) + 1 }
+}
+
+test "strong and weak opaque tags, lists and wildcards" {
+    assert matches("\"a\", \"b,c\"", "\"b,c\"", true, false)
+    assert !matches("W/\"tag\"", "\"tag\"", true, false)
+    assert matches("W/\"tag\"", "\"tag\"", true, true)
+    assert matches("*", "", true, false)
+    assert !matches("*", "", false, false)
+}
+
+test "byte ranges include their last byte and clamp suffixes" {
+    assert range("bytes=2-5", 10) is .Part { start, end } && start == 2 && end == 6
+    assert range("bytes=-20", 10) is .Part { start, end } && start == 0 && end == 10
+    assert range("bytes=10-", 10) is .Unsatisfied
+    assert range("bytes=0-0", 0) is .Unsatisfied
+    assert range("bytes=0-1,4-7", 10) is .Full
+}
+
+test "date preconditions lose to entity tags" {
+    provide { std.sys.Host } {
+        let r = dav.Request { method: "PUT", target: "/", headers: Map.new<str,str>(), body: [] }
+        r.headers.insert("if-unmodified-since", dav.dates.format(200))
+        assert check(r, true, "\"x\"", 201) == 412
+        r.headers.insert("if-match", "\"x\"")
+        assert check(r, true, "\"x\"", 201) == 0
+        r.headers.insert("if-none-match", "*")
+        assert check(r, true, "\"x\"", 201) == 412
+    }
+}

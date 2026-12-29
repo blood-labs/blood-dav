@@ -1,0 +1,39 @@
+# Authentication and transport
+
+blood-dav listens on 127.0.0.1. Use synthetic data and temporary credentials. The [Blood TLS implementation](https://github.com/anomalyco/blood/blob/v0.0.26/pkg/README.md) is pre-alpha and unaudited. No third-party library is required at runtime. Neither the TLS option nor passing a compatibility suite qualifies this server for public or production use.
+
+## Choose a local mode
+
+| Configuration | Discovery and authentication |
+| --- | --- |
+| No environment settings | HTTP, anonymous. All requests share one anonymous identity. |
+| `BLOOD_DAV_AUTH` | HTTP Digest with SHA-256. The server refuses Basic and never offers it on HTTP. File contents, paths and DAV metadata remain visible on the wire. |
+| `BLOOD_DAV_TLS_CERT` plus `BLOOD_DAV_TLS_KEY` | HTTPS only, TLS 1.3, HTTP/1.1. No client identity is required unless you also set the account variable. |
+| Both TLS settings plus `BLOOD_DAV_AUTH` | HTTPS with a Digest challenge followed by a separate Basic challenge. |
+
+Use a disposable account pair in the form `username:password` for `BLOOD_DAV_AUTH`. Set one pair per line for multiple users. A password can contain a colon. Usernames must be unique. Empty or malformed settings fail startup. All accounts have the same access to the root. A read-only server rejects writes from every account. There is no per-user ACL, administrative unlock or remote account database. Keep the environment, certificates, private keys and credentials out of logs and the served directory.
+
+For a temporary HTTPS session, supply existing local PEM paths. Use a leaf-first certificate chain and matching unencrypted key. The certificate must cover the host used by the client. Keep the key in a private location outside the root. The listener rejects incomplete settings and invalid pairs before printing a URL. No fallback to plaintext occurs.
+
+```sh
+BLOOD_DAV_TLS_CERT=/path/to/loopback-chain.pem \
+BLOOD_DAV_TLS_KEY=/path/to/loopback-key.pem \
+./build/blood-dav --memory --port 0
+```
+
+Have the client trust the test CA explicitly and verify the hostname. The [TLS test](../tests/tls.py) creates its own throwaway certificate for 127.0.0.1 and never changes system trust.
+
+## Protocol decisions
+
+- [RFC 4918 §20.1](https://www.rfc-editor.org/rfc/rfc4918.html#section-20.1) requires Digest and protects Basic credentials in transit. The [verifier](../auth.blood) implements [RFC 7616](https://www.rfc-editor.org/rfc/rfc7616.html#section-3) using Blood's SHA-256, constant-time comparison and system randomness. It accepts `qop=auth`, with the exact method and request target. It supports hashed usernames. It does not negotiate MD5, auth-int or session algorithms.
+- Each challenge has a random nonce, a five-minute lifetime and a 64-count window for concurrent requests. The process holds at most 512 challenges. A valid response to an expired or evicted challenge receives a fresh challenge with `stale=true`. Restart invalidates the entire store. Authentication runs once per request, before a 100 response, PUT staging or access to the target.
+- [RFC 4918 §6.4](https://www.rfc-editor.org/rfc/rfc4918.html#section-6.4) binds write privileges to the authenticated creator **and** the lock token. Client-supplied owner XML is descriptive. Independent shared lock holders must use their own tokens. Anonymous callers share one identity and cannot be distinguished by account. Locks expire on restart.
+- TLS termination runs inside the server with the official [tls](https://github.com/anomalyco/blood/tree/v0.0.26/pkg/tls) and [tls.io](https://github.com/anomalyco/blood/tree/v0.0.26/pkg/tls/io) packages locked in [package.lock](../package.lock). The direct HTTP path does not initiate a TLS handshake.
+
+## Client selection
+
+The [macOS matrix](clients.md#swift-and-authentication) records verified HTTP and HTTPS outcomes. Swift URLSession on the tested system used Basic over trusted HTTPS and stopped at 401 over Digest-only HTTP. For a local authenticated session, set `BLOOD_DAV_AUTH` alongside the two TLS variables in the same process environment. Give the client the matching temporary credentials and a verified test CA. No change to system trust is needed.
+
+## Reproduce
+
+Run `make check` for the HTTP tests and `make check-tls` for HTTPS. Python and the openssl command-line tool are fixture dependencies. The [authentication suite](../tests/auth.py) uses two principals and independent requests on both storage backends. It checks challenges, request targets, out-of-order counts, protected writes, refresh and unlock. The native SHA-256 test uses the published RFC example with [verified erratum 4495](https://www.rfc-editor.org/errata/eid4495). HTTPS tests cover verified certificates, refusal before upload, streaming, keep-alive, interrupted transfers and shutdown.

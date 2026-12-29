@@ -1,0 +1,84 @@
+namespace dav.server
+
+// Open file responses during the same transaction as the stat and validators.
+// The descriptor keeps that version alive while a later writer replaces it.
+priv fn prepare(mut state: dav.app.State, req: dav.Request)
+    -> (dav.Response, Option<std.os.Fd>) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    let reply = dav.app.handle(mut state, req)
+    // A missing resource, precondition or lock can stop dispatch before
+    // the DAV method sees the XML. Honor RFC 4918 §§8.1–8.2 on these
+    // rejections without reparsing successes or replacing access denials.
+    if reply.status >= 404 && reply.status < 500 && dav.properties.malformed_request_xml(req) {
+        return (dav.Response { status: 400 }, .None)
+    }
+    if reply.stream_path.is_empty() || req.method == "HEAD" {
+        return (reply, .None)
+    }
+    let .Ok(file) = try std.sys.Fs.open(reply.stream_path, .ReadNonBlockNoFollow) else {
+        return (dav.Response { status: 500 }, .None)
+    }
+    let .Ok(info) = try std.sys.Fs.stat_fd(file) else {
+        std.sys.Fs.close_quiet(move file)
+        return (dav.Response { status: 500 }, .None)
+    }
+    if !(info.kind is .File) || reply.stream_offset > info.len || reply.stream_length > info.len - reply.stream_offset {
+        std.sys.Fs.close_quiet(move file)
+        return (dav.Response { status: 500 }, .None)
+    }
+    (reply, .Some(move file))
+}
+
+priv fn stream(mut conn: Connection, file: std.os.Fd, offset: u64, size: u64, stop: std.tasks.CancelToken)
+    needs { std.sys.Poll, std.sys.Net, std.sys.Fs, std.tasks.Tasks } fails { std.sys.IoError } {
+    let buf = std.bytes.Bytes.with_capacity(BUFFER)
+    let sent: u64 = 0
+    while sent < size {
+        buf.clear()
+        check_stop(stop)?
+        let n = std.sys.Fs.read_at(file, offset + sent, std.num.min(size - sent, BUFFER), mut buf)?
+        if n == 0 { fail std.sys.IoError { kind: .Invalid, path: "" } }
+        write_bytes(mut conn, buf)?
+        sent += n
+    }
+}
+
+priv fn exchange(mut conn: Connection, mut buf: std.bytes.Bytes, app: std.sync.Mutex<dav.app.State>, last: bool, stop: std.tasks.CancelToken, mut target: ReplyTo)
+    -> bool needs { std.sys.Poll, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks }
+    fails { std.sys.IoError, dav.protocol.Rejected } {
+    let head = read(mut conn, mut buf, stop)?
+    let close = head.close || last
+    target = if head.request.method == "OPTIONS" { .Options }
+        else if head.request.method == "HEAD" { .Head } else { .Other }
+    let is_put = head.request.method == "PUT"
+    let (denial, root) = app.with { mut state =>
+        (dav.app.authorize(mut state, mut head.request), state.files.root.clone())
+    }
+    if denial is .Some(refusal) {
+        send(mut conn, refusal, true, target, app)?
+        return true
+    }
+    let path = if is_put && !root.is_empty() && (head.chunked || head.length > 1048576) {
+        let .Ok(file) = try dav.storage.stage(root) else { fail dav.protocol.Rejected { status: 507 } }
+        file
+    } else { "" }
+    // Finish stage cleanup before any final response, including a rejected PUT.
+    let prepared: (dav.Response, Option<std.os.Fd>) = {
+        defer { if !path.is_empty() { std.sys.Fs.remove(path) ?? () } }
+        head.request.staged = path.clone()
+        head.request.body = body_of(mut conn, mut buf, head, stop)?
+        check_stop(stop)?
+        if (try dav.protocol.prepare_body(mut head.request)) is .Err(dav.protocol.Rejected { status }) {
+            let headers = if status == 415 && dav.protocol.unsupported_coding(head.request) {
+                "Accept-Encoding: identity\r\n"
+            } else { "" }
+            (dav.Response { status, headers }, .None)
+        } else {
+            app.with { mut state => prepare(mut state, head.request) }
+        }
+    }
+    let (reply, source) = move prepared
+    defer { if move source is .Some(file) { std.sys.Fs.close_quiet(move file) } }
+    send(mut conn, reply, close, target, app)?
+    if source is .Some(file) { stream(mut conn, file, reply.stream_offset, reply.stream_length, stop)? }
+    close
+}

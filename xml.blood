@@ -1,0 +1,363 @@
+namespace dav.properties
+
+// Blood's first-party scanner validates XML tokens. DAV also needs matching
+// elements, a single root and namespace bindings scoped to each element.
+priv const XML_URI: str = "http://www.w3.org/XML/1998/namespace"
+
+priv const XMLNS_URI: str = "http://www.w3.org/2000/xmlns/"
+
+priv struct Name {
+    ns: str,
+    local: str,
+}
+
+priv struct Node {
+    name: Name,
+    qualified: str,
+    bindings: Map<str, str>,
+    children: Vec<u64> = [],
+    // Direct character data only. Child XML remains in the original bytes.
+    text: str = "",
+    opening: str,
+    language: Option<str>,
+    content_start: u64,
+    end: u64,
+}
+
+priv fn escaped(s: str) -> str {
+    let bytes = std.bytes.Bytes.new()
+    xml.escape_text(mut bytes, s)
+    bytes.to_str() ?? ""
+}
+
+priv fn attribute(s: str) -> str {
+    let bytes = std.bytes.Bytes.new()
+    xml.escape_attr(mut bytes, s)
+    bytes.to_str() ?? ""
+}
+
+priv fn dav_name(local: str) -> Name {
+    Name { ns: "DAV:", local: local.clone() }
+}
+
+priv fn named(node: Node, local: str) -> bool {
+    node.name.ns == "DAV:" && node.name.local == local
+}
+
+// RFC 4918 section 17. Match only direct children allowed in this command.
+// Ignoring an extension also skips its subtree. Property values remain intact.
+priv fn one_dav_child(nodes: [Node], parent: u64, expected: [str]) -> Option<u64> {
+    let selected: Option<u64> = .None
+    for i in nodes[parent].children {
+        for local in expected {
+            if !named(nodes[i], local) { continue }
+            if selected.is_some() { return .None }
+            selected = .Some(i)
+            break
+        }
+    }
+    selected
+}
+
+// Reject unresolved entity references. The scanner never loads a DTD.
+priv fn valid_references(raw: [u8]) -> bool {
+    let at: u64 = 0
+    while at < raw.len {
+        let amp = std.bytes.find_byte(raw, at, raw.len, '&')
+        if amp == raw.len { break }
+        let end = std.bytes.find_byte(raw, amp, raw.len, ';')
+        if end == raw.len { return false }
+        let part = raw[amp..end + 1]
+        if xml.decode(part).len() == part.len { return false }
+        at = end + 1
+    }
+    true
+}
+
+priv fn xml_space(s: str, mut i: u64) {
+    while i < s.len() {
+        let c = s.byte(i)
+        if c != 32 && c != 9 && c != 10 && c != 13 { break }
+        i += 1
+    }
+}
+
+// The scanner exposes the XML declaration as a PI. XML 1.0 §§2.8, 2.9
+// and 4.3.3 define its three ordered, case-sensitive pseudo-attributes.
+// Reuse this grammar for encoding detection before normalizing the body.
+pub fn xml_declaration(raw: [u8]) -> Option<str> {
+    let .Ok(s) = try std.text.from_utf8_slice(raw) else { return .None }
+    let i: u64 = 0
+    let version = false
+    let charset = ""
+    let standalone = false
+    while i < s.len() {
+        let before = i
+        xml_space(s, mut i)
+        if i == before { return .None }
+        if i == s.len() { break }
+        let start = i
+        while i < s.len() && s.byte(i) >= 'a' && s.byte(i) <= 'z' { i += 1 }
+        let key = s[start..i]
+        xml_space(s, mut i)
+        if i == s.len() || s.byte(i) != '=' { return .None }
+        i += 1
+        xml_space(s, mut i)
+        if i == s.len() || (s.byte(i) != 34 && s.byte(i) != 39) { return .None }
+        let .Ok(end) = try s.find_from(s[i..i+1], i+1) else { return .None }
+        let value = s[i+1..end]
+        if value.is_empty() || standalone { return .None }
+        if !version {
+            if key != "version" || !value.starts_with("1.") || value.len() < 3 { return .None }
+            for c in value[2..].chars() {
+                if c < '0' || c > '9' { return .None }
+            }
+            version = true
+        } else if key == "encoding" && charset.is_empty() {
+            let first = true
+            for c in value.chars() {
+                let letter = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')
+                let other = (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-'
+                if !letter && (first || !other) { return .None }
+                first = false
+            }
+            charset = value.lower()
+        } else if key == "standalone" && (value == "yes" || value == "no") {
+            standalone = true
+        } else { return .None }
+        i = end + 1
+    }
+    if !version { return .None }
+    .Some(charset)
+}
+
+// The scanner checks the entire XML Name. After a colon the local part
+// must start a new NCName. Exclude the continuation-only characters from
+// XML 1.0 §2.3 and reject a second colon (Namespaces in XML §4).
+priv fn valid_local(local: str) -> bool {
+    if local.contains(":") { return false }
+    for c in local.chars() {
+        return !(c == '-' || c == '.' || (c >= '0' && c <= '9') || c == 0xb7 ||
+                 (c >= 0x300 && c <= 0x36f) || (c >= 0x203f && c <= 0x2040))
+    }
+    false
+}
+
+// XML 1.0 §§2.11 and 3.3.3. Normalize literal whitespace before resolving
+// character references so that a literal tab and &#9; remain distinct.
+priv fn attribute_value(raw: [u8]) -> str {
+    for c in raw {
+        if c == 9 || c == 10 || c == 13 {
+            let s = std.text.from_utf8_slice(raw) ?? ""
+            return xml.decode(s.replace("\r\n", " ").replace("\r", " ").replace("\n", " ").replace("\t", " "))
+        }
+    }
+    xml.decode(raw)
+}
+
+priv fn read_node(tok: xml.Token, raw: [u8], move bindings: Map<str, str>, inherited_lang: Option<str>) -> Option<Node> {
+    let attrs = tok.attrs(raw)
+    loop {
+        let .Some(a) = attrs.next(raw) else { break }
+        if !valid_references(a.raw_value(raw)) { return .None }
+        let key = std.text.from_utf8_slice(a.qualified(raw)) ?? ""
+        if key == "xmlns" {
+            let value = attribute_value(a.raw_value(raw))
+            if value == XML_URI || value == XMLNS_URI { return .None }
+            bindings.insert("", value)
+        } else if key.starts_with("xmlns:") {
+            let prefix = key[6..]
+            let value = attribute_value(a.raw_value(raw))
+            if !valid_local(prefix) || value.is_empty() ||
+                prefix == "xmlns" || value == XMLNS_URI || (prefix == "xml") != (value == XML_URI) {
+                return .None
+            }
+            bindings.insert(prefix.clone(), value)
+        }
+    }
+    if bindings.len() > 64 { return .None }
+    let language = inherited_lang.clone()
+    let ordinary = ""
+    let seen = Vec.new<Name>()
+    let verify = tok.attrs(raw)
+    loop {
+        let .Some(a) = verify.next(raw) else { break }
+        let prefix = std.text.from_utf8_slice(a.prefix(raw)) ?? ""
+        let full = std.text.from_utf8_slice(a.qualified(raw)) ?? ""
+        if full == "xmlns" || prefix == "xmlns" { continue }
+        let local = std.text.from_utf8_slice(a.local(raw)) ?? ""
+        if full.starts_with(":") || prefix.contains(":") || !valid_local(local) { return .None }
+        // Default namespaces never apply to attributes. Distinct prefixes may
+        // still bind the same expanded attribute name (Namespaces in XML §6.3).
+        if !prefix.is_empty() {
+            let ns = if prefix == "xml" { XML_URI } else { bindings.lookup(prefix) ?? "" }
+            if ns.is_empty() { return .None }
+            let name = Name { ns, local }
+            for previous in seen { if equal(previous, name) { return .None } }
+            seen.push(name)
+        }
+        let value = attribute_value(a.raw_value(raw))
+        if full == "xml:lang" { language = .Some(value) }
+        else { ordinary.push(" ${full}=\"${attribute(value)}\"") }
+    }
+    let qualified = std.text.from_utf8_slice(tok.qualified(raw)) ?? ""
+    let local = std.text.from_utf8_slice(tok.local(raw)) ?? ""
+    let prefix = std.text.from_utf8_slice(tok.prefix(raw)) ?? ""
+    if qualified.starts_with(":") || prefix.contains(":") || !valid_local(local) { return .None }
+    let ns = if prefix == "xml" { XML_URI } else { bindings.lookup(prefix) ?? "" }
+    if !prefix.is_empty() && ns.is_empty() { return .None }
+    // An explicit xml:lang="" clears an inherited language (RFC 4918 §4.3).
+    if language is .Some(lang) { ordinary.push(" xml:lang=\"${attribute(lang)}\"") }
+    let opening = "<${qualified}${ordinary}"
+    if tok.kind is .EmptyTag { opening.push("/") }
+    .Some(Node { name: Name { ns, local }, qualified, bindings,
+                 opening, language, content_start: tok.end, end: tok.end })
+}
+
+priv fn parse(body: [u8]) -> Option<Vec<Node>> {
+    if body.len == 0 || body.len > 1_048_576 { return .None }
+    let scanner = xml.Scanner.with_options(xml.Options { max_attributes: 128 })
+    scanner.push(body)
+    scanner.finish()
+    let stack = Vec.new<u64>()
+    let nodes = Vec.new<Node>()
+    loop {
+        let step = scanner.next() ?? xml.Step.NeedMore
+        if step is .Eof { break }
+        let .Token { token } = step else { return .None }
+        if token.kind is .Declaration { return .None }
+        if token.kind is .Pi {
+            let target = std.text.from_utf8_slice(token.qualified(body)) ?? ""
+            // Namespace-conformant processing instruction targets are NCNames.
+            if target.contains(":") { return .None }
+            if target.eq_ignore_ascii_case("xml") {
+                if token.start != 0 || target != "xml" || xml_declaration(token.content(body)).is_none() { return .None }
+            }
+            continue
+        }
+        if token.kind is .Text | .Cdata {
+            let raw = token.content(body)
+            if token.kind is .Text && !valid_references(raw) { return .None }
+            if stack.is_empty() {
+                if token.kind is .Cdata || !(std.text.from_utf8_slice(raw) ?? "").trim().is_empty() { return .None }
+            } else {
+                let text = if token.kind is .Cdata { std.text.from_utf8_slice(raw) ?? "" } else { xml.decode(raw) }
+                nodes[stack[stack.len()-1]].text.push(text)
+            }
+        } else if token.kind is .StartTag | .EmptyTag {
+            if nodes.len() >= 1024 || stack.len() >= 64 { return .None }
+            let index = nodes.len()
+            let language: Option<str> = .None
+            let bindings = Map.new<str, str>()
+            if !stack.is_empty() {
+                let parent = stack[stack.len() - 1]
+                bindings = nodes[parent].bindings.clone()
+                language = nodes[parent].language.clone()
+                nodes[parent].children.push(index)
+            } else if index != 0 { return .None }
+            let .Some(node) = read_node(token, body, move bindings, language) else { return .None }
+            nodes.push(node)
+            if token.kind is .StartTag { stack.push(index) }
+        } else if token.kind is .EndTag {
+            if stack.is_empty() { return .None }
+            let index = stack.pop() ?? 0
+            let closed = std.text.from_utf8_slice(token.qualified(body)) ?? ""
+            if nodes[index].qualified != closed { return .None }
+            nodes[index].end = token.end
+        }
+    }
+    if !stack.is_empty() || nodes.is_empty() { return .None }
+    .Some(nodes)
+}
+
+// Only these methods interpret a nonempty request body as a DAV XML
+// document. PUT data stays opaque even when its media type is XML.
+pub fn malformed_request_xml(req: dav.Request) -> bool {
+    if req.body.is_empty() { return false }
+    if req.method != "PROPFIND" && req.method != "PROPPATCH" && req.method != "LOCK" { return false }
+    parse(req.body).is_none()
+}
+
+// A stored property may use namespaces inherited from propertyupdate or prop.
+// Materialize in-scope bindings on its root so it can be emitted independently.
+priv fn standalone(node: Node, raw: [u8]) -> str {
+    let empty = node.opening.ends_with("/")
+    let value = if empty { node.opening[..node.opening.len() - 1].clone() } else { node.opening.clone() }
+    for key in node.bindings.keys_view() {
+        let ns = attribute(node.bindings.lookup(key) ?? "")
+        if key.is_empty() {
+            value.push(" xmlns=\"${ns}\"")
+        } else {
+            value.push(" xmlns:${key}=\"${ns}\"")
+        }
+    }
+    if empty { value.push("/>") } else {
+        value.push(">")
+        value.push(std.text.from_utf8_slice(raw[node.content_start..node.end]) ?? "")
+    }
+    value
+}
+
+pub fn lock_info(body: [u8]) -> Option<bool> {
+    let .Some(nodes) = parse(body) else { return .None }
+    if !named(nodes[0], "lockinfo") { return .None }
+    let .Some(scope) = one_dav_child(nodes, 0, ["lockscope"]) else { return .None }
+    let .Some(kind) = one_dav_child(nodes, 0, ["locktype"]) else { return .None }
+    let .Some(choice) = one_dav_child(nodes, scope, ["shared", "exclusive"]) else { return .None }
+    let .Some(write) = one_dav_child(nodes, kind, ["write"]) else { return .None }
+    // RFC 4918 §§14.11, 14.17 and 17. Only the optional owner permits
+    // mixed content. Extension subtrees are outside this command grammar.
+    for i in [0u64, scope, kind, choice, write] {
+        if !nodes[i].text.trim().is_empty() { return .None }
+    }
+    let owner = false
+    for i in nodes[0].children {
+        if !named(nodes[i], "owner") { continue }
+        if owner { return .None }
+        owner = true
+    }
+    .Some(named(nodes[choice], "shared"))
+}
+
+pub fn lock_owner(body: [u8]) -> str {
+    let .Some(nodes) = parse(body) else { return "" }
+    for i in nodes[0].children {
+        if named(nodes[i], "owner") { return standalone(nodes[i], body) }
+    }
+    ""
+}
+
+test "accept lock requests with default and scoped namespaces" {
+    let lock = "<lockinfo xmlns='DAV:'><lockscope><shared/></lockscope><locktype><write/></locktype><owner><href>http://local/</href></owner></lockinfo>"
+    assert lock_info(lock) is .Some(shared) && shared
+    assert lock_owner(lock) == "<owner xmlns=\"DAV:\"><href>http://local/</href></owner>"
+    assert lock_info("<D:lockinfo xmlns:D='other'><D:lockscope/></D:lockinfo>").is_none()
+}
+
+test "reject unresolved names, entities, DTD and mismatched elements" {
+    assert parse("<one/><two/>").is_none()
+    assert parse("<A:prop/>").is_none()
+    assert parse("<root><child></root>").is_none()
+    assert parse("<!DOCTYPE x><x/>").is_none()
+    assert parse("<x>&no;</x>").is_none()
+    assert parse("<x>&amp;&#123;</x>").is_some()
+}
+
+test "LOCK ignores unexpected siblings and their complete subtrees" {
+    let lock = "<lockinfo xmlns='DAV:' xmlns:x='urn:extension'>"
+    lock.push("<lockscope><x:exclusive><exclusive/></x:exclusive><shared/><write/></lockscope>")
+    lock.push("<locktype><x:write/><write/><x:extra><write/></x:extra></locktype>")
+    lock.push("<owner><x:label>editor</x:label></owner></lockinfo>")
+    assert lock_info(lock) is .Some(shared) && shared
+    assert lock_owner(lock).contains("<x:label>editor</x:label>")
+}
+
+test "LOCK rejects missing and duplicate recognized scope or type children" {
+    for parts in ["<lockscope><shared/><x:hint/><exclusive/></lockscope><locktype><write/></locktype>",
+                  "<lockscope><x:hint><shared/></x:hint></lockscope><locktype><write/></locktype>",
+                  "<lockscope><exclusive/></lockscope><locktype><write/><x:hint/><write/></locktype>",
+                  "<lockscope><exclusive/></lockscope><locktype><x:write/></locktype>"] {
+        let lock = "<lockinfo xmlns='DAV:' xmlns:x='urn:extension'>${parts}</lockinfo>"
+        assert lock_info(lock).is_none()
+    }
+}

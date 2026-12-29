@@ -1,0 +1,347 @@
+namespace dav.app
+
+pub struct State {
+    pub files: dav.storage.Store,
+    pub read_only: bool,
+    auth: dav.auth.Config,
+    advertise_classes: bool,
+    blocked: bool = false,
+    props: dav.properties.Store,
+    locks: dav.locks.Book = dav.locks.Book {},
+}
+
+pub fn init(root: str, read_only: bool, secure: bool) -> State needs { std.sys.Fs, std.sys.Clock, std.sys.Env } fails { std.sys.IoError } {
+    let auth = dav.auth.config(secure)?
+    let files = dav.storage.open(root)?
+    let props = dav.properties.load(files.root)?
+    let advertise_classes = (std.sys.Env.var("BLOOD_DAV_EXPERIMENTAL_CLASSES") ?? "1") != "0"
+    State { files, read_only, auth, props, advertise_classes }
+}
+
+priv fn status(code: u16) -> dav.Response {
+    dav.Response { status: code }
+}
+
+// Authorize once, before Expect: 100-continue and before any PUT staging.
+pub fn authorize(mut state: State, mut r: dav.Request) -> Option<dav.Response>
+    needs { std.sys.Clock, std.sys.Random } {
+    if dav.auth.authorize(mut state.auth, mut r) is .Some(refusal) { return .Some(move refusal) }
+    // Digest authenticates the exact request target before absolute-form
+    // routing selects the effective origin (RFC 9112 section 3.2.2).
+    if !dav.paths.route(mut r) { return .Some(status(400)) }
+    if state.blocked { return .Some(status(503)) }
+    if state.read_only && r.method == "PUT" { return .Some(status(403)) }
+    .None
+}
+
+// Keep OPTIONS and all 405 responses consistent. Asterisk-form OPTIONS
+// covers the entire server. Resource methods depend on kind and existence.
+priv fn methods(state: State, path: str, existing: Option<dav.Entry>) -> str {
+    let all = path == "*"
+    let base = "Allow: OPTIONS"
+    if all || (existing is .Some(item) && !item.dir) { base.push(", GET, HEAD") }
+    if all || existing.is_some() { base.push(", PROPFIND") }
+    if !state.read_only {
+        if all || existing.is_none() || (existing is .Some(item) && !item.dir) { base.push(", PUT") }
+        if all || existing.is_none() { base.push(", MKCOL") }
+        if all || (existing.is_some() && path != "/") { base.push(", COPY, MOVE, DELETE") }
+        if all || existing.is_some() { base.push(", PROPPATCH") }
+        base.push(", LOCK")
+        if all || existing.is_some() { base.push(", UNLOCK") }
+    }
+    base.push("\r\n")
+    base
+}
+
+priv fn options(mut state: State, path: str, existing: Option<dav.Entry>, r: dav.Request) -> dav.Response
+    needs { std.sys.Fs, std.sys.Clock } {
+    // HTTP's representation validators are ignored for OPTIONS (§13.2.1).
+    // The independent DAV If field still applies (RFC 4918 §10.4.3).
+    if r.headers.contains("if") {
+        dav.locks.prune(mut state.locks, std.sys.Clock.now())
+        let tokens = Vec.new<str>()
+        let code = dav.locks.evaluate(state.locks, mut state.files, path, r, mut tokens)
+        if code != 0 { return status(code) }
+    }
+    dav.Response { status: 200, headers: methods(state, path, existing) }
+}
+
+// Include class discovery on all final OPTIONS responses, even 401 and 415.
+pub fn class_header(state: State) -> str {
+    if state.advertise_classes && !state.read_only { "DAV: 1, 2, 3\r\n" } else { "" }
+}
+
+priv fn disallowed(state: State, path: str, existing: Option<dav.Entry>) -> dav.Response {
+    dav.Response { status: 405, headers: methods(state, path, existing) }
+}
+
+priv fn validators(item: dav.Entry) -> str {
+    let out = "Last-Modified: ${dav.dates.format(item.modified)}\r\n"
+    if !item.etag.is_empty() { out.push("ETag: ${item.etag}\r\n") }
+    out
+}
+
+priv fn download(files: dav.storage.Store, props: dav.properties.Store, item: dav.Entry, r: dav.Request) -> dav.Response needs { std.sys.Fs } {
+    let headers = validators(item)
+    headers.push(dav.properties.representation_headers(props, item.path))
+    headers.push("Accept-Ranges: bytes\r\n")
+    let first: u64 = 0
+    let limit = item.size
+    let code: u16 = 200
+    if r.method == "GET" && dav.conditions.range_allowed(r, item) && r.headers.get_view("range") is .Some(value) {
+        match dav.conditions.range(value, item.size) {
+            .Full => (),
+            .Unsatisfied => return dav.Response { status: 416, headers: "Content-Range: bytes */${item.size}\r\n" },
+            .Part { start, end } => {
+                first = start
+                limit = end
+                code = 206
+                headers.push("Content-Range: bytes ${first}-${limit-1}/${item.size}\r\n")
+            },
+        }
+    }
+    if r.method == "HEAD" {
+        headers.push("Content-Length: ${item.size}\r\n")
+        return dav.Response { status: code, headers }
+    }
+    if !files.root.is_empty() {
+        let path = dav.storage.stream_path(files, item.path)
+        if path.is_empty() { return status(500) }
+        return dav.Response {
+            status: code, headers, stream_path: path,
+            stream_offset: first, stream_length: limit - first,
+        }
+    }
+    let .Ok(bytes) = try dav.storage.read(files, item.path) else { return status(500) }
+    if bytes.len() != item.size { return status(409) }
+    if code == 206 { return dav.Response { status: code, headers, body: bytes.slice(first, limit) } }
+    dav.Response { status: code, headers, body: bytes }
+}
+
+priv fn discover(state: State, item: dav.Entry, r: dav.Request, now: u64) -> dav.Response needs { std.sys.Fs } {
+    let depth = (r.headers.get("depth") ?? "infinity").lower()
+    let entries = Vec.new<dav.Entry>()
+    entries.push(item.clone())
+    let i: u64 = 0
+    while i < entries.len() && depth != "0" {
+        if entries[i].dir {
+            match try dav.storage.list(state.files, entries[i].path) {
+                .Ok(children) => {
+                    for child in move children {
+                        if entries.len() >= 50000 { return status(507) }
+                        entries.push(child)
+                    }
+                },
+                .Err(err) => {
+                    let code = dav.storage.status(err)
+                    if i == 0 { return status(code) }
+                    entries[i].listing_error = code
+                },
+            }
+        }
+        if depth == "1" { break }
+        i += 1
+    }
+    let index: u64 = 0
+    while index < entries.len() {
+        let xml = dav.locks.discover(state.locks, entries[index].path, now)
+        entries[index].lock_xml = xml
+        entries[index].lockable = !state.read_only
+        index += 1
+    }
+    dav.properties.find(state.props, entries, r.body)
+}
+
+priv struct Relocation { dst: str, shallow: bool, overwrite: bool }
+
+// Resolve and validate the destination exactly once, before validators.
+// No mutation takes place until both ends have passed their checks.
+priv fn plan_relocation(mut state: State, path: str, dir: bool, r: dav.Request)
+    -> Relocation needs { std.sys.Fs } fails { dav.protocol.Rejected } {
+    let .Some(dest) = r.headers.get_view("destination") else { fail dav.protocol.Rejected { status: 400 } }
+    let host = r.headers.get("host") ?? ""
+    let raw = match dav.paths.destination(dest, host, r.secure) {
+        .Here { path: name } => name,
+        .Invalid => fail dav.protocol.Rejected { status: 400 },
+        .Foreign => fail dav.protocol.Rejected { status: 502 },
+    }
+    let .Some(dst) = dav.storage.canonical(mut state.files, raw) else { fail dav.protocol.Rejected { status: 403 } }
+    if dav.paths.within(dst, path) || dav.paths.within(path, dst) { fail dav.protocol.Rejected { status: 403 } }
+    // Overwrite may replace a whole collection with a file. A trailing
+    // slash cannot create a new non-collection URL.
+    if !dir && dav.paths.trailing(dest) && !dav.storage.mapped(state.files, dst, true) {
+        fail dav.protocol.Rejected { status: 409 }
+    }
+    let depth = if dir { (r.headers.get("depth") ?? "infinity").lower() } else { "infinity" }
+    let is_move = r.method == "MOVE"
+    if depth != "infinity" && (is_move || depth != "0") { fail dav.protocol.Rejected { status: 400 } }
+    let overwrite = (r.headers.get("overwrite") ?? "T").upper()
+    if overwrite != "T" && overwrite != "F" { fail dav.protocol.Rejected { status: 400 } }
+    if !dav.storage.mapped(state.files, std.path.parent(dst) ?? "/", true) {
+        fail dav.protocol.Rejected { status: 409 }
+    }
+    Relocation { dst, shallow: depth == "0", overwrite: overwrite == "T" }
+}
+
+priv fn relocate(mut state: State, path: str, dir: bool, target: Relocation, r: dav.Request, submitted: Vec<str>)
+    -> dav.Response needs { std.sys.Fs, std.sys.Clock } {
+    let dst = target.dst
+    let is_move = r.method == "MOVE"
+    if !target.overwrite && dav.storage.mapped(state.files, dst, false) { return status(412) }
+    if dav.locks.blocker(state.locks, state.files, dst, submitted, r.principal, true, true) is .Some(member) {
+        return dav.locks.denied(member, true)
+    }
+    if dir && !target.shallow && dav.storage.check_members(state.files, path, r) is .Some(failure) {
+        return dav.tree_response(failure.code, failure.member, "")
+    }
+    let pending = state.props.clone()
+    dav.properties.copy(mut pending, path, dst, is_move, target.shallow)
+    if !dav.properties.prepare(state.props, pending, state.files.root) { return status(507) }
+    let outcome = dav.storage.copy(mut state.files, path, dst, is_move, target.overwrite, target.shallow)
+    let code = outcome.code
+    if outcome.uncertain || !dav.properties.finish(state.files.root, code < 300) {
+        state.blocked = true
+        return status(507)
+    }
+    if code < 300 {
+        if is_move { dav.locks.discard(mut state.locks, path) }
+        if code == 204 { dav.locks.discard(mut state.locks, dst) }
+        state.props = pending
+    }
+    if code == 201 {
+        let location = if dir { dav.paths.collection(dst) } else { dst.clone() }
+        return dav.Response { status: code, headers: "Location: ${dav.paths.encode(location)}\r\n" }
+    }
+    dav.tree_response(code, outcome.member, "")
+}
+
+/// The transport holds the state mutex through validation and commit. It reads
+/// the request before taking the mutex and writes the response after releasing it.
+pub fn handle(mut state: State, request: dav.Request) -> dav.Response needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    if dav.auth.required(state.auth) && request.principal.is_empty() { return status(403) }
+    if state.blocked { return status(503) }
+    let method = request.method
+    if method == "OPTIONS" && request.target == "*" { return options(mut state, "*", .None, request) }
+    let .Some(raw) = dav.paths.decode(request.target) else { return status(400) }
+    let .Some(path) = dav.storage.canonical(mut state.files, raw) else { return status(403) }
+    let existing = dav.storage.stat(state.files, path)
+    let dir = existing is .Some(item) && item.dir
+    let trailing = dav.paths.trailing(request.target)
+    if trailing && !dir {
+        if method == "PUT" || method == "LOCK" { return status(400) }
+        if existing.is_some() { return status(404) }
+    }
+    let reply = dispatch(mut state, request, path, existing)
+    let collection = dir || (method == "MKCOL" && reply.status == 201)
+    if reply.status < 400 && ((collection && !trailing) || raw != path) {
+        let location = if collection { dav.paths.collection(path) } else { path.clone() }
+        reply.headers.push("Content-Location: ${dav.paths.encode(location)}\r\n")
+    }
+    reply
+}
+
+priv fn dispatch(mut state: State, request: dav.Request, path: str, existing: Option<dav.Entry>)
+    -> dav.Response needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    let method = request.method
+    if method == "OPTIONS" { return options(mut state, path, existing, request) }
+    let read = method == "GET" || method == "HEAD"
+    if state.read_only && !read && method != "PROPFIND" { return status(403) }
+    // RFC 9110 section 13.2.1 gives ordinary method errors precedence
+    // over preconditions. A conditional GET cannot turn a 405 into a 304.
+    if (read && existing is .Some(item) && item.dir) || (method == "MKCOL" && existing.is_some()) {
+        return disallowed(state, path, existing)
+    }
+    if !read && method != "PUT" && method != "MKCOL" && method != "DELETE" &&
+        method != "COPY" && method != "MOVE" && method != "PROPFIND" &&
+        method != "PROPPATCH" && method != "LOCK" && method != "UNLOCK" {
+        return status(501)
+    }
+    if existing.is_none() && (read || method == "PROPFIND" || method == "PROPPATCH" ||
+        method == "MOVE" || method == "COPY" || method == "DELETE") { return status(404) }
+    if method == "DELETE" && path == "/" { return status(403) }
+    let dir = existing is .Some(item) && item.dir
+    if method == "PROPFIND" || (method == "DELETE" && dir) ||
+        (method == "LOCK" && !request.body.is_empty()) {
+        let depth = (request.headers.get("depth") ?? "infinity").lower()
+        if depth != "infinity" && !(depth == "0" && method != "DELETE") &&
+            !(depth == "1" && method == "PROPFIND") { return status(400) }
+    }
+    if method == "PUT" {
+        if dir { return disallowed(state, path, existing) }
+        if !dav.properties.valid_put_headers(request) { return status(400) }
+    }
+    if existing.is_none() && (method == "PUT" || method == "MKCOL" ||
+        (method == "LOCK" && !request.body.is_empty())) &&
+        !dav.storage.mapped(state.files, std.path.parent(path) ?? "/", true) {
+        return status(409)
+    }
+    let transfer: Option<Relocation> = .None
+    if method == "COPY" || method == "MOVE" {
+        match try plan_relocation(mut state, path, dir, request) {
+            .Ok(plan) => transfer = .Some(move plan),
+            .Err(e) => return status(e.status),
+        }
+    }
+    let now = std.sys.Clock.now()
+    dav.locks.prune(mut state.locks, now)
+    let submitted = Vec.new<str>()
+    let check = dav.locks.evaluate(state.locks, mut state.files, path, request, mut submitted)
+    if check == 412 && method == "LOCK" && request.body.is_empty() {
+        return dav.locks.failed_refresh(state.locks, path, existing.is_some(), submitted)
+    }
+    if check != 0 { return status(check) }
+    if existing is .Some(item) {
+        let result = dav.conditions.check(request, true, item.etag, item.modified)
+        if result != 0 { return dav.Response { status: result, headers: validators(item) } }
+        if read { return download(state.files, state.props, item, request) }
+        if method == "PROPFIND" { return discover(state, item, request, now) }
+    } else {
+        let result = dav.conditions.check(request, false, "", 0)
+        if result != 0 { return status(result) }
+    }
+    if method == "LOCK" {
+        return dav.locks.acquire(mut state.locks, mut state.files, request, path, now, submitted)
+    }
+    if method == "UNLOCK" { return dav.locks.unlock(mut state.locks, path, request, existing.is_some()) }
+    let tree = method == "DELETE" || method == "MOVE"
+    if method != "COPY" && dav.locks.blocker(state.locks, state.files, path, submitted, request.principal, tree || existing.is_none(), tree) is .Some(member) {
+        return dav.locks.denied(member, method == "MOVE")
+    }
+    if method == "PROPPATCH" && existing is .Some(entry) {
+        return dav.properties.patch_saved(mut state.props, entry, request.body, state.files.root)
+    }
+    if method == "PUT" {
+        let result = dav.properties.put(mut state.files, mut state.props, path, request, mut state.blocked)
+        if result < 300 && dav.storage.stat(state.files, path) is .Some(new_file) {
+            return dav.Response { status: result, headers: validators(new_file) }
+        }
+        return status(result)
+    }
+    if method == "MKCOL" {
+        if !request.body.is_empty() { return status(415) }
+        return status(dav.storage.mkdir(mut state.files, path))
+    }
+    if method == "DELETE" {
+        if existing is .Some(dir) && dir.dir && dav.storage.check_members(state.files, path, request) is .Some(failure) {
+            return dav.tree_response(failure.code, failure.member, "")
+        }
+        let pending = state.props.clone()
+        dav.properties.remove(mut pending, path)
+        if !dav.properties.prepare(state.props, pending, state.files.root) { return status(507) }
+        let outcome = dav.storage.remove(mut state.files, path)
+        let code = outcome.code
+        if !dav.properties.finish(state.files.root, code < 300) {
+            state.blocked = true
+            return status(507)
+        }
+        if code < 300 {
+            dav.locks.discard(mut state.locks, path)
+            state.props = pending
+        }
+        return dav.tree_response(code, outcome.member, "")
+    }
+    if transfer is .Some(target) {
+        return relocate(mut state, path, dir, target, request, submitted)
+    }
+    disallowed(state, path, existing)
+}

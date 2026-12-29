@@ -1,0 +1,176 @@
+namespace dav.properties
+
+// GET, HEAD and PROPFIND share the same validated representation fields.
+// New PUTs without metadata need no sidecar. An overwrite without a field
+// leaves its old value intact (RFC 4918 sections 9.7.1 and 15.3–15.5).
+priv const DEFAULT_TYPE: str = "application/octet-stream"
+
+priv fn representation(name: Name) -> bool {
+    name.ns == "DAV:" && (name.local == "getcontenttype" || name.local == "getcontentlanguage")
+}
+
+priv fn mutable_property(name: Name) -> bool {
+    name.ns != "DAV:" || name.local == "displayname" || representation(name)
+}
+
+priv fn alpha(c: u8) -> bool {
+    (c >= 65 && c <= 90) || (c >= 97 && c <= 122)
+}
+
+priv fn digit(c: u8) -> bool {
+    c >= 48 && c <= 57
+}
+
+// Check the language-tag shape, including comma-separated Content-Language
+// lists. No language registry or content negotiation is needed for storage.
+priv fn language_tags(value: str) -> bool {
+    for label in value.split(",") {
+        let first = true
+        for part in label.trim().split("-") {
+            if part.is_empty() || part.len() > 8 { return false }
+            for i in 0u64..part.len() {
+                let b = part.byte(i)
+                if !alpha(b) && (first || !digit(b)) { return false }
+            }
+            first = false
+        }
+    }
+    true
+}
+
+priv fn token_end(s: str, from: u64) -> u64 {
+    let i = from
+    while i < s.len() {
+        let c = s.byte(i)
+        if !(alpha(c) || digit(c) || c == 33 || (c >= 35 && c <= 39) || c == 42 || c == 43 ||
+             c == 45 || c == 46 || (c >= 94 && c <= 96) || c == 124 || c == 126) { break }
+        i += 1
+    }
+    i
+}
+
+// RFC 9110 §§5.6.4, 5.6.6 and 8.3.1. Validate the media type once and
+// collect charset parameters for DAV XML. Semicolons inside quoted values
+// are data, and a quoted pair contributes just its second octet.
+pub fn media_charsets(s: str) -> Option<Vec<str>> {
+    let charsets = Vec.new<str>()
+    let i = token_end(s, 0)
+    if i == 0 || i == s.len() || s.byte(i) != 47 { return .None }
+    i += 1
+    let end = token_end(s, i)
+    if i == end { return .None }
+    i = end
+    while i < s.len() {
+        while i < s.len() && (s.byte(i) == 32 || s.byte(i) == 9) { i += 1 }
+        if i == s.len() || s.byte(i) != 59 { return .None }
+        i += 1
+        while i < s.len() && (s.byte(i) == 32 || s.byte(i) == 9) { i += 1 }
+        if i == s.len() || s.byte(i) == 59 { continue }
+        let key_end = token_end(s, i)
+        if key_end == i || key_end + 1 >= s.len() || s.byte(key_end) != 61 { return .None }
+        let charset = s[i..key_end].eq_ignore_ascii_case("charset")
+        i = key_end + 1
+        if s.byte(i) == 34 {
+            i += 1
+            let start = i
+            let value = ""
+            while i < s.len() && s.byte(i) != 34 {
+                if s.byte(i) == 92 {
+                    if charset { value.push(s[start..i]) }
+                    i += 1
+                    start = i
+                }
+                i += 1
+            }
+            if i >= s.len() { return .None }
+            if charset {
+                value.push(s[start..i])
+                charsets.push(value)
+            }
+            i += 1
+        } else {
+            let value_end = token_end(s, i)
+            if i == value_end { return .None }
+            if charset { charsets.push(s[i..value_end].clone()) }
+            i = value_end
+        }
+    }
+    .Some(charsets)
+}
+
+// Validate all three input paths, including metadata read back from disk.
+// Only printable field values may be included in an HTTP response.
+priv fn valid_header(local: str, value: str) -> bool {
+    if value.is_empty() || value.len() > 8192 || value != value.trim() { return false }
+    for c in value.chars() { if c < 32 || c > 126 { return false } }
+    if local == "getcontenttype" { return media_charsets(value).is_some() }
+    local == "getcontentlanguage" && language_tags(value)
+}
+
+priv fn header(s: Store, path: str, local: str) -> str {
+    if s.records.get_view(path) is .Some(props) {
+        for p in props {
+            if p.name.ns == "DAV:" && p.name.local == local { return p.header.clone() }
+        }
+    }
+    if local == "getcontenttype" { DEFAULT_TYPE } else { "" }
+}
+
+pub fn representation_headers(s: Store, path: str) -> str {
+    let media = header(s, path, "getcontenttype")
+    let lang = header(s, path, "getcontentlanguage")
+    let fields = "Content-Type: ${media}\r\n"
+    if !lang.is_empty() { fields.push("Content-Language: ${lang}\r\n") }
+    fields
+}
+
+priv fn without(move props: Vec<Property>, name: Name) -> Vec<Property> {
+    let kept = Vec.new<Property>()
+    for p in move props {
+        if !equal(p.name, name) { kept.push(p) }
+    }
+    kept
+}
+
+priv fn apply_header(mut s: Store, path: str, local: str, value: str) {
+    let name = dav_name(local)
+    let props = without(s.records.remove(path) ?? [], name)
+    if !(local == "getcontenttype" && value == DEFAULT_TYPE) {
+        let xml = "<D:${local} xmlns:D=\"DAV:\">${escaped(value)}</D:${local}>"
+        props.push(Property { name, xml, header: value.clone() })
+    }
+    if !props.is_empty() { s.records.insert(path.clone(), props) }
+}
+
+priv fn write_body(mut files: dav.storage.Store, path: str, r: dav.Request) -> u16 needs { std.sys.Fs, std.sys.Clock } {
+    if r.staged.is_empty() { return dav.storage.put(mut files, path, r.body) }
+    dav.storage.commit(mut files, path, r.staged)
+}
+
+pub fn valid_put_headers(r: dav.Request) -> bool {
+    if r.headers.contains("content-range") { return false }
+    if r.headers.get_view("content-type") is .Some(media) && !valid_header("getcontenttype", media) { return false }
+    if r.headers.get_view("content-language") is .Some(lang) && !valid_header("getcontentlanguage", lang) { return false }
+    true
+}
+
+pub fn put(mut files: dav.storage.Store, mut s: Store, path: str, r: dav.Request, mut blocked: bool) -> u16
+    needs { std.sys.Fs, std.sys.Clock } {
+    let media = r.headers.get("content-type") ?? ""
+    let lang = r.headers.get("content-language") ?? ""
+    let update_type = !media.is_empty() && media != header(s, path, "getcontenttype")
+    let update_lang = !lang.is_empty() && lang != header(s, path, "getcontentlanguage")
+    if !update_type && !update_lang { return write_body(mut files, path, r) }
+
+    let next = s.clone()
+    if update_type { apply_header(mut next, path, "getcontenttype", media) }
+    if update_lang { apply_header(mut next, path, "getcontentlanguage", lang) }
+    if !prepare(s, next, files.root) { return 507 }
+    let code = write_body(mut files, path, r)
+    if !finish(files.root, code < 300) {
+        blocked = true
+        return 507
+    }
+    if code < 300 { s = next }
+    code
+}
