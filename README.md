@@ -1,22 +1,119 @@
 # blood-dav 🩸
 
-**A standalone WebDAV server in pure [Blood](https://github.com/anomalyco/blood) for macOS and Linux.** Serve a folder or start empty in memory. One native binary, no third-party runtime dependencies.
+**A WebDAV server in pure [Blood](https://github.com/anomalyco/blood).** Serve a folder or start empty in memory. One native executable for macOS or Linux, with no third-party runtime dependencies.
 
-In a [42-request CI benchmark](#github-actions-benchmark), blood-dav used **18–25% less server CPU time than Apache** and finished in **73–82% less time than rclone** across two Ubuntu runners.
+**[Download v0.2.0](https://github.com/blood-labs/blood-dav/releases/tag/v0.2.0)** · [Features](#features) · [Compare servers](#webdav-feature-comparison) · [Benchmarks](#github-actions-benchmark) · [Why Blood?](#why-blood-dav) · [Try it](#try-it) · [Tests](#run-the-checks)
 
-[Try it](#try-it) · [Why blood-dav?](#why-blood-dav) · [Compare servers](#webdav-feature-comparison) · [GitHub Actions benchmark](#github-actions-benchmark)
+In the [42-request CI benchmark](#github-actions-benchmark), blood-dav used **20–21% less server CPU time than Apache** and finished in **75–78% less time than rclone** across two Ubuntu runners.
 
 > [!WARNING]
-> **Experimental developer preview.** Use disposable data on an isolated machine. Local processes can read and write anonymously over plain HTTP by default. [TLS 1.3](docs/authentication.md) is experimental and unaudited.
+> **Experimental developer preview.** Use disposable data on an isolated machine. By default, local processes can read and write anonymously over HTTP. [TLS 1.3](docs/authentication.md) is experimental and unaudited.
 
-**v0.1.0** serves only `127.0.0.1` and has no browser CORS support. The **source build** keeps those defaults and adds two options.
+## Features
 
-- **Web apps** can use [CORS for trusted origins](docs/authentication.md#browser-access-with-cors).
-- **Other devices** can connect to [one private IPv4 address](docs/authentication.md#choose-a-listener) with HTTPS and authentication.
+- **File sync.** Stream files, save custom properties and protect edits with strong ETags and shared or exclusive locks. [Resume uploads](docs/partial-uploads.md) by appending to a previously saved file.
+- **Disposable servers.** `--memory --port 0` gives each test worker an empty store and a free port. The server prints its URL.
+- **Browse and debug.** [`--browse`](docs/clients.md#browse-a-folder) adds a read-only HTML file list with download links. [`--log`](docs/request-logging.md) writes the status, method, path and timing to stderr.
+- **Access.** Give each account a [read-only or writable folder](docs/user-roots.md), allow [trusted web origins](docs/authentication.md#browser-access-with-cors) or bind to [one private IPv4 address](docs/authentication.md#choose-a-listener) over authenticated HTTPS.
+
+**Current limits.** Locks expire on restart. The browser page has no upload form. Folder permissions apply to a whole account root. [See the details](docs/comparison.md#blood-dav).
+
+## WebDAV feature comparison
+
+**blood-dav and Apache passed all 19 [disk trials](benchmarks/parity/README.md#what-the-checks-establish).** The comparison reflects the versions and settings tested. We repeated the [blood-dav trials on v0.2.0](benchmarks/parity/m1-v0.2.0.jsonl) with the same results.
+
+### What clients could do
+
+[19 trials per server](docs/comparison.md#measured-behavior) · ✅ Passed · ❌ Failed · 🟡 Mixed results · Off = optional feature disabled
+
+| Feature | 🩸**blood-dav** | [rclone](https://github.com/rclone/rclone) | [nginx](https://github.com/nginx/nginx) | [dufs](https://github.com/sigoden/dufs) | [hacdias/webdav](https://github.com/hacdias/webdav) | [Apache](https://github.com/apache/httpd) | [WsgiDAV](https://github.com/mar10/wsgidav) |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| File transfers | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Folder listings | ✅ | ✅ | ❌ | ✅ | ✅ | ✅ | ✅ |
+| Copy and move | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Byte ranges | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Custom properties | ✅ | ❌ | ❌ | ❌ | ❌ | ✅ | [Off](docs/comparison.md#wsgidav) |
+| Exclusive locks | ✅ | ✅ | ❌ | ❌ | ✅ | ✅ | ✅ |
+| Conflict detection | ✅ | ❌ | ❌ | ✅ | ✅ | ✅ | 🟡 |
+
+**Conflict detection** covers duplicate creates and attempts to overwrite a newer edit with a stale ETag. WsgiDAV blocked duplicate creates but reused its ETag on all five immediate, same-size edits. [Timing matters.](docs/comparison.md#measured-behavior)
+
+### Deployment options
+
+[Documented settings](docs/comparison.md#documented-deployment-options) · ✅ Available · ❌ Unavailable · Helper = external program
+
+| Feature | 🩸**blood-dav** | [rclone](https://github.com/rclone/rclone) | [nginx](https://github.com/nginx/nginx) | [dufs](https://github.com/sigoden/dufs) | [hacdias/webdav](https://github.com/hacdias/webdav) | [Apache](https://github.com/apache/httpd) | [WsgiDAV](https://github.com/mar10/wsgidav) |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| Password login | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| HTTPS | [🧪](docs/authentication.md) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Read-only DAV | ✅ | ✅ | ❌ | ✅ | ✅ | ✅ | ✅ |
+| LAN access | [Private](docs/authentication.md#choose-a-listener) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Per-user folders | ✅ | [Helper](docs/comparison.md#rclone) | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Browser CORS | ✅ | ✅ | Manual | ✅ | ✅ | Manual | ✅ |
+
+🧪 **blood-dav** requires authentication and experimental TLS for a private IPv4 listener. Each user can have one dedicated folder. Apache and nginx require manual CORS setup. [Origin and credential support varies.](docs/comparison.md#documented-deployment-options)
+
+[Versions and sources](docs/comparison.md#versions-and-sources) · [Peer order](docs/comparison.md#column-order) · [Client tests](docs/clients.md) · [WebDAV conformance](docs/conformance.md)
+
+## GitHub Actions benchmark
+
+Each of [216 runs](https://github.com/blood-labs/blood-dav/actions/runs/52640329397) started a fresh server with an empty folder on disk. The client sent **42 anonymous HTTP requests** over loopback to check readiness, write ten 4 KiB files, list them, read every byte back and verify deletion.
+
+Lower is better for time and memory. **Full run** includes setup, shutdown and cleanup. **Ready** ends at the first verified `PROPFIND`. **Peak RSS** is the memory high-water mark before shutdown. Values are [nearest-rank](benchmarks/ci.md) medians unless marked p95.
+
+### x86-64
+
+| Benchmark | 🩸 **blood-dav** | Apache | rclone |
+| :--- | ---: | ---: | ---: |
+| Full run (ms) | **13.45** | 19.48 | 61.42 |
+| Full run, p95 (ms) | **14.58** | 22.34 | 65.64 |
+| Ready (ms) | **1.57** | 5.31 | 41.89 |
+| Server CPU (ms) | **10.18** | 12.72 | 65.25 |
+| Ready RSS (MiB) | **4.34** | 4.23 | 44.32 |
+| Peak RSS (MiB) | **4.65** | 5.64 | 46.73 |
+| Runs passed | **36/36** | 36/36 | 36/36 |
+
+### Arm64
+
+| Benchmark | 🩸 **blood-dav** | Apache | rclone |
+| :--- | ---: | ---: | ---: |
+| Full run (ms) | **16.86** | 24.30 | 68.39 |
+| Full run, p95 (ms) | **18.89** | 27.62 | 81.08 |
+| Ready (ms) | **1.90** | 5.00 | 44.69 |
+| Server CPU (ms) | **10.73** | 13.64 | 69.11 |
+| Ready RSS (MiB) | **3.61** | 3.80 | 41.74 |
+| Peak RSS (MiB) | **3.86** | 5.14 | 44.19 |
+| Runs passed | **36/36** | 36/36 | 36/36 |
+
+Apache used less memory at readiness on x86-64 (4.23 vs 4.34 MiB). These runs exclude installation, compilation, authentication and TLS. Long-lived servers can give different results. We did not measure billing or bandwidth savings.
+
+[Results and method](benchmarks/hosted/README.md) · [x86-64 samples](benchmarks/hosted/52640329397/x86_64.json) · [Arm64 samples](benchmarks/hosted/52640329397/arm64.json) · [Reproduce](benchmarks/ci.md)
+
+<details>
+<summary>Runner hardware, versions and limitations</summary>
+
+Each runner tested [blood-dav v0.2.0 source `bb2c10e`](https://github.com/blood-labs/blood-dav/commit/bb2c10ecdae1fee84885e4d23c1348b88993aaa4), Apache 2.4.58 prefork (`-X`) and Ubuntu’s rclone v1.60.1-DEV in rotating order for 36 rounds. Both runners used Ubuntu 24.04.5 LTS and ext4. These Ubuntu builds differ from the static Linux downloads. RAM is the memory visible to Linux.
+
+- [x86-64](benchmarks/hosted/52640329397/x86_64-runner.json) · `ubuntu-24.04` · AMD EPYC 9V74 80-Core Processor · 4 vCPUs · 15.61 GiB RAM
+- [Arm64](benchmarks/hosted/52640329397/arm64-runner.json) · `ubuntu-24.04-arm` · Neoverse-N2 · 4 vCPUs · 15.57 GiB RAM
+
+In [separate conditional write tests](benchmarks/hosted/README.md#conditional-writes), blood-dav passed all checks. Apache returned a weak ETag, so the driver skipped two checks. Ubuntu’s rclone accepted a stale overwrite.
+
+[Earlier CI results](benchmarks/hosted/README.md#earlier-prefork-run) · [M1 Pro tests](benchmarks/m1/README.md) · [M4 tests](benchmarks/m4/6a0db19/README.md)
+
+</details>
+
+## Why blood-dav?
+
+The project started with a sync test that needed Apache and its WebDAV modules. We wanted a server that could start with one command, use very little memory and still catch a lost edit. When [two clients](docs/clients.md#two-editors) save different changes using `If-Match` with the same ETag, one succeeds and the other gets `412 Precondition Failed`.
+
+**Why Blood?** We wanted to find out how small and fast a WebDAV server could be if we wrote the whole thing in Blood. [Blood](https://github.com/anomalyco/blood/blob/v0.0.26/README.md) compiles to native code, checks ownership at compile time and runs without a garbage collector. Its [first-party packages](package.blood) let us build XML and TLS support into the same binary. The **2.0 MB** macOS executable links only to libSystem. The downloadable Linux binaries are statically linked.
+
+Blood is still pre-alpha and its ownership checker has known gaps. The [benchmarks](#github-actions-benchmark) measure complete servers. They cannot isolate the effect of the language.
 
 ## Try it
 
-**[Download v0.1.0](https://github.com/blood-labs/blood-dav/releases/tag/v0.1.0)** for macOS 15+ (Apple Silicon) or Linux (x86-64, Arm64). Verify the archive against `SHA256SUMS`, then run the binary from the extracted folder.
+**[Download v0.2.0](https://github.com/blood-labs/blood-dav/releases/tag/v0.2.0)** for macOS 15+ (Apple Silicon) or Linux (x86-64, Arm64). Verify the archive against `SHA256SUMS`, then run the binary from the extracted folder.
 
 ```sh
 ./blood-dav --memory
@@ -45,108 +142,17 @@ For disk storage, replace `--memory` with a dedicated test folder you’ve creat
 <details>
 <summary>Storage limits, client settings and macOS notes</summary>
 
-- **Storage.** Each `PUT` can send up to 8 GiB on disk or 16 MiB in memory. Both support byte ranges and atomic property updates. Locks expire on restart.
+- **Storage.** Writes support files up to 8 GiB on disk or 16 MiB in memory, including the full result of a [partial upload](docs/partial-uploads.md). Both stores support byte ranges and atomic property updates.
 - **Disk.** Keep other processes from changing the folder. Use a case-sensitive filesystem on Linux. The server reserves `.blood-dav` for staging and [recovery](docs/property-recovery.md).
 - **Discovery.** Writable roots advertise `DAV: 1, 2, 3` for [base WebDAV and locking](https://www.rfc-editor.org/rfc/rfc4918.html#section-18). Read-only roots omit that header. Set `BLOOD_DAV_EXPERIMENTAL_CLASSES=0` to disable it for diagnostics.
-- **Accounts.** All users share one root and the same permissions. [Digest authentication](docs/authentication.md) is experimental. Swift `URLSession` used Basic over trusted HTTPS. [Digest-only HTTP returned `401`](docs/clients.md#swift-and-authentication).
-- **macOS.** The [preview binary](https://github.com/blood-labs/blood-dav/releases/tag/v0.1.0) has an ad hoc signature and has not been notarized.
-
-</details>
-
-## Why blood-dav?
-
-- **One server per test.** `--memory --port 0` gives each CI worker an empty store and a free port. Each process prints its URL.
-- **Conflict detection.** When [two clients](docs/clients.md#two-editors) save different edits with `If-Match` and the same ETag, one succeeds and the other gets `412`.
-- **Client compatibility.** [rclone, Cyberduck CLI and macOS WebDAV mounts](docs/clients.md) worked on disk and in memory. Both modes passed [106/106 default Litmus tests](docs/conformance.md#release-check-for-v010).
-
-## WebDAV feature comparison
-
-All seven servers handled file transfers and returned ETags. **Only four rejected every stale save** in the [disk tests](benchmarks/parity/README.md#what-the-checks-establish) — blood-dav, dufs, hacdias/webdav and Apache.
-
-### What clients could do
-
-[19 trials per server](docs/comparison.md#measured-behavior) · ✅ Passed · ❌ Failed · 🟡 Mixed results · Off = optional feature disabled
-
-| Feature | 🩸**blood-dav** | [rclone](https://github.com/rclone/rclone) | [nginx](https://github.com/nginx/nginx) | [dufs](https://github.com/sigoden/dufs) | [hacdias/webdav](https://github.com/hacdias/webdav) | [Apache](https://github.com/apache/httpd) | [WsgiDAV](https://github.com/mar10/wsgidav) |
-| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| File transfers | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Folder listings | ✅ | ✅ | ❌ | ✅ | ✅ | ✅ | ✅ |
-| Copy and move | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Byte ranges | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Custom properties | ✅ | ❌ | ❌ | ❌ | ❌ | ✅ | [Off](docs/comparison.md#wsgidav) |
-| Exclusive locks | ✅ | ✅ | ❌ | ❌ | ✅ | ✅ | ✅ |
-| Conflict detection | ✅ | ❌ | ❌ | ✅ | ✅ | ✅ | 🟡 |
-
-**Conflict detection** covers duplicate creates and stale saves after an immediate, same-size edit. WsgiDAV blocked duplicate creates but reused the ETag in all five edits. [Timing can change the result.](docs/comparison.md#measured-behavior)
-
-### Deployment options
-
-[Documented settings](docs/comparison.md#documented-deployment-options) · ✅ Available · ❌ Unavailable in the release · Helper = external program
-
-| Feature | 🩸**blood-dav** | [rclone](https://github.com/rclone/rclone) | [nginx](https://github.com/nginx/nginx) | [dufs](https://github.com/sigoden/dufs) | [hacdias/webdav](https://github.com/hacdias/webdav) | [Apache](https://github.com/apache/httpd) | [WsgiDAV](https://github.com/mar10/wsgidav) |
-| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| Password login | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| HTTPS | [🧪](docs/authentication.md) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Read-only DAV | ✅ | ✅ | ❌ | ✅ | ✅ | ✅ | ✅ |
-| LAN access | ❌ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Per-user folders | ❌ | [Helper](docs/comparison.md#rclone) | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Browser CORS | ❌ | ✅ | Manual | ✅ | ✅ | Manual | ✅ |
-
-🧪 **blood-dav v0.1.0** has experimental TLS and shares one local folder across accounts. The source build adds [private IPv4](docs/authentication.md#choose-a-listener) and [CORS](docs/authentication.md#browser-access-with-cors). Apache and nginx need manual CORS configuration. [Origin and credential support varies.](docs/comparison.md#documented-deployment-options)
-
-[Versions and sources](docs/comparison.md#versions-and-sources) · [Peer order](docs/comparison.md#column-order) · [Client tests](docs/clients.md) · [WebDAV conformance](docs/conformance.md)
-
-## GitHub Actions benchmark
-
-Each of [216 runs](https://github.com/blood-labs/blood-dav/actions/runs/52619156088) started a fresh server with an empty folder on disk. The client sent 42 anonymous HTTP requests over loopback to check readiness, write ten 4 KiB files, list them, read every byte back and verify deletion.
-
-**Full run** includes setup, shutdown and cleanup. **Ready** ends at the first verified `PROPFIND`. **Peak RSS** is the memory high-water mark before shutdown. Lower is better for time and memory. Times and memory use [nearest-rank](benchmarks/ci.md) medians unless marked p95.
-
-### x86-64
-
-| Benchmark | 🩸 **blood-dav** | Apache | rclone |
-| :--- | ---: | ---: | ---: |
-| Full run (ms) | **10.95** | 16.35 | 60.71 |
-| Full run, p95 (ms) | **12.16** | 20.77 | 71.96 |
-| Ready (ms) | **1.45** | 3.74 | 41.05 |
-| Server CPU (ms) | **6.69** | 8.91 | 56.42 |
-| Ready RSS (MiB) | **4.30** | 4.23 | 44.16 |
-| Peak RSS (MiB) | **4.54** | 5.65 | 46.45 |
-| Runs passed | **36/36** | 36/36 | 36/36 |
-
-### Arm64
-
-| Benchmark | 🩸 **blood-dav** | Apache | rclone |
-| :--- | ---: | ---: | ---: |
-| Full run (ms) | **20.37** | 24.41 | 75.27 |
-| Full run, p95 (ms) | **24.51** | 29.18 | 112.58 |
-| Ready (ms) | **2.09** | 5.16 | 47.08 |
-| Server CPU (ms) | **11.23** | 13.77 | 67.66 |
-| Ready RSS (MiB) | **3.57** | 3.80 | 41.75 |
-| Peak RSS (MiB) | **3.76** | 5.14 | 43.95 |
-| Runs passed | **36/36** | 36/36 | 36/36 |
-
-Apache used slightly less memory at readiness on x86-64 (4.23 vs 4.30 MiB). These runs exclude installation, compilation, authentication and TLS. Long-lived servers can give different results.
-
-[Tested merge `a9dc3f8` and source](benchmarks/hosted/README.md) · [x86-64 samples](benchmarks/hosted/52619156088/x86_64.json) · [Arm64 samples](benchmarks/hosted/52619156088/arm64.json) · [Reproduce](benchmarks/ci.md)
-
-<details>
-<summary>Runner hardware, server versions and earlier results</summary>
-
-Each runner tested [blood-dav source `3299ba8`](https://github.com/blood-labs/blood-dav/commit/3299ba8242467aa17cc9a16206ce4e4133047b08), Apache 2.4.58 prefork (`-X`) and Ubuntu’s rclone v1.60.1-DEV in rotating order for 36 rounds. Both used Ubuntu 24.04.5 LTS and ext4. RAM is the memory visible to Linux.
-
-- [x86-64](benchmarks/hosted/52619156088/x86_64-runner.json) · `ubuntu-24.04` · Intel Xeon 6973P-C · 2 vCPUs · 7.75 GiB RAM
-- [Arm64](benchmarks/hosted/52619156088/arm64-runner.json) · `ubuntu-24.04-arm` · Neoverse-N2 · 2 vCPUs · 7.72 GiB RAM
-
-Apache had a lower x86-64 p95 in the [previous prefork run](benchmarks/hosted/README.md#earlier-prefork-run). Two earlier [Apache event MPM runs](benchmarks/hosted/README.md#earlier-event-mpm-run) each had one shutdown failure on Arm64.
-
-In [separate conditional write tests](benchmarks/hosted/README.md#conditional-writes), blood-dav passed all checks. Apache returned a weak ETag, so the driver skipped two checks. Ubuntu’s rclone accepted a stale overwrite.
-
-The benchmark did not measure billing or bandwidth savings. The [M1 Pro](benchmarks/m1/README.md) and [M4](benchmarks/m4/6a0db19/README.md) performance tests used different workloads.
+- **Accounts.** All users share one root unless you configure [per-user folders](docs/user-roots.md) on every launch. [Digest authentication](docs/authentication.md) is experimental. Swift `URLSession` used Basic over trusted HTTPS. [Digest-only HTTP returned `401`](docs/clients.md#swift-and-authentication).
+- **macOS.** The [preview binary](https://github.com/blood-labs/blood-dav/releases/tag/v0.2.0) has an ad hoc signature and has not been notarized.
 
 </details>
 
 ## Run the checks
+
+Both stores passed [106/106 default Litmus tests](docs/conformance.md#release-check-for-v020) in v0.2.0. See [client results](docs/clients.md) for rclone, Cyberduck CLI, macOS mounts and Swift URLSession.
 
 From a [source checkout](CONTRIBUTING.md#build-from-source), use Python 3 and the OpenSSL CLI for temporary TLS certificates. The last command also requires [Litmus 0.18](https://github.com/notroj/litmus).
 
@@ -156,4 +162,4 @@ make check-release
 python3 tests/litmus_matrix.py build/blood-dav --json build/litmus.json
 ```
 
-[Issues](https://github.com/blood-labs/blood-dav/issues) · [Roadmap](https://github.com/blood-labs/blood-dav/issues/1) · [Build snapshots](scripts/README.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [MIT license](LICENSE)
+[Issues](https://github.com/blood-labs/blood-dav/issues) · [v0.2.0 roadmap](https://github.com/blood-labs/blood-dav/issues/112) · [Build snapshots](scripts/README.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [MIT license](LICENSE)

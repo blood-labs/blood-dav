@@ -24,7 +24,7 @@ The [M4 comparison](../benchmarks/parity/README.md#capability-matrix) used anony
 - **WsgiDAV** rejected duplicate creation but reused the old tag in the five immediate edits. In a separate preliminary check it rejected a stale save when the tag changed.
 - **nginx and rclone** allowed both kinds of overwrite. Rclone changed the ETag but still accepted the stale write.
 
-The [M4 results](../benchmarks/parity/m4-3299ba8.jsonl) used blood-dav at `3299ba8`. Both [that build](../benchmarks/parity/m1-3299ba8.jsonl) and [v0.1.0](../benchmarks/parity/m1-v0.1.0.jsonl) passed all 19 trials on an M1 Pro. See the [test client](../benchmarks/parity/check.py) and [server settings](../benchmarks/m4/servers.py). The [hosted Linux benchmark](../benchmarks/hosted/README.md) used different versions of Apache and rclone.
+The [M4 results](../benchmarks/parity/m4-3299ba8.jsonl) used blood-dav at `3299ba8`. [That build](../benchmarks/parity/m1-3299ba8.jsonl), [v0.1.0](../benchmarks/parity/m1-v0.1.0.jsonl) and [v0.2.0](../benchmarks/parity/m1-v0.2.0.jsonl) each passed all 19 trials on an M1 Pro. See the [test client](../benchmarks/parity/check.py) and [server settings](../benchmarks/m4/servers.py). The [hosted Linux benchmark](../benchmarks/hosted/README.md) used different versions of Apache and rclone.
 
 For larger transfers, see the separate [4 MiB runs](../benchmarks/m4/6a0db19/README.md). They do not establish maximum file sizes. For blood-dav, see the [storage limits](../README.md#try-it), [client workflows](clients.md) and [standards review](conformance.md).
 
@@ -37,7 +37,7 @@ The second table covers the releases listed below, including optional bundled mo
 - **LAN access** means listening on a non-loopback interface. **Per-user folders** means different accounts can access different directories or shares. This does not imply support for client-managed [WebDAV ACLs](https://www.rfc-editor.org/rfc/rfc3744.html).
 - **Browser CORS** means a built-in setting for cross-origin web apps. The available settings differ, especially for requests with credentials. Manual means administrators must configure response headers and preflight handling themselves.
 
-- [blood-dav source](authentication.md#browser-access-with-cors), [hacdias/webdav](https://github.com/hacdias/webdav/blob/v6.0.2/README.md#L181-L223) and [WsgiDAV](https://github.com/mar10/wsgidav/blob/v4.4.1/sample_wsgidav.yaml#L221-L247) support lists of allowed origins and credentialed requests.
+- [blood-dav](authentication.md#browser-access-with-cors), [hacdias/webdav](https://github.com/hacdias/webdav/blob/v6.0.2/README.md#L181-L223) and [WsgiDAV](https://github.com/mar10/wsgidav/blob/v4.4.1/sample_wsgidav.yaml#L221-L247) support lists of allowed origins and credentialed requests.
 - [rclone](https://github.com/rclone/rclone/blob/v1.76.1/lib/http/middleware.go#L203-L221) accepts one origin. [dufs](https://github.com/sigoden/dufs/blob/v0.49.0/src/server.rs#L2835-L2854) offers a wildcard without credential support.
 - [Apache](https://httpd.apache.org/docs/2.4/mod/mod_headers.html) and [nginx](https://nginx.org/en/docs/http/ngx_http_headers_module.html) can set response headers. We have not verified a complete WebDAV preflight configuration for either.
 
@@ -45,9 +45,9 @@ The second table covers the releases listed below, including optional bundled mo
 
 ### blood-dav
 
-[**v0.1.0**](https://github.com/blood-labs/blood-dav/releases/tag/v0.1.0) serves a local directory or a disposable store in memory. All accounts share one root with the same permissions. It has [file locking and custom properties](conformance.md), but locks expire on restart. It [rejects partial uploads](https://github.com/blood-labs/blood-dav/blob/v0.1.0/tests/files.py#L93). The [release options](https://github.com/blood-labs/blood-dav/blob/v0.1.0/README.md) include read-only mode, password authentication and experimental HTTPS.
+[**v0.2.0**](https://github.com/blood-labs/blood-dav/releases/tag/v0.2.0) serves a disk folder or an in-memory store. Local access is the default. **Private** means one assigned [private or shared IPv4 address](authentication.md#choose-a-listener), with authentication and experimental HTTPS required. Accounts share one root by default or can each have [a dedicated folder](user-roots.md) with read-only or read/write access. There are no per-file ACLs.
 
-The [source build](../CONTRIBUTING.md#build-from-source) adds [private IPv4 access](authentication.md#choose-a-listener) with authentication and experimental TLS, plus [CORS](authentication.md#browser-access-with-cors). Neither option changes the single shared root.
+The [HTML file list](clients.md#browse-a-folder) supports browsing and downloading. There is no browser upload form. A compatible DAV client can [resume from a committed prefix](partial-uploads.md) but cannot overwrite arbitrary ranges. Locks expire on restart. [Request logs](request-logging.md) and [CORS](authentication.md#browser-access-with-cors) are opt-in.
 
 ### rclone
 

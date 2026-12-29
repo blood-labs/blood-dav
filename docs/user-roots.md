@@ -1,6 +1,6 @@
 # Separate folders for authenticated accounts
 
-By default, all accounts share one WebDAV root. Set `BLOOD_DAV_USER_ROOTS` together with [`BLOOD_DAV_AUTH`](authentication.md#choose-a-local-mode) to give each account its own root at the same URL. This option is available in the source build.
+By default, all accounts share one WebDAV root. Set `BLOOD_DAV_USER_ROOTS` together with [`BLOOD_DAV_AUTH`](authentication.md#choose-a-local-mode) to give each account its own root at the same URL.
 
 ## Try it on loopback
 
