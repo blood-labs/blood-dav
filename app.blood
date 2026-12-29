@@ -4,6 +4,7 @@ pub struct State {
     pub files: dav.storage.Store,
     pub read_only: bool,
     auth: str,
+    blocked: bool = false,
     props: dav.properties.Store,
     locks: dav.locks.Book = dav.locks.Book {},
 }
@@ -129,12 +130,18 @@ priv fn relocate(mut state: State, path: str, r: dav.Request, submitted: Vec<str
     let overwrite = r.headers.get("overwrite") ?? "T"
     if overwrite != "T" && overwrite != "F" { return status(400) }
     if !dav.locks.allows(state.locks, dst, submitted, true, true) { return status(423) }
+    let pending = state.props.clone()
+    dav.properties.copy(mut pending, path, dst, is_move, depth == "0")
+    if !dav.properties.prepare(state.props, pending, state.files.root) { return status(507) }
     let code = dav.storage.copy(mut state.files, path, dst, is_move, overwrite == "T", depth == "0")
+    if !dav.properties.finish(state.files.root, code < 300) {
+        state.blocked = true
+        return status(507)
+    }
     if code < 300 {
         if is_move { dav.locks.discard(mut state.locks, path) }
         if code == 204 { dav.locks.discard(mut state.locks, dst) }
-        dav.properties.copy(mut state.props, path, dst, is_move, depth == "0")
-        if !dav.properties.save(state.props, state.files.root) { return status(507) }
+        state.props = pending
     }
     status(code)
 }
@@ -145,6 +152,7 @@ pub fn handle(mut state: State, request: dav.Request) -> dav.Response needs { st
     if !authorized(state, request) {
         return dav.Response { status: 401, headers: "WWW-Authenticate: Basic realm=\"blood-dav\"\r\n" }
     }
+    if state.blocked { return status(503) }
     let method = request.method
     if method == "OPTIONS" {
         let headers = methods(state.read_only)
@@ -197,11 +205,17 @@ pub fn handle(mut state: State, request: dav.Request) -> dav.Response needs { st
     }
     if method == "DELETE" {
         if (request.headers.get("depth") ?? "infinity") != "infinity" { return status(400) }
+        let pending = state.props.clone()
+        dav.properties.remove(mut pending, path)
+        if !dav.properties.prepare(state.props, pending, state.files.root) { return status(507) }
         let code = dav.storage.remove(mut state.files, path)
+        if !dav.properties.finish(state.files.root, code < 300) {
+            state.blocked = true
+            return status(507)
+        }
         if code < 300 {
             dav.locks.discard(mut state.locks, path)
-            dav.properties.remove(mut state.props, path)
-            if !dav.properties.save(state.props, state.files.root) { return status(507) }
+            state.props = pending
         }
         return status(code)
     }

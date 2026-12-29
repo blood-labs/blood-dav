@@ -32,6 +32,8 @@ priv fn decode_store(data: [u8]) -> Option<Store> {
         let .Some(path_bytes) = r.take(n) else { return .None }
         let path = std.text.from_utf8_slice(path_bytes) ?? ""
         if !path.starts_with("/") { return .None }
+        let .Some(decoded) = dav.paths.decode(dav.paths.encode(path)) else { return .None }
+        if decoded != path { return .None }
         let .Some(m) = r.u64_le() else { return .None }
         let .Some(value) = r.take(m) else { return .None }
         let .Some(nodes) = parse(value) else { return .None }
@@ -49,15 +51,8 @@ pub fn load(root: str) -> Store needs { std.sys.Fs } fails { std.sys.IoError } {
     let dir = std.path.join(root, ".blood-dav")
     if !std.sys.Fs.exists(dir)? { return init() }
     if !(std.sys.Fs.stat(dir)?.kind is .Dir) { fail std.sys.IoError { kind: .Invalid, path: dir } }
-    let file = std.path.join(dir, "properties.v1")
-    if !std.sys.Fs.exists(file)? { return init() }
-    let stat = std.sys.Fs.stat(file)?
-    if !(stat.kind is .File) || stat.len > MAX_STORE {
-        fail std.sys.IoError { kind: .Invalid, path: file }
-    }
-    let data = std.sys.Fs.read(file)?
-    let .Some(store) = decode_store(data) else { fail std.sys.IoError { kind: .Invalid, path: file } }
-    store
+    recover(root, dir)?
+    read_current(dir)?
 }
 
 priv fn write_store(s: Store, root: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
@@ -72,6 +67,7 @@ priv fn write_store(s: Store, root: str) -> bool needs { std.sys.Fs } fails { st
         }
     }
     if !(std.sys.Fs.stat(dir)?.kind is .Dir) { return false }
+    if journal_active(dir)? { return false }
     let file = std.path.join(dir, "properties.v1")
     if !std.sys.Fs.exists(file)? && s.records.len() == 0 { return true }
     let .Some(data) = encode_store(s) else { return false }
