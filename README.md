@@ -84,26 +84,29 @@ These anonymous tests exclude installation, build time and TLS. Billing and band
 
 ## WebDAV feature comparison
 
-**Blood-dav and Apache each passed 19/19 trials** in the [seven-server M4 comparison](benchmarks/parity/README.md). All seven handled binary uploads and downloads, byte ranges, COPY and MOVE. Only blood-dav and Apache saved a custom property and returned its value on request.
+All seven servers handled file transfers. Five rejected writes to a locked file without its token. **Blood-dav, Apache and WsgiDAV** also granted two shared locks on one file.
 
-| Feature | 🩸 **blood-dav** | Apache | dufs | hacdias/webdav | nginx | rclone | WsgiDAV |
+The [M4 tests](benchmarks/parity/README.md) used anonymous HTTP and writable folders on disk. Results apply to [these configurations](docs/comparison.md#measured-behavior), including blood-dav `3299ba8` and nginx with its stock DAV module.
+
+✅ Passed · ❌ Failed · ➖ Blocked by an earlier step
+
+| Operation | 🩸 **blood-dav** | [rclone](https://github.com/rclone/rclone) | [nginx](https://github.com/nginx/nginx) | [dufs](https://github.com/sigoden/dufs) | [hacdias/webdav](https://github.com/hacdias/webdav) | [Apache](https://github.com/apache/httpd) | [WsgiDAV](https://github.com/mar10/wsgidav) |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| List a folder with PROPFIND | **Yes** | Yes | Yes | Yes | 405 | Yes | Yes |
-| Save and read a custom property | **Yes** | Yes | No | No | 405 | No | No |
-| Block writes without a lock token | **Yes** | Yes | No | Yes | Blocked | Yes | Yes |
-| Allow two shared locks | **Yes** | Yes | No | 501 | 405 | 501 | Yes |
-| Reject duplicate creation | **Yes** | Yes | Yes | Yes | No | No | Yes |
-| Reject a stale edit | **5/5** | 5/5 | 5/5 | 5/5 | 0/5 | 0/5 | 0/5 |
-| Listen beyond localhost¹ | **No** | Yes | Yes | Yes | Yes | Yes | Yes |
-| Show an HTML folder listing¹ | **No** | Yes | Yes | Yes | Yes | Yes | Yes |
+| Create a folder (`MKCOL`) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| List a folder (`PROPFIND`) | ✅ | ✅ | ❌ | ✅ | ✅ | ✅ | ✅ |
+| Upload and download (`PUT`, `GET`) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Copy and move a file (`COPY`, `MOVE`) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Delete a file and empty folder (`DELETE`) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Save a custom property (`PROPPATCH`) | ✅ | ❌ | ❌ | ❌ | ❌ | ✅ | ❌¹ |
+| Grant an exclusive lock (`LOCK`) | ✅ | ✅ | ❌ | ❌ | ✅ | ✅ | ✅ |
+| Reject a `PUT` without the lock token | ✅ | ✅ | ➖ | ❌ | ✅ | ✅ | ✅ |
+| Refresh a lock (`LOCK`) | ✅ | ✅ | ➖ | ❌ | ✅ | ✅ | ✅ |
+| Allow writes after `UNLOCK` | ✅ | ✅ | ➖ | ➖ | ✅ | ✅ | ✅ |
+| Grant two shared locks (`LOCK`) | ✅ | ❌ | ❌ | ❌ | ❌ | ✅ | ✅ |
 
-¹ These [documented options](docs/comparison.md#documented-deployment-options) may require configuration. [Apache](https://httpd.apache.org/docs/2.4/mod/mod_autoindex.html) and [nginx](https://nginx.org/en/docs/http/ngx_http_autoindex_module.html) use separate modules for HTML listings.
+¹ WsgiDAV ran with its [optional property manager](https://github.com/mar10/wsgidav/blob/v4.4.1/sample_wsgidav.yaml#L255-L266) disabled. The property check required `PROPFIND` to return the saved value.
 
-The first six rows show [M4 disk tests](benchmarks/parity/m4-3299ba8.jsonl) over anonymous HTTP with blood-dav `3299ba8`. Fractions count stale writes rejected after a same-size edit. HTTP 405 and 501 indicate refusals. nginx refused the initial lock, blocking the write test. [Blood-dav `3299ba8`](benchmarks/parity/m1-3299ba8.jsonl) also passed 19/19 on an M1 Pro.
-
-**For local CI**, run `./build/blood-dav --memory --port 0` in each worker. Each process gets its own empty store and a free port.
-
-**For shared storage**, blood-dav is limited to loopback and gives all accounts the same permissions. [Other servers](docs/comparison.md) offer per-user folders (hacdias/webdav), browser uploads (dufs) and cloud storage (rclone).
+[Recorded responses](benchmarks/parity/m4-3299ba8.jsonl) · [Conditional writes and byte ranges](benchmarks/parity/README.md#what-the-checks-establish) · [Deployment options](docs/comparison.md#documented-deployment-options)
 
 ## What works today
 
