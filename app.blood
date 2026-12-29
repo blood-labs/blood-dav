@@ -119,7 +119,7 @@ priv fn patch(mut state: State, entry: dav.Entry, request: dav.Request) -> dav.R
     reply
 }
 
-priv fn relocate(mut state: State, path: str, r: dav.Request, submitted: Vec<str>) -> dav.Response needs { std.sys.Fs } {
+priv fn relocate(mut state: State, path: str, r: dav.Request, submitted: Vec<str>) -> dav.Response needs { std.sys.Fs, std.sys.Clock } {
     let .Some(dest) = r.headers.get_view("destination") else { return status(400) }
     let host = r.headers.get("host") ?? ""
     let .Some(dst) = dav.paths.local(dest, host) else { return status(502) }
@@ -129,12 +129,15 @@ priv fn relocate(mut state: State, path: str, r: dav.Request, submitted: Vec<str
     if depth != "infinity" && (is_move || depth != "0") { return status(400) }
     let overwrite = r.headers.get("overwrite") ?? "T"
     if overwrite != "T" && overwrite != "F" { return status(400) }
-    if !dav.locks.allows(state.locks, dst, submitted, true, true) { return status(423) }
+    if dav.locks.blocker(state.locks, dst, submitted, true, true) is .Some(member) {
+        return dav.tree_response(423, member, "")
+    }
     let pending = state.props.clone()
     dav.properties.copy(mut pending, path, dst, is_move, depth == "0")
     if !dav.properties.prepare(state.props, pending, state.files.root) { return status(507) }
-    let code = dav.storage.copy(mut state.files, path, dst, is_move, overwrite == "T", depth == "0")
-    if !dav.properties.finish(state.files.root, code < 300) {
+    let outcome = dav.storage.copy(mut state.files, path, dst, is_move, overwrite == "T", depth == "0")
+    let code = outcome.code
+    if outcome.uncertain || !dav.properties.finish(state.files.root, code < 300) {
         state.blocked = true
         return status(507)
     }
@@ -143,7 +146,7 @@ priv fn relocate(mut state: State, path: str, r: dav.Request, submitted: Vec<str
         if code == 204 { dav.locks.discard(mut state.locks, dst) }
         state.props = pending
     }
-    status(code)
+    dav.tree_response(code, outcome.member, "")
 }
 
 /// The transport holds the state mutex through validation and commit. It reads
@@ -183,7 +186,8 @@ pub fn handle(mut state: State, request: dav.Request) -> dav.Response needs { st
     }
     if method == "UNLOCK" { return dav.locks.unlock(mut state.locks, path, request) }
     let tree = method == "DELETE" || method == "MOVE"
-    if method != "COPY" && !dav.locks.allows(state.locks, path, submitted, tree || existing.is_none(), tree) {
+    if method != "COPY" && dav.locks.blocker(state.locks, path, submitted, tree || existing.is_none(), tree) is .Some(member) {
+        if method == "MOVE" { return dav.tree_response(423, member, "") }
         return status(423)
     }
     if method == "PROPPATCH" && existing is .Some(entry) { return patch(mut state, entry, request) }
@@ -208,7 +212,8 @@ pub fn handle(mut state: State, request: dav.Request) -> dav.Response needs { st
         let pending = state.props.clone()
         dav.properties.remove(mut pending, path)
         if !dav.properties.prepare(state.props, pending, state.files.root) { return status(507) }
-        let code = dav.storage.remove(mut state.files, path)
+        let outcome = dav.storage.remove(mut state.files, path)
+        let code = outcome.code
         if !dav.properties.finish(state.files.root, code < 300) {
             state.blocked = true
             return status(507)
@@ -217,7 +222,7 @@ pub fn handle(mut state: State, request: dav.Request) -> dav.Response needs { st
             dav.locks.discard(mut state.locks, path)
             state.props = pending
         }
-        return status(code)
+        return dav.tree_response(code, outcome.member, "")
     }
     if method == "COPY" || method == "MOVE" { return relocate(mut state, path, request, submitted) }
     dav.Response { status: 405, headers: methods(state.read_only) }

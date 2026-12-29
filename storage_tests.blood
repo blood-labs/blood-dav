@@ -20,22 +20,22 @@ priv fn contract(mut s: Store) needs { std.sys.Fs, std.sys.Clock, std.r#test.Ass
     assert put(mut s, "/a/sub/a #2", "content") == 201
     assert list(s, "/a").len() == 2
     assert list(s, "/").len() == 1
-    assert copy(mut s, "/a", "/a/self", false, true, false) == 403
-    assert copy(mut s, "/a", "/ab", false, false, true) == 201
+    assert copy(mut s, "/a", "/a/self", false, true, false).code == 403
+    assert copy(mut s, "/a", "/ab", false, false, true).code == 201
     assert list(s, "/ab").is_empty()
-    assert copy(mut s, "/a", "/ab", false, false, false) == 412
-    assert copy(mut s, "/a", "/ab", false, true, false) == 204
+    assert copy(mut s, "/a", "/ab", false, false, false).code == 412
+    assert copy(mut s, "/a", "/ab", false, true, false).code == 204
     assert read(s, "/ab/sub/a #2")? == std.bytes.of_str("content")
     assert put(mut s, "/ab/extra", "surplus") == 201
-    assert copy(mut s, "/a", "/ab", true, true, false) == 204
+    assert copy(mut s, "/a", "/ab", true, true, false).code == 204
     assert stat(s, "/a").is_none()
     assert stat(s, "/ab/extra").is_none()
     assert read(s, "/ab/雪")? == std.bytes.of_str("bbb")
     assert put(mut s, "/a", "sibling") == 201
-    assert remove(mut s, "/ab") == 204
-    assert remove(mut s, "/ab") == 404
+    assert remove(mut s, "/ab").code == 204
+    assert remove(mut s, "/ab").code == 404
     assert read(s, "/a")? == std.bytes.of_str("sibling")
-    assert remove(mut s, "/") == 403
+    assert remove(mut s, "/").code == 403
     assert put(mut s, "/../outside", "outside") == 403
     assert mkdir(mut s, "/.blood-dav") == 403
     assert stat(s, "/.BLOOD-DAV").is_none()
@@ -58,7 +58,8 @@ test "disk tree contract and restart persistence" {
         contract(mut s)?
         let later = open(temp.path())?
         assert read(later, "/a")? == std.bytes.of_str("sibling")
-        assert std.sys.Fs.list(temp.path())?.len() == 1
+        assert list(later, "/").len() == 1
+        assert std.sys.Fs.list(temp.join(".blood-dav")?)?.is_empty()
     }
 }
 
@@ -80,7 +81,7 @@ test "disk links are absent from listings and cannot act as parents" {
     }
 }
 
-test "failed recursive copy leaves the old destination and no staging directory" {
+test "failed tree operations preserve the source and destination and clean private staging" {
     provide { std.sys.Host } {
         let temp = std.r#test.TempDir.with_prefix("dav-rollback-")?
         defer { temp.close() ?? () }
@@ -90,10 +91,17 @@ test "failed recursive copy leaves the old destination and no staging directory"
         assert mkdir(mut s, "/dst") == 201
         assert put(mut s, "/dst/file", "old") == 201
         std.sys.Fs.symlink("file", temp.join("src/link")?)?
-        assert copy(mut s, "/src", "/dst", false, true, false) == 403
+        let failed = copy(mut s, "/src", "/dst", false, true, false)
+        assert failed.code == 403 && failed.member == "/src/link" && !failed.uncertain
+        assert copy(mut s, "/src", "/dst", true, true, false).code == 403
+        assert copy(mut s, "/dst", "/src", false, true, false).code == 403
+        assert copy(mut s, "/dst", "/src", true, true, false).code == 403
+        let deletion = remove(mut s, "/src")
+        assert deletion.code == 403 && deletion.member == "/src/link"
         assert read(s, "/dst/file")? == std.bytes.of_str("old")
         assert read(s, "/src/file")? == std.bytes.of_str("new")
-        assert std.sys.Fs.list(temp.path())?.len() == 2
+        assert list(s, "/").len() == 2
+        assert std.sys.Fs.list(temp.join(".blood-dav")?)?.is_empty()
     }
 }
 
@@ -110,12 +118,13 @@ test "disk entity tags cover binary data across multiple reads" {
         let expected = validator("disk-${info.inode}-${info.changed.ns}", digest)
         assert stat(s, "/binary") is .Some(item) && item.etag == expected
         assert expected.len() == 45
-        assert copy(mut s, "/binary", "/copy", false, false, false) == 201
+        assert copy(mut s, "/binary", "/copy", false, false, false).code == 201
         assert read(s, "/copy")? == bytes
-        assert copy(mut s, "/binary", "/copy", true, true, false) == 204
+        assert copy(mut s, "/binary", "/copy", true, true, false).code == 204
         assert stat(s, "/binary").is_none()
-        assert remove(mut s, "/copy") == 204
-        assert std.sys.Fs.list(temp.path())?.is_empty()
+        assert remove(mut s, "/copy").code == 204
+        assert list(s, "/").is_empty()
+        assert std.sys.Fs.list(temp.join(".blood-dav")?)?.is_empty()
     }
 }
 
@@ -183,5 +192,43 @@ test "streamed files exceed the buffered cap and refresh their digest after same
         assert std.sys.Fs.read_at(fd, size-1, 1, mut tail)? == 1
         assert tail.view_of().eq(b"B")
         assert read(s, "/large")? == std.bytes.of_str("replacement")
+    }
+}
+
+test "memory COPY and MOVE refresh old timestamps including descendants" {
+    provide { std.sys.Host } {
+        let s = open("")?
+        s.nodes.insert("/old", Node { dir: true, modified: 1 })
+        s.nodes.insert("/old/file", Node { dir: false, modified: 1 })
+        s.nodes.insert("/other", Node { dir: false, modified: 2 })
+        let before = seconds(std.sys.Clock.wall())
+        assert copy(mut s, "/old", "/target", false, true, false).code == 201
+        assert stat(s, "/target/file") is .Some(a) && a.modified >= before
+        assert stat(s, "/old/file") is .Some(b) && b.modified == 1
+        assert copy(mut s, "/old", "/target", true, true, false).code == 204
+        assert stat(s, "/target/file") is .Some(c) && c.modified >= before
+        assert stat(s, "/other") is .Some(d) && d.modified == 2
+    }
+}
+
+test "failed MOVE timestamp assignment rolls back names and prior timestamps" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("dav-move-")?
+        defer { temp.close() ?? () }
+        let s = open(temp.path())?
+        assert put(mut s, "/from", "first") == 201
+        assert put(mut s, "/to", "second") == 201
+        let src = temp.join("from")?
+        let dst = temp.join("to")?
+        std.sys.Fs.set_times_nofollow(src, .Omit, .At { value: std.time.Timestamp { ns: 1000000000 } })?
+        let stamps = walk_tree(src, .Move { target: dst.clone() })?
+        // Inject a failed timestamp write after the first successful update.
+        stamps.push(Stamp { path: temp.join("missing")?, before: std.time.Timestamp { ns: 0 } })
+        let result = TreeResult { code: 500 }
+        assert (try move_disk(src, dst, true, "", stamps, mut result)).is_err()
+        assert !result.uncertain
+        assert stat(s, "/from") is .Some(a) && a.modified == 1
+        assert read(s, "/from")? == std.bytes.of_str("first")
+        assert read(s, "/to")? == std.bytes.of_str("second")
     }
 }

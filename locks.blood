@@ -105,8 +105,11 @@ pub fn acquire(mut book: Book, mut files: dav.storage.Store, r: dav.Request, pat
     if depth != "0" && depth != "infinity" { return failure(400) }
     let deep = depth == "infinity"
     for lock in book.active {
-        let overlaps = covers(lock, path) || (deep && dav.paths.within(lock.path, path))
-        if overlaps && !(lock.shared && shared) { return failure(423) }
+        if lock.shared && shared { continue }
+        if covers(lock, path) { return failure(423) }
+        if deep && dav.paths.within(lock.path, path) {
+            return dav.tree_response(423, lock.path, path)
+        }
     }
     let .Ok(id) = try std.Uuid.v4() else { return failure(500) }
     let lock = Lock {
@@ -139,8 +142,9 @@ pub fn unlock(mut book: Book, path: str, r: dav.Request) -> dav.Response {
 
 // A change to membership affects the parent even with a depth-zero lock.
 // One submitted token suffices for a set of shared locks on the same resource.
-pub fn allows(book: Book, path: str, submitted: Vec<str>, membership: bool, tree: bool) -> bool {
-    if book.active.is_empty() { return true }
+// A denial returns the affected descendant, or "" for a root-level failure.
+pub fn blocker(book: Book, path: str, submitted: Vec<str>, membership: bool, tree: bool) -> Option<str> {
+    if book.active.is_empty() { return .None }
     let parent = std.path.parent(path) ?? "/"
     for lock in book.active {
         let direct = covers(lock, path)
@@ -148,7 +152,8 @@ pub fn allows(book: Book, path: str, submitted: Vec<str>, membership: bool, tree
         let nested = tree && dav.paths.within(lock.path, path)
         if !direct && !ancestor && !nested { continue }
         if submitted.contains(lock.token) { continue }
-        if !lock.shared { return false }
+        let member = if nested && !direct { lock.path.clone() } else { "" }
+        if !lock.shared { return .Some(member) }
         let ok = false
         for peer in book.active {
             if !peer.shared || !submitted.contains(peer.token) { continue }
@@ -157,9 +162,13 @@ pub fn allows(book: Book, path: str, submitted: Vec<str>, membership: bool, tree
                 break
             }
         }
-        if !ok { return false }
+        if !ok { return .Some(member) }
     }
-    true
+    .None
+}
+
+priv fn allows(book: Book, path: str, submitted: Vec<str>, membership: bool, tree: bool) -> bool {
+    blocker(book, path, submitted, membership, tree).is_none()
 }
 
 priv fn active(book: Book, path: str, token: str) -> bool {

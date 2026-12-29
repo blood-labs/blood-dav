@@ -20,3 +20,15 @@ The application holds its request mutex across the following steps.
 For manual review, leave the original stopped. Make a complete copy of the root including hidden files. On the copy, use an independent record of the requested operation, prior and current file contents, and complete directory trees to establish the outcome. Merely finding the destination is insufficient. If the change is proven complete, preserve the existing snapshots and rename the pending file to the committed name on the copy. If the change is proven absent, move the pending file outside the copy and retain the original `properties.v1`. If the result is partial or uncertain, restore a consistent backup or reconcile data and metadata independently first. Never auto-promote an uncertain change.
 
 Start the copy on loopback. Use PROPFIND to verify the source, destination and descendants, including dead properties. Confirm that removed properties have not attached to a replacement at the old path. Keep the original intact until the operator validates the recovered copy.
+
+## Collection staging and cleanup
+
+Disk COPY builds a candidate under a private `.blood-dav/tree-*/tree` path. A directory DELETE retires the collection there by rename. An overwrite MOVE swaps the source and destination, then retires the old destination by unlinking the old file or renaming the old directory into a private slot. A failure to retire after the swap triggers a reverse swap. These operations require a single filesystem with rename support across the served root and atomic exchange for replacement.
+
+The server removes the slot after the operation. Cleanup failures or interruption may leave private files taking up space. A completed publication still succeeds when only private cleanup fails. With the server stopped, back up the whole root, review the public paths and any property journal as above, and remove confirmed obsolete slots. Never discard an unreviewed slot on startup. An interruption between the MOVE swap and retirement can leave both paths present with their contents exchanged.
+
+## Last-Modified during publication
+
+A URL gets its incoming representation’s publication time on COPY and MOVE, including collection members. On disk the server updates modification times on the private copy or the renamed files. MOVE rejects a multiply linked source file to avoid changing the timestamp at another name. A failed timestamp update triggers restoration of earlier timestamps and names. Even a successful rollback can change inode status times, requiring a property journal review.
+
+Timestamp precision for HTTP dates is one second. Use ETags to distinguish edits in the same second. The server assumes a stable system clock and ordinary filesystem timestamps. It keeps no history of future timestamps assigned by outside tools. An interruption during a MOVE can leave a mixture of old and new timestamps requiring manual review along with the data.

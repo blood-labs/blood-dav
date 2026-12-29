@@ -271,16 +271,35 @@ priv fn erase(mut s: Store, path: str) {
     }
 }
 
-pub fn remove(mut s: Store, path: str) -> u16 needs { std.sys.Fs } {
-    if !allowed(path) || path == "/" { return 403 }
-    let .Some(k) = kind(s, path) else { return 404 }
-    if k != .File && k != .Dir { return 403 }
+// code describes the storage result, independent of HTTP multistatus framing.
+// member is a decoded DAV path and is empty for top-level failures.
+pub struct TreeResult {
+    pub code: u16,
+    pub member: str = "",
+    pub uncertain: bool = false,
+}
+
+priv fn member(e: std.sys.IoError, physical: str, path: str) -> str {
+    if e.path == physical || !under(e.path, physical) { return "" }
+    let suffix = e.path[physical.len()..]
+    "${path}${suffix}"
+}
+
+pub fn remove(mut s: Store, path: str) -> TreeResult needs { std.sys.Fs } {
+    if !allowed(path) || path == "/" { return TreeResult { code: 403 } }
+    let .Some(k) = kind(s, path) else { return TreeResult { code: 404 } }
+    if k != .File && k != .Dir { return TreeResult { code: 403 } }
     if s.root.is_empty() {
         erase(mut s, path)
+    } else if k == .File {
+        if (try std.sys.Fs.remove(local(s, path))) is .Err(e) { return TreeResult { code: status(e) } }
     } else {
-        if (try std.sys.Fs.remove_tree(local(s, path))) is .Err(e) { return status(e) }
+        let dir = local(s, path)
+        if (try retire(s.root, dir)) is .Err(e) {
+            return TreeResult { code: status(e), member: member(e, dir, path) }
+        }
     }
-    204
+    TreeResult { code: 204 }
 }
 
 // Reject overlapping source and destination trees. The physical check catches
@@ -298,91 +317,186 @@ priv fn contains_disk(s: Store, base: str, child: str) -> bool needs { std.sys.F
     false
 }
 
-priv fn copy_tree(src: str, dst: str, shallow: bool) needs { std.sys.Fs } fails { std.sys.IoError } {
-    // An explicit stack keeps deep copies off the native call stack.
+priv struct Stamp {
+    path: str,
+    before: std.time.Timestamp,
+}
+
+priv enum Walk {
+    Inspect,
+    Copy { target: str, shallow: bool },
+    Move { target: str },
+}
+
+// A MOVE gathers the original timestamps while validating the source.
+// A COPY stamps the private candidate, leaving the source unchanged.
+priv fn walk_tree(src: str, action: Walk) -> Vec<Stamp> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let stamps = Vec.new<Stamp>()
     let todo = Vec.new<str>()
     todo.push("")
     while !todo.is_empty() {
         let suffix = todo.pop() ?? ""
         let origin = "${src}${suffix}"
-        let target = "${dst}${suffix}"
         let item = std.sys.Fs.stat(origin)?
-        if item.kind is .File {
-            let _ = std.sys.Fs.copy_file(origin, target)?
-        } else if item.kind is .Dir {
-            std.sys.Fs.create_dir_mode(target, 448)?
-            if !shallow {
-                for entry in std.sys.Fs.list(origin)? {
-                    if !allowed("/${entry.name}") {
-                        fail std.sys.IoError { kind: .Denied, path: origin }
-                    }
-                    todo.push("${suffix}/${entry.name}")
-                }
-            }
-        } else {
+        if item.kind != .File && item.kind != .Dir {
             fail std.sys.IoError { kind: .Denied, path: origin }
         }
+        if action is .Move { target } {
+            // A changed mtime on a hard link would change another resource,
+            // possibly outside the served tree.
+            if item.kind == .File && item.nlink > 1 {
+                fail std.sys.IoError { kind: .Denied, path: origin }
+            }
+            stamps.push(Stamp { path: "${target}${suffix}", before: item.modified })
+        }
+        if action is .Copy { target, shallow } {
+            let dest = "${target}${suffix}"
+            if item.kind == .File {
+                if (try std.sys.Fs.copy_file(origin, dest)) is .Err(e) {
+                    if e.path == origin { fail e }
+                    fail std.sys.IoError { kind: e.kind, path: dest }
+                }
+                std.sys.Fs.set_times_nofollow(dest, .Omit, .Now)?
+            } else {
+                std.sys.Fs.create_dir_mode(dest, 448)?
+                if shallow { continue }
+            }
+        }
+        if item.kind == .Dir {
+            for entry in std.sys.Fs.list(origin)? {
+                if !allowed("/${entry.name}") {
+                    fail std.sys.IoError { kind: .Denied, path: std.path.join(origin, entry.name) }
+                }
+                todo.push("${suffix}/${entry.name}")
+            }
+        }
     }
+    stamps
 }
 
-priv fn publish_tree(src: str, dst: str, replace: bool) needs { std.sys.Fs } fails { std.sys.IoError } {
-    if replace {
-        std.sys.Fs.exchange(src, dst)?
-        std.sys.Fs.remove_tree(src)?
-    } else {
-        std.sys.Fs.rename(src, dst)?
-    }
+priv fn tree_slot(root: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let dir = private_dir(root)?
+    let (pid, nonce) = std.sys.Fs.temp_seed("tree")
+    let slot = std.path.join(dir, "tree-${pid}-${nonce}")
+    std.sys.Fs.create_dir_mode(slot, 448)?
+    slot
 }
 
-priv fn copy_disk(src: str, dst: str, is_move: bool, replace: bool, shallow: bool)
+// A successful rename removes the entire public collection. A later cleanup
+// failure can only leave private debris, never a half-deleted public subtree.
+priv fn retire(root: str, path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let _ = walk_tree(path, .Inspect)?
+    let slot = tree_slot(root)?
+    defer { std.sys.Fs.remove_tree(slot) ?? () }
+    std.sys.Fs.rename(path, std.path.join(slot, "tree"))?
+}
+
+// GET and DAV:getlastmodified describe a URL, not the file's old name.
+// Update every member before the old destination is retired. If an update
+// fails, restore timestamps and reverse the namespace change under the mutex.
+priv fn finish_move(src: str, slot: str, replace: bool, stamps: Vec<Stamp>, mut count: u64)
     needs { std.sys.Fs } fails { std.sys.IoError } {
+    while count < stamps.len() {
+        std.sys.Fs.set_times_nofollow(stamps[count].path, .Omit, .Now)?
+        count += 1
+    }
+    if replace {
+        if slot.is_empty() { std.sys.Fs.remove(src)? }
+        else { std.sys.Fs.rename(src, std.path.join(slot, "tree"))? }
+    }
+}
+
+priv fn move_disk(src: str, dst: str, replace: bool, slot: str, stamps: Vec<Stamp>, mut result: TreeResult)
+    needs { std.sys.Fs } fails { std.sys.IoError } {
+    if replace { std.sys.Fs.exchange(src, dst)? }
+    else { std.sys.Fs.rename(src, dst)? }
+    let count: u64 = 0
+    if (try finish_move(src, slot, replace, stamps, mut count)) is .Err(e) {
+        while count > 0 {
+            count -= 1
+            let stamp = stamps[count]
+            if (try std.sys.Fs.set_times_nofollow(stamp.path, .Omit, .At { value: stamp.before })).is_err() {
+                result.uncertain = true
+            }
+        }
+        if replace {
+            if (try std.sys.Fs.exchange(src, dst)).is_err() { result.uncertain = true }
+        } else if (try std.sys.Fs.rename(dst, src)).is_err() {
+            result.uncertain = true
+        }
+        fail e
+    }
+}
+
+priv fn copy_disk(root: str, src: str, dst: str, is_move: bool, replace: bool, shallow: bool,
+    mut result: TreeResult) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let target_dir = replace && (std.sys.Fs.stat(dst)?.kind is .Dir)
+    if target_dir { let _ = walk_tree(dst, .Inspect)? }
     if is_move {
-        publish_tree(src, dst, replace)?
+        let stamps = walk_tree(src, .Move { target: dst.clone() })?
+        let slot = if target_dir { tree_slot(root)? } else { "" }
+        defer { if !slot.is_empty() { std.sys.Fs.remove_tree(slot) ?? () } }
+        move_disk(src, dst, replace, slot, stamps, mut result)?
         return
     }
-    let (pid, nonce) = std.sys.Fs.temp_seed(dst)
-    let stage = std.path.join(parent(dst), ".blood-copy-${pid}-${nonce}")
-    if stage == dst { fail std.sys.IoError { kind: .Exists, path: stage } }
-    std.sys.Fs.create_dir_mode(stage, 448)?
-    defer { std.sys.Fs.remove_tree(stage) ?? () }
-    let temp = std.path.join(stage, "tree")
-    copy_tree(src, temp, shallow)?
-    publish_tree(temp, dst, replace)?
+    let slot = tree_slot(root)?
+    defer { std.sys.Fs.remove_tree(slot) ?? () }
+    let temp = std.path.join(slot, "tree")
+    if (try walk_tree(src, .Copy { target: temp.clone(), shallow })) is .Err(e) {
+        // Only a public DAV destination may appear in an error response.
+        if under(e.path, temp) {
+            let suffix = e.path[temp.len()..]
+            fail std.sys.IoError { kind: e.kind, path: "${dst}${suffix}" }
+        }
+        fail e
+    }
+    if replace { std.sys.Fs.exchange(temp, dst)? }
+    else { std.sys.Fs.rename(temp, dst)? }
 }
 
-priv fn copy_memory(mut s: Store, src: str, dst: str, is_move: bool, replace: bool, shallow: bool) {
+priv fn copy_memory(mut s: Store, src: str, dst: str, is_move: bool, replace: bool, shallow: bool)
+    needs { std.sys.Clock } {
+    let now = seconds(std.sys.Clock.wall())
     if replace { erase(mut s, dst) }
     for key in keys(s, src) {
         if shallow && key != src { continue }
         let suffix = key[src.len()..].clone()
         let dest = "${dst}${suffix}"
         let item = if is_move { s.nodes.remove(key) } else { s.nodes.get_cloned(key) }
-        if item is .Some(n) { s.nodes.insert(dest, n) }
+        if item is .Some(n) {
+            n.modified = now
+            s.nodes.insert(dest, n)
+        }
     }
 }
 
-pub fn copy(mut s: Store, src: str, dst: str, is_move: bool, overwrite: bool, shallow: bool) -> u16
-    needs { std.sys.Fs } {
-    if !allowed(src) || !allowed(dst) || src == "/" || dst == "/" { return 403 }
-    let .Some(k) = kind(s, src) else { return 404 }
-    if k != .File && k != .Dir { return 403 }
-    if under(src, dst) || under(dst, src) { return 403 }
-    if is_move && shallow { return 400 }
+pub fn copy(mut s: Store, src: str, dst: str, is_move: bool, overwrite: bool, shallow: bool) -> TreeResult
+    needs { std.sys.Fs, std.sys.Clock } {
+    if !allowed(src) || !allowed(dst) || src == "/" || dst == "/" { return TreeResult { code: 403 } }
+    let .Some(k) = kind(s, src) else { return TreeResult { code: 404 } }
+    if k != .File && k != .Dir { return TreeResult { code: 403 } }
+    if under(src, dst) || under(dst, src) { return TreeResult { code: 403 } }
+    if is_move && shallow { return TreeResult { code: 400 } }
     let dest_parent = parent(dst)
-    if !(kind(s, dest_parent) is .Some(.Dir)) { return 409 }
+    if !(kind(s, dest_parent) is .Some(.Dir)) { return TreeResult { code: 409 } }
     let existing = kind(s, dst)
     let replace = existing.is_some()
-    if replace && !overwrite { return 412 }
-    if existing is .Some(d) && d != .File && d != .Dir { return 403 }
+    if replace && !overwrite { return TreeResult { code: 412 } }
+    if existing is .Some(d) && d != .File && d != .Dir { return TreeResult { code: 403 } }
     if s.root.is_empty() {
         copy_memory(mut s, src, dst, is_move, replace, shallow)
     } else {
-        if contains_disk(s, src, dest_parent) || (replace && contains_disk(s, dst, src)) { return 403 }
-        if (try copy_disk(local(s, src), local(s, dst), is_move, replace, shallow)) is .Err(e) {
-            return status(e)
+        if contains_disk(s, src, dest_parent) || (replace && contains_disk(s, dst, src)) { return TreeResult { code: 403 } }
+        let origin = local(s, src)
+        let target = local(s, dst)
+        let result = TreeResult { code: 500 }
+        if (try copy_disk(s.root, origin, target, is_move, replace, shallow, mut result)) is .Err(e) {
+            result.code = status(e)
+            result.member = if under(e.path, origin) { member(e, origin, src) } else { member(e, target, dst) }
+            return result
         }
     }
-    if replace { 204 } else { 201 }
+    TreeResult { code: if replace { 204 } else { 201 } }
 }
 
 // The HTTP layer opens this path under the store mutex with
@@ -393,9 +507,7 @@ pub fn stream_path(s: Store, path: str) -> str needs { std.sys.Fs } {
     local(s, path)
 }
 
-// Stage a disk PUT independently of the request target. The transport owns
-// cleanup on cancellation or failed commit. A successful rename consumes it.
-pub fn stage(root: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+priv fn private_dir(root: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
     if root.is_empty() { fail std.sys.IoError { kind: .Invalid, path: "" } }
     let base = std.sys.Fs.resolve(root)?
     let dir = std.path.join(base, ".blood-dav")
@@ -405,6 +517,13 @@ pub fn stage(root: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
     if !(std.sys.Fs.stat(dir)?.kind is .Dir) {
         fail std.sys.IoError { kind: .Denied, path: dir }
     }
+    dir
+}
+
+// Stage a disk PUT independently of the request target. The transport owns
+// cleanup on cancellation or failed commit. A successful rename consumes it.
+pub fn stage(root: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let dir = private_dir(root)?
     let (pid, nonce) = std.sys.Fs.temp_seed("upload")
     let file = std.path.join(dir, "upload-${pid}-${nonce}")
     let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(file), .CreateNew, 384)?
