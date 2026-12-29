@@ -1,7 +1,7 @@
 namespace dav.server
 
-// Blood's TLS 1.3 implementation is pre-alpha and unaudited. This listener
-// stays on IPv4 loopback and uses exactly one protocol for its lifetime.
+// Blood's TLS 1.3 implementation is pre-alpha and unaudited. The listener
+// uses exactly one protocol for its lifetime. Private binds require TLS.
 priv fn tls_error() -> std.sys.IoError {
     std.sys.IoError { kind: .Invalid, path: "TLS" }
 }
@@ -15,7 +15,7 @@ priv fn load_tls(root: str) -> Option<tls.TlsServer>
     let .Some(key_path) = key else { fail tls_error() }
     if chain_path.is_empty() || key_path.is_empty() { fail tls_error() }
 
-    // A local DAV client must never be able to GET the server's own key.
+    // A DAV client must never be able to GET the server's own key.
     let resolved = std.sys.Fs.resolve(key_path)?
     if !root.is_empty() && dav.paths.within(resolved, std.sys.Fs.resolve(root)?) { fail tls_error() }
     let info = std.sys.Fs.stat(resolved)?

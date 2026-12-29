@@ -53,8 +53,9 @@ subjectAltName = DNS:localhost,IP:127.0.0.1
 
 
 @contextlib.contextmanager
-def server(binary, config, root="--memory"):
-    proc = subprocess.Popen([binary, root, "--port", "0"], stdout=subprocess.PIPE,
+def server(binary, config, root="--memory", *, explicit_loopback=False):
+    bind = ["--bind", "127.0.0.1"] if explicit_loopback else []
+    proc = subprocess.Popen([binary, root, *bind, "--port", "0"], stdout=subprocess.PIPE,
                             text=True, env={**ENV, **config})
     try:
         if not select.select([proc.stdout], [], [], TIMEOUT)[0]:
@@ -196,7 +197,7 @@ class HTTPS(unittest.TestCase):
         origin = "https://app.example"
         pair = "writer:temporary"
         env = {**self.env, "BLOOD_DAV_AUTH": pair, "BLOOD_DAV_CORS_ORIGINS": origin}
-        with server(sys.argv[1], env) as (_, port):
+        with server(sys.argv[1], env, explicit_loopback=True) as (_, port):
             c = http.client.HTTPSConnection("127.0.0.1", port, timeout=TIMEOUT, context=self.ctx)
             with contextlib.closing(c):
                 auth = "Basic " + base64.b64encode(pair.encode()).decode()
