@@ -10,9 +10,12 @@ busybox uname -a
 busybox ip link set lo up
 python3.13 --version
 failures=0
+read -r expected < /expected-version || failures=1
 for binary in /blood-dav-aarch64-linux-musl /x86; do
     echo "EXECUTABLE $binary"
-    "$binary" --version || failures=1
+    actual=$("$binary" --version) || failures=1
+    echo "$actual"
+    [ "$actual" = "$expected" ] || failures=1
     for suite in loopback transport bodies files auth prop_client locks aliases tls; do
         echo "SUITE $suite"
         python3.13 -B "/tests/$suite.py" "$binary" || failures=1

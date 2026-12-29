@@ -2,11 +2,13 @@
 
 **A standalone WebDAV server in pure [Blood](https://github.com/anomalyco/blood) for macOS and Linux.** Serve a folder or start empty in memory. One native binary, no third-party runtime dependencies.
 
-> **Development build · loopback only.** Use disposable files. By default, other local processes can read and write over plain HTTP. [Digest and TLS 1.3](docs/authentication.md) are experimental.
+> **Experimental developer preview · loopback only.** Use disposable files. By default, other local processes can read and write over plain HTTP. [Digest and TLS 1.3](docs/authentication.md) are experimental.
 
 ## Try it
 
-Run from the repository root with [Blood 0.0.26](https://github.com/anomalyco/blood/releases/tag/v0.0.26). See [Build from source](CONTRIBUTING.md#build-from-source) for prerequisites. The first build fetches three [locked packages](package.lock).
+**[Download v0.1.0](https://github.com/blood-labs/blood-dav/releases/tag/v0.1.0)** for Apple Silicon or Linux (x86-64 and Arm64). Verify the archive against `SHA256SUMS`, extract it and run `./blood-dav --memory` from the extracted folder. The macOS build has an ad hoc signature and is not notarized.
+
+To [build from source](CONTRIBUTING.md#build-from-source), run these commands from the repository root with [Blood 0.0.26](https://github.com/anomalyco/blood/releases/tag/v0.0.26). The first build fetches three [locked packages](package.lock).
 
 ```sh
 make release
@@ -121,4 +123,4 @@ make check-release
 python3 tests/litmus_matrix.py build/blood-dav --json build/litmus.json
 ```
 
-[Design notes](https://gist.github.com/eonist/e1b8f7e355242fb9f64d76b39e3b8a2c) · [Roadmap](https://github.com/blood-labs/blood-dav/issues/1) · [Build snapshots](scripts/README.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [MIT license](LICENSE)
+[Roadmap](https://github.com/blood-labs/blood-dav/issues/1) · [Build snapshots](scripts/README.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [MIT license](LICENSE)

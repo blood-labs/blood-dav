@@ -5,6 +5,7 @@ import hashlib
 import os
 from pathlib import Path
 import platform
+import re
 import shutil
 import subprocess as sp
 import tempfile
@@ -20,6 +21,13 @@ VFKIT_SHA = "0ed83fc8ca7aa708598835480dba1362406aa7cd1dab3b27464eb76327d9652d"
 
 def output(*args):
     return sp.check_output(args, text=True, cwd=ROOT).strip()
+
+
+def project_version(src):
+    matches = re.findall(r'^\s*version:\s*"([^"]+)"\s*$', (src / "package.blood").read_text(), re.M)
+    if len(matches) != 1 or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?", matches[0]):
+        raise ValueError("Expected one project version in package.blood")
+    return matches[0]
 
 
 def digest(path):
@@ -111,6 +119,7 @@ def test(tmp, src, out):
         (guest / script).chmod(0o755)
     for cpu in TARGETS.values():
         shutil.copy(out / f"blood-dav-{cpu}-linux-musl", guest)
+    (guest / "expected-version").write_text(f"blood-dav {project_version(src)}\n")
     for script in (src / "tests").glob("*.py"):
         shutil.copy(script, guest / "tests")
     paths = sp.check_output(["find", ".", "-print0"], cwd=guest)
