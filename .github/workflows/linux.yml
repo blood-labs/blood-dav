@@ -1,0 +1,55 @@
+name: Linux
+
+'on':
+  pull_request:
+    branches: [integration]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: linux-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  native:
+    name: Blood 0.0.26 on Linux ${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: x86_64
+            sha256: 48d8559540831112ae35d5699db990eec5176566eee8e3ac29505fd34e62c1e6
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+            sha256: 5dfb7513c951b806aa32caf6c2bfedefd07e509571634624f5f27062ad219870
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Verify and unpack the pinned toolchain
+        env:
+          ARCH: ${{ matrix.arch }}
+          SHA256: ${{ matrix.sha256 }}
+        run: |
+          cd "$RUNNER_TEMP"
+          archive="blood-0.0.26-linux-$ARCH.tar.gz"
+          curl --fail --silent --show-error --location --retry 3 \
+            "https://github.com/anomalyco/blood/releases/download/v0.0.26/$archive" -o "$archive"
+          printf '%s  %s\n' "$SHA256" "$archive" | sha256sum --check -
+          mkdir toolchain
+          tar -xzf "$archive" -C toolchain
+          echo "$RUNNER_TEMP/toolchain" >> "$GITHUB_PATH"
+      - name: Check and test
+        run: |
+          blood --version
+          make check
+      - name: Verify release build and runtime dependencies
+        run: |
+          make release
+          ./build/blood-dav --version
+          ldd ./build/blood-dav
+          python3 tests/loopback.py ./build/blood-dav
