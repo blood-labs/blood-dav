@@ -22,8 +22,8 @@ priv fn prepare(mut state: dav.app.State, req: dav.Request)
     (reply, .Some(move file))
 }
 
-priv fn stream(fd: std.os.Fd, file: std.os.Fd, offset: u64, size: u64, stop: std.tasks.CancelToken)
-    needs { std.sys.Net, std.sys.Fs, std.tasks.Tasks } fails { std.sys.IoError } {
+priv fn stream(mut conn: Connection, file: std.os.Fd, offset: u64, size: u64, stop: std.tasks.CancelToken)
+    needs { std.sys.Poll, std.sys.Net, std.sys.Fs, std.tasks.Tasks } fails { std.sys.IoError } {
     let buf = std.bytes.Bytes.with_capacity(BUFFER)
     let sent: u64 = 0
     while sent < size {
@@ -31,15 +31,15 @@ priv fn stream(fd: std.os.Fd, file: std.os.Fd, offset: u64, size: u64, stop: std
         check_stop(stop)?
         let n = std.sys.Fs.read_at(file, offset + sent, std.num.min(size - sent, BUFFER), mut buf)?
         if n == 0 { fail std.sys.IoError { kind: .Invalid, path: "" } }
-        std.sys.Net.send(fd, buf)?
+        write_bytes(mut conn, buf)?
         sent += n
     }
 }
 
-priv fn exchange(fd: std.os.Fd, mut buf: std.bytes.Bytes, app: std.sync.Mutex<dav.app.State>, last: bool, stop: std.tasks.CancelToken)
-    -> bool needs { std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks }
+priv fn exchange(mut conn: Connection, mut buf: std.bytes.Bytes, app: std.sync.Mutex<dav.app.State>, last: bool, stop: std.tasks.CancelToken)
+    -> bool needs { std.sys.Poll, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks }
     fails { std.sys.IoError, dav.protocol.Rejected } {
-    let head = read(fd, mut buf, stop)?
+    let head = read(mut conn, mut buf, stop)?
     let close = head.close || last
     let is_head = head.request.method == "HEAD"
     let is_put = head.request.method == "PUT"
@@ -47,7 +47,7 @@ priv fn exchange(fd: std.os.Fd, mut buf: std.bytes.Bytes, app: std.sync.Mutex<da
         (dav.app.authorize(mut state, mut head.request), state.files.root.clone())
     }
     if denial is .Some(refusal) {
-        send(fd, refusal, true, is_head)?
+        send(mut conn, refusal, true, is_head)?
         return true
     }
     let path = if is_put && !root.is_empty() && (head.chunked || head.length > 1048576) {
@@ -58,7 +58,7 @@ priv fn exchange(fd: std.os.Fd, mut buf: std.bytes.Bytes, app: std.sync.Mutex<da
     let prepared: (dav.Response, Option<std.os.Fd>) = {
         defer { if !path.is_empty() { std.sys.Fs.remove(path) ?? () } }
         head.request.staged = path.clone()
-        head.request.body = body_of(fd, mut buf, head, stop)?
+        head.request.body = body_of(mut conn, mut buf, head, stop)?
         check_stop(stop)?
         if (try dav.protocol.prepare_body(mut head.request)) is .Err(dav.protocol.Rejected { status }) {
             let headers = if status == 415 && dav.protocol.unsupported_coding(head.request) {
@@ -71,7 +71,7 @@ priv fn exchange(fd: std.os.Fd, mut buf: std.bytes.Bytes, app: std.sync.Mutex<da
     }
     let (reply, source) = move prepared
     defer { if move source is .Some(file) { std.sys.Fs.close_quiet(move file) } }
-    send(fd, reply, close, is_head)?
-    if source is .Some(file) { stream(fd, file, reply.stream_offset, reply.stream_length, stop)? }
+    send(mut conn, reply, close, is_head)?
+    if source is .Some(file) { stream(mut conn, file, reply.stream_offset, reply.stream_length, stop)? }
     close
 }
