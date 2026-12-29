@@ -1,0 +1,75 @@
+namespace dav.app
+
+@derive(Copy)
+pub enum DirectoryIndex { Disabled, Html }
+
+priv fn html(value: str) -> str {
+    value.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;").replace("'", "&#39;")
+}
+
+priv fn style() -> str {
+    let css = ":root{color-scheme:light dark;font:100%/1.5 system-ui,sans-serif}"
+    css.push("body{max-width:50rem;margin:auto;padding:clamp(1rem,5vw,4rem)}")
+    css.push("h1{font-size:1.5rem;overflow-wrap:anywhere}a{text-underline-offset:.2em}")
+    css.push("table{width:100%;border-collapse:collapse;margin-top:1.25rem}")
+    css.push("th,td{padding:.65rem 0;text-align:left;border-bottom:1px solid #8886}")
+    css.push("bdi{white-space:pre-wrap}td:first-child{overflow-wrap:anywhere}")
+    css.push("tr>:last-child{text-align:right;white-space:nowrap;padding-left:1rem;font-variant-numeric:tabular-nums}")
+    css
+}
+
+// Use only canonical DAV paths. Absolute path links work even if the
+// collection was requested without its trailing slash or with a query.
+priv fn browse(files: dav.storage.Store, path: str, r: dav.Request) -> dav.Response
+    needs { std.sys.Fs, std.sys.Clock } {
+    // Listing names and sizes should never hash the contents of child files.
+    let children = match try dav.storage.list(files, path, false) {
+        .Ok(items) => items,
+        .Err(err) => return status(dav.storage.status(err)),
+    }
+    if children.len() >= 50000 { return status(507) }
+    children.sort_by { a, b =>
+        if a.dir == b.dir { std.text.cmp(a.path, b.path) }
+        else if a.dir { .Less } else { .Greater }
+    }
+    let css = style()
+    let title = html(dav.paths.collection(path))
+    let page = std.bytes.Bytes.new()
+    page.push_str("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">")
+    page.push_str("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">")
+    page.push_str("<title>Index of ${title}</title><style>${css}</style></head><body><main>")
+    page.push_str("<h1>Index of <bdi>${title}</bdi></h1>")
+    if path != "/" {
+        let parent = dav.paths.collection(std.path.parent(path) ?? "/")
+        page.push_str("<a rel=\"up\" href=\"${dav.paths.encode(parent)}\">Parent folder</a>")
+    }
+    if children.is_empty() {
+        page.push_str("<p>This folder is empty.</p>")
+    } else {
+        page.push_str("<table><thead><tr><th scope=\"col\">Name</th><th scope=\"col\">Size</th></tr></thead><tbody>")
+        for child in children {
+            let name = html(std.path.file_name(child.path) ?? "")
+            let href = dav.paths.encode(child.path)
+            let slash = if child.dir { "/" } else { "" }
+            let size = if child.dir { "Folder" } else if child.size == 1 { "1 byte" } else { "${child.size} bytes" }
+            page.push_str("<tr><td><a href=\"${href}${slash}\"><bdi>${name}${slash}</bdi></a></td><td>${size}</td></tr>")
+            if page.len() > dav.protocol.MAX_BODY { return status(507) }
+        }
+        page.push_str("</tbody></table>")
+    }
+    page.push_str("</main></body></html>")
+    if page.len() > dav.protocol.MAX_BODY { return status(507) }
+    let tag = "\"${std.enc.base64_str(std.crypto.sha256(page), .UrlNoPad)}\""
+    let headers = "ETag: ${tag}\r\nCache-Control: private, no-store\r\n"
+    let code = dav.conditions.check_generated(r, tag)
+    if code != 0 { return dav.Response { status: code, headers } }
+    let hash = std.enc.base64_str(std.crypto.sha256(std.bytes.of_str(css)), .Standard)
+    headers.push("Content-Type: text/html; charset=utf-8\r\nX-Content-Type-Options: nosniff\r\n")
+    headers.push("Content-Security-Policy: default-src 'none'; style-src 'sha256-${hash}'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'\r\n")
+    headers.push("Referrer-Policy: no-referrer\r\n")
+    if r.method == "HEAD" {
+        headers.push("Content-Length: ${page.len()}\r\n")
+        return dav.Response { status: 200, headers }
+    }
+    dav.Response { status: 200, headers, body: std.bytes.Bytes.into_vec(move page) }
+}

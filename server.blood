@@ -167,7 +167,7 @@ priv fn worker(listener: std.sync.Mutex<Listener>, app: std.sync.Mutex<dav.app.S
     }
 }
 
-pub fn run(ip: std.sys.Ipv4Addr, port: u16, root: str, read_only: bool)
+pub fn run(ip: std.sys.Ipv4Addr, port: u16, root: str, read_only: bool, index: dav.app.DirectoryIndex)
     needs { std.sys.Poll, std.sys.Net, std.sys.Stdio, std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks, std.sys.Env, std.sys.Signals }
     fails { std.sys.IoError } {
     let config = load_tls(root)?
@@ -176,7 +176,7 @@ pub fn run(ip: std.sys.Ipv4Addr, port: u16, root: str, read_only: bool)
     let auth = dav.auth.config(config.is_some())?
     let active: Vec<std.sys.Ipv4Addr> = if loopback(ip) { [] } else { std.sys.Net.local_addrs()? }
     let address = endpoint(ip, port, auth, active)?
-    let app = std.sync.Mutex.new(dav.app.init(root, read_only, move auth)?)
+    let app = std.sync.Mutex.new(dav.app.init(root, read_only, index, move auth)?)
     defer { let _ = std.sync.Mutex.into_inner(move app) }
     let socket = std.sys.Net.listen(address, std.sys.ListenOptions { backlog: 64 })?
     let listener = std.sync.Mutex.new(Listener { fd: move socket, config: std.Option.take(mut config) })
