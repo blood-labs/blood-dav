@@ -15,6 +15,8 @@ check:
 	./build/blood-dav --help
 	@status=0; ./build/blood-dav --unknown 2>/dev/null || status=$$?; test "$$status" = 2
 	python3 tests/loopback.py ./build/blood-dav
+	python3 tests/transport.py ./build/blood-dav
+	python3 tests/files.py ./build/blood-dav
 
 release:
 	mkdir -p build
