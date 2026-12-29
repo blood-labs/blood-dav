@@ -53,7 +53,7 @@ priv fn live_value(entry: dav.Entry, local: str) -> Option<str> {
     if local == "getcontentlength" && !entry.dir { return .Some("${entry.size}") }
     if local == "getcontenttype" && !entry.dir { return .Some("application/octet-stream") }
     if local == "getetag" && !entry.etag.is_empty() { return .Some(escaped(entry.etag)) }
-    if local == "getlastmodified" && entry.modified != 0 {
+    if local == "getlastmodified" {
         return .Some(dav.dates.format(entry.modified))
     }
     if local == "lockdiscovery" { return .Some(entry.lock_xml.clone()) }
@@ -128,7 +128,6 @@ priv fn describe(entry: dav.Entry, dead: [Property], query: Selection) -> str {
     if query.all || query.names {
         for local in ["displayname", "resourcetype", "getetag", "getcontentlength", "getcontenttype",
                       "getlastmodified", "supportedlock", "lockdiscovery"] {
-            if local == "getlastmodified" && entry.modified == 0 { continue }
             if local == "getetag" && entry.etag.is_empty() { continue }
             if entry.dir && (local == "getcontenttype" || local == "getcontentlength") { continue }
             wanted.push(dav_name(local))

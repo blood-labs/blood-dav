@@ -1,6 +1,7 @@
 """Check DAV property semantics over HTTP and across disk-server restarts."""
 from contextlib import contextmanager
 import http.client
+import os
 from pathlib import Path
 import re
 import select
@@ -134,6 +135,27 @@ class Properties(unittest.TestCase):
                 props = self.properties(self.request(port, "PROPFIND", 207, QUERY, Depth="0"))
                 self.assertEqual(props[CUSTOM][0], 404)
                 self.assertFalse((metadata / "properties.committed").exists())
+
+    def test_epoch_timestamp_matches_get(self):
+        with tempfile.TemporaryDirectory() as root:
+            file = Path(root) / "epoch"
+            file.write_bytes(b"file")
+            os.utime(file, (0, 0))
+            with serve(root) as port:
+                conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+                try:
+                    conn.request("GET", "/epoch")
+                    with conn.getresponse() as reply:
+                        self.assertEqual(reply.status, 200)
+                        modified = reply.headers["Last-Modified"]
+                        self.assertEqual(modified, "Thu, 01 Jan 1970 00:00:00 GMT")
+                finally:
+                    conn.close()
+                named = '<propfind xmlns="DAV:"><prop><getlastmodified/></prop></propfind>'
+                for body in ("", named):
+                    tree = self.request(port, "PROPFIND", 207, body, "/epoch", Depth="0")
+                    code, value = self.properties(tree, "/epoch")[D + "getlastmodified"]
+                    self.assertEqual((code, value.text), (200, modified))
 
     def test_disk_restart(self):
         with tempfile.TemporaryDirectory() as root:
