@@ -24,4 +24,5 @@ pub struct Entry {
     pub size: u64 = 0,
     pub etag: str = "",
     pub modified: u64 = 0,
+    pub lock_xml: str = "",
 }

@@ -1,0 +1,12 @@
+namespace dav.dates
+
+pub fn format(seconds: u64) -> str {
+    let value = std.num.min(seconds, 9223372036u64)
+    let time = std.time.Timestamp { ns: value.to_i64() * 1000000000 }
+    std.time.format_civil(std.time.utc(time), "%a, %d %b %Y %T GMT")
+}
+
+test "IMF-fixdate uses GMT" {
+    assert format(0) == "Thu, 01 Jan 1970 00:00:00 GMT"
+    assert format(784111777) == "Sun, 06 Nov 1994 08:49:37 GMT"
+}
