@@ -6,6 +6,12 @@ By default all callers share an anonymous identity. For local tests, set `BLOOD_
 
 The root reserves `.blood-dav` for stages and properties. Keep other processes from changing the served tree. The filesystem backend uses paths and assumes an exclusive writer, stable directory components and unambiguous names. The server uses macOS volume lookup for case and Unicode spellings. Use a case-sensitive Linux filesystem. Locks are in memory for the life of the server. A disk restart preserves published files and dead properties. See [recovery](property-recovery.md) before intervening after an interrupted operation.
 
+## Browser access from a different origin
+
+In the [CORS build](https://github.com/blood-labs/blood-dav/pull/105), a macOS WebKit client passed an 11-request workflow on both disk and memory. A page on a separate loopback port used Fetch with credentials, a temporary Basic account and a verified HTTPS certificate. The allowed page listed a folder, created a collection, uploaded and downloaded binary data, read its ETag, updated it and saw a stale save rejected with `412`. It then read the lock token, unlocked, moved the file, verified its bytes and deleted the collection.
+
+With CORS disabled or a different origin configured, the browser stopped at the initial `PROPFIND`. See the [origin settings](authentication.md#browser-access-with-cors) and the [automated HTTP checks](../tests/cors.py). The v0.1.0 download predates this feature.
+
 ## What worked on macOS
 
 Tested [3299ba8](https://github.com/blood-labs/blood-dav/commit/3299ba8242467aa17cc9a16206ce4e4133047b08) on macOS 27.2.1 arm64, Blood 0.0.26, over loopback with disposable data. Unless indicated otherwise, each check passed on both disk and memory.

@@ -1,6 +1,6 @@
 namespace dav
 
-priv const VERSION: str = "blood-dav 0.1.0\n"
+priv const VERSION: str = "blood-dav 0.2.0-dev\n"
 priv const USAGE: str = "Usage: blood-dav [DIRECTORY | --memory] [--bind IPV4] [--port PORT] [--read-only]\n       blood-dav --help | --version\nServes the current directory on 127.0.0.1:8080 by default. Use port 0 for an ephemeral port.\nPrivate IPv4 binds require TLS and BLOOD_DAV_AUTH. Wildcard and public binds are disabled.\n"
 
 priv enum Command {
