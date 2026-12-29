@@ -55,3 +55,5 @@ jobs:
           ./build/blood-dav --version
           ldd ./build/blood-dav
           python3 tests/loopback.py ./build/blood-dav
+          python3 tests/auth.py ./build/blood-dav
+          python3 tests/tls.py ./build/blood-dav

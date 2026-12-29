@@ -11,8 +11,8 @@ priv fn check_stop(stop: std.tasks.CancelToken) needs { std.tasks.Tasks } fails 
 
 // Carry unread bytes across reads, including the beginning of the next request.
 // On EOF before a fresh request, the client has closed its side normally.
-priv fn until(fd: std.os.Fd, mut buf: std.bytes.Bytes, sep: str, limit: u64, overflow: u16, stop: std.tasks.CancelToken) -> u64
-    needs { std.sys.Net, std.tasks.Tasks } fails { std.sys.IoError, dav.protocol.Rejected } {
+priv fn until(mut conn: Connection, mut buf: std.bytes.Bytes, sep: str, limit: u64, overflow: u16, stop: std.tasks.CancelToken) -> u64
+    needs { std.sys.Poll, std.sys.Net, std.tasks.Tasks } fails { std.sys.IoError, dav.protocol.Rejected } {
     let scan: u64 = 0
     loop {
         let end = std.bytes.find(buf, scan, buf.len(), sep)
@@ -20,15 +20,15 @@ priv fn until(fd: std.os.Fd, mut buf: std.bytes.Bytes, sep: str, limit: u64, ove
         if buf.len() >= limit { fail dav.protocol.Rejected { status: overflow } }
         if buf.len() >= sep.len() { scan = buf.len() - sep.len() + 1 }
         check_stop(stop)?
-        if std.sys.Net.recv_upto(fd, mut buf, limit - buf.len())? == 0 {
+        if receive(mut conn, mut buf, limit - buf.len())? == 0 {
             fail dav.protocol.Rejected { status: 400 }
         }
     }
 }
 
-priv fn read(fd: std.os.Fd, mut buf: std.bytes.Bytes, stop: std.tasks.CancelToken) -> dav.protocol.Head
-    needs { std.sys.Net, std.tasks.Tasks } fails { std.sys.IoError, dav.protocol.Rejected } {
-    let end = until(fd, mut buf, "\r\n\r\n", dav.protocol.MAX_HEAD, 431, stop)?
+priv fn read(mut conn: Connection, mut buf: std.bytes.Bytes, stop: std.tasks.CancelToken) -> dav.protocol.Head
+    needs { std.sys.Poll, std.sys.Net, std.tasks.Tasks } fails { std.sys.IoError, dav.protocol.Rejected } {
+    let end = until(mut conn, mut buf, "\r\n\r\n", dav.protocol.MAX_HEAD, 431, stop)?
     let head = dav.protocol.parse_head(buf.view_range(0, end))?
     buf.consume(end + 4)
     head
@@ -68,8 +68,8 @@ pub fn reason(status: u16) -> str {
     }
 }
 
-priv fn send(fd: std.os.Fd, reply: dav.Response, close: bool, head: bool)
-    needs { std.sys.Net, std.sys.Clock } fails { std.sys.IoError } {
+priv fn send(mut conn: Connection, reply: dav.Response, close: bool, head: bool)
+    needs { std.sys.Poll, std.sys.Net, std.sys.Clock } fails { std.sys.IoError } {
     let now = std.sys.Clock.wall().ns
     let date = dav.dates.format(if now < 0 { 0 } else { (now / 1000000000).to_u64() })
     let no_body = reply.status == 204 || reply.status == 304
@@ -77,22 +77,22 @@ priv fn send(fd: std.os.Fd, reply: dav.Response, close: bool, head: bool)
     let length = if no_body || reply.headers.lower().contains("content-length:") { "" }
         else { "Content-Length: ${size}\r\n" }
     let connection = if close { "Connection: close\r\n" } else { "" }
-    std.sys.Net.send(fd, "HTTP/1.1 ${reply.status} ${reason(reply.status)}\r\nDate: ${date}\r\n${reply.headers}${length}${connection}\r\n")?
-    if !head && !no_body && !reply.body.is_empty() { std.sys.Net.send(fd, reply.body)? }
+    write_bytes(mut conn, "HTTP/1.1 ${reply.status} ${reason(reply.status)}\r\nDate: ${date}\r\n${reply.headers}${length}${connection}\r\n")?
+    if !head && !no_body && !reply.body.is_empty() { write_bytes(mut conn, reply.body)? }
 }
 
 // Each worker owns a single connection. Only the application transaction is
 // serialized. Reading uploads and sending replies never hold the shared lock.
-priv fn serve(fd: std.os.Fd, app: std.sync.Mutex<dav.app.State>, stop: std.tasks.CancelToken)
-    needs { std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks } fails { std.sys.IoError } {
+priv fn serve(mut conn: Connection, app: std.sync.Mutex<dav.app.State>, stop: std.tasks.CancelToken)
+    needs { std.sys.Poll, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks } fails { std.sys.IoError } {
     let buf = std.bytes.Bytes.new()
     let count: u64 = 0
     while count < REQUESTS && !stop.is_cancelled() {
-        if buf.is_empty() && std.sys.Net.recv_upto(fd, mut buf, dav.protocol.MAX_HEAD)? == 0 { return }
+        if buf.is_empty() && receive(mut conn, mut buf, dav.protocol.MAX_HEAD)? == 0 { return }
         count += 1
-        let close = try { exchange(fd, mut buf, app, count == REQUESTS, stop)? } catch {
+        let close = try { exchange(mut conn, mut buf, app, count == REQUESTS, stop)? } catch {
             dav.protocol.Rejected { status } => {
-                send(fd, dav.Response { status }, true, false)?
+                send(mut conn, dav.Response { status }, true, false)?
                 return
             },
             _ => ?,
@@ -101,21 +101,42 @@ priv fn serve(fd: std.os.Fd, app: std.sync.Mutex<dav.app.State>, stop: std.tasks
     }
 }
 
+priv linear struct Listener {
+    fd: std.os.Fd,
+    config: Option<tls.TlsServer>,
+}
+
+priv fn close_listener(move listener: Listener) needs { std.sys.Net } {
+    let Listener { fd, config } = move listener
+    std.sys.Net.close_quiet(move fd)
+    if move config is .Some(server) { tls.TlsServer.close(move server) }
+}
+
 // With competing acceptors, the runtime checks cancellation in 20–250 ms
 // slices. Keep a single interruptible accept on the listener instead.
-priv fn worker(listener: std.sync.Mutex<std.os.Fd>, app: std.sync.Mutex<dav.app.State>, stop: std.tasks.CancelToken)
-    needs { std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
+priv fn worker(listener: std.sync.Mutex<Listener>, app: std.sync.Mutex<dav.app.State>, stop: std.tasks.CancelToken)
+    needs { std.sys.Poll, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
     loop {
-        let next: Option<std.os.Fd> = listener.with { mut fd =>
-            if stop.is_cancelled() { .None } else { (try std.sys.Net.accept(fd)).ok() }
+        let next: Option<Incoming> = listener.with { mut socket =>
+            if stop.is_cancelled() { .None } else {
+                match try std.sys.Net.accept(socket.fd) {
+                    .Err(_) => .None,
+                    .Ok(fd) => .Some(incoming(move fd, socket.config)),
+                }
+            }
         }
         let .Some(client) = move next else { return }
-        defer { std.sys.Net.close_quiet(move client) }
+        let .Some(connected) = connect(move client) else { continue }
+        // The timeout task borrows this connection exclusively until it joins.
+        let channel = std.sync.Mutex.new(move connected)
+        defer { disconnect(move std.sync.Mutex.into_inner(move channel)) }
         // An abandoned connection must not retain its worker indefinitely.
         let completed: Option<()> = try {
             with_timeout(std.time.seconds(30)) {
                 let expiry = std.tasks.scope_token()
-                serve(client, app, expiry)?
+                channel.with { mut conn =>
+                    if (try serve(mut conn, app, expiry)) is .Ok(()) { finish(mut conn) }
+                }
             }
         }
         if completed.is_none() { continue }
@@ -123,17 +144,20 @@ priv fn worker(listener: std.sync.Mutex<std.os.Fd>, app: std.sync.Mutex<dav.app.
 }
 
 pub fn run(port: u16, root: str, read_only: bool)
-    needs { std.sys.Net, std.sys.Stdio, std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks, std.sys.Env, std.sys.Signals }
+    needs { std.sys.Poll, std.sys.Net, std.sys.Stdio, std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks, std.sys.Env, std.sys.Signals }
     fails { std.sys.IoError } {
-    let app = std.sync.Mutex.new(dav.app.init(root, read_only, false)?)
+    let config = load_tls(root)?
+    defer { if move config is .Some(server) { tls.TlsServer.close(move server) } }
+    let scheme = if config.is_some() { "https" } else { "http" }
+    let app = std.sync.Mutex.new(dav.app.init(root, read_only, config.is_some())?)
     defer { let _ = std.sync.Mutex.into_inner(move app) }
     let socket = std.sys.Net.listen(std.sys.SocketAddr.localhost(port), std.sys.ListenOptions { backlog: 64 })?
-    let listener = std.sync.Mutex.new(move socket)
-    defer { std.sys.Net.close_quiet(move std.sync.Mutex.into_inner(move listener)) }
-    let bound = listener.with { mut fd => try std.sys.Net.local_port(fd) }?
+    let listener = std.sync.Mutex.new(Listener { fd: move socket, config: std.Option.take(mut config) })
+    defer { close_listener(move std.sync.Mutex.into_inner(move listener)) }
+    let bound = listener.with { mut socket => try std.sys.Net.local_port(socket.fd) }?
     let signals = std.sys.Signals.open([.Int, .Term])?
     defer { std.sys.Signals.close(move signals) ?? () }
-    std.sys.Stdio.write_out("http://127.0.0.1:${bound}/\n")?
+    std.sys.Stdio.write_out("${scheme}://127.0.0.1:${bound}/\n")?
     scope {
         let workers = fork {
             scope {

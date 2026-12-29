@@ -46,7 +46,7 @@ priv fn command(args: [str]) -> Command {
     .Serve { root, port, read_only }
 }
 
-pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Signals } fails { std.sys.IoError } {
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Poll, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Signals } fails { std.sys.IoError } {
     let args = std.os.args()
     match command(args) {
         .Serve { root, port, read_only } => provide { std.tasks.PoolTasks } {
