@@ -103,7 +103,8 @@ Idle resident memory was 3.859 MiB and the macOS physical footprint was
 The timed release was 1,880,134 bytes, 963,004 bytes in a normalized
 single-file tar.gz and 962,905 bytes with plain gzip. A separate stripped
 copy was 1,880,152 bytes or 963,021 bytes as tar.gz. The timed executable
-linked only libSystem.
+linked only libSystem. The [standalone macOS package](../../../docs/conformance.md#standalone-packages)
+also includes notices, instructions and checksums, bringing it to 974,874 bytes.
 
 ## Paired shutdown after GET
 

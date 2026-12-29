@@ -58,7 +58,7 @@ Both runs recorded zero failures, skips, unrun cases and warnings. Counts includ
 
 ## Standalone packages
 
-Each [development archive](../scripts/README.md) was unpacked and passed 112/112 HTTP and HTTPS checks with its own executable. Internal and external checksums matched. The macOS archive also passed all 212 Litmus checks, rclone and curl on both stores. No package was published.
+Each [development archive](../scripts/README.md) was unpacked and passed 112/112 HTTP and HTTPS checks with its own executable. Two independent builds from the same commit produced byte-identical archives and matching checksums. The macOS archive also passed all 212 Litmus checks, rclone and curl on both stores. No package was published.
 
 | Target | Executable bytes | Archive bytes | Runtime and test environment |
 | --- | ---: | ---: | --- |

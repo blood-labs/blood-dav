@@ -54,7 +54,7 @@ Compared with Apache 2.4.58 prefork `-X`, blood-dav used **22–28% less server 
 
 blood-dav passed the separate conditional write checks. Apache returned a weak ETag, so two checks were skipped. Ubuntu’s rclone v1.60.1-DEV accepted a stale overwrite and changed the stored bytes.
 
-The anonymous tests exclude installation, build time and TLS. Billing and bandwidth savings are unmeasured. The local [M1 Pro](benchmarks/m1/README.md) and [M4](benchmarks/m4/README.md) runs used different workloads.
+The anonymous tests exclude installation, build time and TLS. Billing and bandwidth savings are unmeasured. The [M1 Pro tests](benchmarks/m1/README.md) and [seven-server M4 comparison](benchmarks/m4/6a0db19/README.md) used different workloads.
 
 ## What works today
 
