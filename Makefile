@@ -14,6 +14,7 @@ check:
 	test "$$(./build/blood-dav --version)" = "blood-dav 0.1.0-dev"
 	./build/blood-dav --help
 	@status=0; ./build/blood-dav --unknown 2>/dev/null || status=$$?; test "$$status" = 2
+	python3 tests/loopback.py ./build/blood-dav
 
 release:
 	mkdir -p build
