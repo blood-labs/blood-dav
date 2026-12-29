@@ -97,9 +97,9 @@ priv fn failure(code: u16) -> dav.Response {
     dav.Response { status: code }
 }
 
-pub struct Denied {
-    uri: str,
-    child: bool,
+pub enum Denied {
+    Locked { uri: str, child: bool },
+    Listing { member: str, code: u16 },
 }
 
 priv fn forbidden(code: u16, condition: str, uri: str) -> dav.Response {
@@ -122,8 +122,13 @@ priv fn conflict(uri: str, condition: str, dependency: str) -> dav.Response {
 }
 
 pub fn denied(reason: Denied, multistatus: bool) -> dav.Response {
-    if multistatus && reason.child { return conflict(reason.uri, "lock-token-submitted", "") }
-    forbidden(423, "lock-token-submitted", reason.uri)
+    match reason {
+        .Locked { uri, child } => {
+            if multistatus && child { return conflict(uri, "lock-token-submitted", "") }
+            forbidden(423, "lock-token-submitted", uri)
+        },
+        .Listing { member, code } => dav.tree_response(code, member, ""),
+    }
 }
 
 priv fn timeout(request: dav.Request) -> u64 {
@@ -180,7 +185,7 @@ pub fn acquire(mut book: Book, mut files: dav.storage.Store, r: dav.Request, pat
     }
     let code: u16 = 200
     if existing.is_none() {
-        if blocker(book, path, tokens, r.principal, true, false) is .Some(reason) { return denied(reason, false) }
+        if blocker(book, files, path, tokens, r.principal, true, false) is .Some(reason) { return denied(reason, false) }
         code = dav.storage.put(mut files, path, b"")
         if code != 201 { return failure(code) }
     }
@@ -204,35 +209,82 @@ pub fn unlock(mut book: Book, path: str, r: dav.Request, mapped: bool) -> dav.Re
     failure(204)
 }
 
-// A change to membership affects the parent even with a depth-zero lock.
-// One submitted token suffices for a set of shared locks on the same resource.
-// Record the lock root separately from whether the failure is nested.
-pub fn blocker(book: Book, path: str, submitted: Vec<str>, principal: str, membership: bool, tree: bool) -> Option<Denied> {
-    if book.active.is_empty() { return .None }
-    let parent = std.path.parent(path) ?? "/"
-    for lock in book.active {
-        let direct = covers(lock, path)
-        let ancestor = membership && covers(lock, parent)
-        let nested = tree && dav.paths.within(lock.path, path)
-        if !direct && !ancestor && !nested { continue }
-        if lock.creator == principal && submitted.contains(lock.token) { continue }
-        let member = Denied { uri: href(lock), child: nested && !direct }
-        if !lock.shared { return .Some(member) }
-        let ok = false
-        for peer in book.active {
-            if !peer.shared || peer.creator != principal || !submitted.contains(peer.token) { continue }
-            if (!direct || covers(peer, path)) && (!ancestor || covers(peer, parent)) && (!nested || covers(peer, lock.path)) {
-                ok = true
-                break
+@derive(Copy)
+priv enum Coverage { Missing, Here, Tree }
+
+// Multiple shared locks on one resource are alternatives (§6.2). A token
+// covering the parent need not be the token that covers an affected child.
+priv fn coverage(book: Book, path: str, submitted: Vec<str>, principal: str) -> Coverage {
+    let result = Coverage.Missing
+    for peer in book.active {
+        if !peer.shared || peer.creator != principal || !submitted.contains(peer.token) || !covers(peer, path) { continue }
+        if peer.deep { return .Tree }
+        result = .Here
+    }
+    result
+}
+
+// Only necessary when a shallow token overlaps an unsubmitted deep lock.
+// Check every affected member until another submitted deep token covers the
+// rest of that subtree. The traversal needs names and kinds, not file hashes.
+priv fn check_shared(book: Book, files: dav.storage.Store, path: str, submitted: Vec<str>, principal: str,
+    mut todo: Vec<str>) -> Option<Denied> needs { std.sys.Fs } {
+    while !todo.is_empty() {
+        let dir = todo.pop() ?? ""
+        let entries = match try dav.storage.list(files, dir, false) {
+            .Ok(children) => children,
+            .Err(err) => {
+                let member = if dir == path { "" } else { dav.paths.collection(dir) }
+                return .Some(.Listing { member, code: dav.storage.status(err) })
+            },
+        }
+        for entry in entries {
+            match coverage(book, entry.path, submitted, principal) {
+                .Missing => {
+                    let key = if entry.dir { dav.paths.collection(entry.path) } else { entry.path.clone() }
+                    return .Some(.Locked { uri: dav.paths.encode(key), child: true })
+                },
+                .Here => if entry.dir && !todo.contains(entry.path) { todo.push(entry.path.clone()) },
+                .Tree => {},
             }
         }
-        if !ok { return .Some(member) }
     }
     .None
 }
 
-priv fn allows(book: Book, path: str, submitted: Vec<str>, membership: bool, tree: bool) -> bool {
-    blocker(book, path, submitted, "", membership, tree).is_none()
+// A change to membership affects the parent even with a depth-zero lock.
+// Check the parent, the affected resource and any lock roots inside the tree.
+pub fn blocker(book: Book, files: dav.storage.Store, path: str, submitted: Vec<str>, principal: str,
+    membership: bool, tree: bool) -> Option<Denied> needs { std.sys.Fs } {
+    if book.active.is_empty() { return .None }
+    let parent = std.path.parent(path) ?? "/"
+    let todo = Vec.new<str>()
+    for lock in book.active {
+        if lock.creator == principal && submitted.contains(lock.token) { continue }
+        if membership && covers(lock, parent) &&
+            (!lock.shared || coverage(book, parent, submitted, principal) is .Missing) {
+            return .Some(.Locked { uri: href(lock), child: false })
+        }
+        let direct = covers(lock, path)
+        let child = !direct && tree && dav.paths.within(lock.path, path)
+        if !direct && !child { continue }
+        if !lock.shared { return .Some(.Locked { uri: href(lock), child }) }
+        let root = if child { lock.path.clone() } else { path.clone() }
+        match coverage(book, root, submitted, principal) {
+            .Missing => {
+                // Before creation only the parent's membership changes.
+                if direct && membership && lock.path != path && !dav.storage.mapped(files, path, false) { continue }
+                return .Some(.Locked { uri: href(lock), child })
+            },
+            .Here => {
+                if tree && lock.deep && !todo.contains(root) && dav.storage.mapped(files, root, true) {
+                    todo.push(root)
+                }
+            },
+            .Tree => {},
+        }
+    }
+    check_shared(book, files, path, submitted, principal, mut todo)
 }
 
 priv fn active(book: Book, path: str, token: str) -> bool {
@@ -243,14 +295,33 @@ priv fn active(book: Book, path: str, token: str) -> bool {
 }
 
 test "a collection lock protects descendants until expiry" {
-    let book = Book {}
-    book.active.push(Lock { path: "/a", deep: true, shared: false, token: "token", owner: "", until: 20000000000 })
-    assert !allows(book, "/a/b", [], true, false)
-    assert allows(book, "/a/b", ["token"], true, false)
-    assert allows(book, "/ab", [], true, false)
-    assert discover(book, "/a/b", 15000000000).contains("Second-5")
-    prune(mut book, 20000000000)
-    assert allows(book, "/a/b", [], true, false)
+    provide { std.sys.Host } {
+        let files = dav.storage.open("")?
+        let book = Book {}
+        book.active.push(Lock { path: "/a", deep: true, shared: false, token: "token", owner: "", until: 20000000000 })
+        assert blocker(book, files, "/a/b", [], "", true, false).is_some()
+        assert blocker(book, files, "/a/b", ["token"], "", true, false).is_none()
+        assert blocker(book, files, "/ab", [], "", true, false).is_none()
+        assert discover(book, "/a/b", 15000000000).contains("Second-5")
+        prune(mut book, 20000000000)
+        assert blocker(book, files, "/a/b", [], "", true, false).is_none()
+    }
+}
+
+test "a shallow shared token grants no rights over another creator's descendants" {
+    provide { std.sys.Host } {
+        let files = dav.storage.open("")?
+        assert dav.storage.mkdir(mut files, "/a") == 201
+        assert dav.storage.put(mut files, "/a/b", "data") == 201
+        let book = Book {}
+        book.active.push(Lock { path: "/a", deep: true, shared: true, token: "deep", creator: "one", owner: "", until: 999 })
+        book.active.push(Lock { path: "/a", deep: false, shared: true, token: "shallow", creator: "two", owner: "", until: 999 })
+        let denied = blocker(book, files, "/a", ["shallow", "deep"], "two", true, true)
+        assert denied is .Some(.Locked { uri, child }) && child && uri == "/a/b"
+        assert blocker(book, files, "/a", ["deep"], "one", true, true).is_none()
+        book.active.push(Lock { path: "/a/b", deep: false, shared: true, token: "file", creator: "two", owner: "", until: 999 })
+        assert blocker(book, files, "/a", ["shallow", "file"], "two", true, true).is_none()
+    }
 }
 
 priv fn skip(s: str, mut i: u64) {

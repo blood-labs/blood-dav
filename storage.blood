@@ -249,19 +249,19 @@ pub fn stat(s: Store, path: str) -> Option<dav.Entry> needs { std.sys.Fs } {
     disk_entry(s, path, info)
 }
 
-priv fn disk_entry(s: Store, path: str, info: std.sys.Stat) -> Option<dav.Entry> needs { std.sys.Fs } {
+priv fn disk_entry(s: Store, path: str, info: std.sys.Stat, validators: bool = true) -> Option<dav.Entry> needs { std.sys.Fs } {
     let mtime = seconds(info.modified)
     if info.kind is .Dir {
         return .Some(dav.Entry { path: path.clone(), dir: true, modified: mtime })
     }
     if !(info.kind is .File) { return .None }
     // An unavailable validator must not hide an existing file from If-None-Match.
-    let tag = file_tag(s, local(s, path), info) ?? ""
+    let tag = if validators { file_tag(s, local(s, path), info) ?? "" } else { "" }
     .Some(dav.Entry { path: path.clone(), dir: false, modified: mtime, size: info.len, etag: tag })
 }
 
 // A failed enumeration must never look like an empty collection to a sync client.
-pub fn list(s: Store, path: str) -> Vec<dav.Entry> needs { std.sys.Fs } fails { std.sys.IoError } {
+pub fn list(s: Store, path: str, validators: bool = true) -> Vec<dav.Entry> needs { std.sys.Fs } fails { std.sys.IoError } {
     let result = Vec.new<dav.Entry>()
     if !allowed(path) { fail std.sys.IoError { kind: .Denied, path: path.clone() } }
     if s.root.is_empty() {
@@ -278,7 +278,7 @@ pub fn list(s: Store, path: str) -> Vec<dav.Entry> needs { std.sys.Fs } fails { 
             if !allowed(key) { continue }
             // The directory may allow listing names but deny looking them up.
             let info = disk_stat(s, key)?
-            if disk_entry(s, key, info) is .Some(entry) { result.push(entry) }
+            if disk_entry(s, key, info, validators) is .Some(entry) { result.push(entry) }
         }
     }
     result
