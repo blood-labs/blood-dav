@@ -5,6 +5,12 @@ namespace dav.server
 priv fn prepare(mut state: dav.app.State, req: dav.Request)
     -> (dav.Response, Option<std.os.Fd>) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
     let reply = dav.app.handle(mut state, req)
+    // A missing resource, precondition or lock can stop dispatch before
+    // the DAV method sees the XML. Honor RFC 4918 §§8.1–8.2 on these
+    // rejections without reparsing successes or replacing access denials.
+    if reply.status >= 404 && reply.status < 500 && dav.properties.malformed_request_xml(req) {
+        return (dav.Response { status: 400 }, .None)
+    }
     if reply.stream_path.is_empty() || req.method == "HEAD" {
         return (reply, .None)
     }

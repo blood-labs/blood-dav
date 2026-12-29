@@ -105,6 +105,26 @@ class BodyContract:
                 self.assertEqual(ET.fromstring(xml).findtext(f".//{DAV}owner"), "Ω 🖋")
                 self.expect(204, "UNLOCK", path, **{"Lock-Token": lock["Lock-Token"]})
 
+    def test_malformed_xml_on_early_method_errors(self):
+        self.expect(201, "PUT", "/file", b"original")
+        stale = {"If-Match": '"stale"'}
+        for method, valid in (("PROPFIND", FIND), ("PROPPATCH", PATCH), ("LOCK", LOCK)):
+            with self.subTest(method=method):
+                self.expect(412, method, "/file", valid.encode(), **stale)
+                self.expect(400, method, "/file", b"<broken>", **stale)
+                if method != "LOCK":
+                    self.expect(404, method, "/missing", valid.encode())
+                    self.expect(400, method, "/missing", b"<unbound:tag/>")
+        self.expect(404, "PROPFIND", "/missing")
+        self.expect(412, "PUT", "/file", b"<broken>", **stale, **{"Content-Type": "text/xml"})
+        headers, _ = self.expect(200, "LOCK", "/file", LOCK.encode())
+        self.expect(423, "PROPPATCH", "/file", PATCH.encode())
+        self.expect(400, "PROPPATCH", "/file", b"<broken>")
+        self.expect(204, "UNLOCK", "/file", **{"Lock-Token": headers["Lock-Token"]})
+        self.assertEqual(self.expect(200, "GET", "/file")[1], b"original")
+        _, reply = self.expect(207, "PROPFIND", "/file", FIND.encode(), Depth="0")
+        self.assertIn("404", ET.fromstring(reply).findtext(f".//{DAV}status"))
+
     def test_lockinfo_allows_one_owner_and_ignores_extensions(self):
         for old, new in (("<owner>", "<owner/><owner>"), ("<owner>", "text<owner>"),
                          ("<lockscope>", "<lockscope>text"), ("<locktype>", "<locktype>text"),
@@ -225,6 +245,22 @@ class Disk(BodyContract, Server):
         self.addCleanup(directory.cleanup)
         self.arguments = [directory.name]
         super().setUp()
+
+
+class ReadOnly(Server):
+    arguments = ["--memory", "--read-only"]
+
+    def test_access_denial_precedes_xml_errors(self):
+        for method in ("PROPPATCH", "LOCK"):
+            self.expect(403, method, "/", b"<broken>")
+
+
+class Protected(Server):
+    environment = {"BLOOD_DAV_AUTH": "test:local"}
+
+    def test_challenge_precedes_xml_errors(self):
+        for method in ("PROPFIND", "PROPPATCH", "LOCK"):
+            self.expect(401, method, "/", b"<broken>")
 
 
 if __name__ == "__main__":
