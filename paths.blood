@@ -1,0 +1,65 @@
+namespace dav.paths
+
+/// Decode segments independently. A resource name never introduces a separator.
+pub fn decode(target: str) -> Option<str> {
+    if !target.starts_with("/") || target.contains("#") { return .None }
+    let end = target.find("?") ?? target.len()
+    let raw = target[..end].clone()
+    let out = ""
+    for part in raw.split("/") {
+        if part.is_empty() { continue }
+        let segment = ""
+        if (try std.url.decode_segment(part, mut segment)).is_err() { return .None }
+        if segment == "." || segment == ".." || segment.contains("/") || segment.contains("\\") { return .None }
+        if out.is_empty() && segment.eq_ignore_ascii_case(".blood-dav") { return .None }
+        for c in segment.chars() {
+            if c < 32 || c == 127 || c == 65534 || c == 65535 { return .None }
+        }
+        out.push("/")
+        out.push(segment)
+    }
+    if out.is_empty() { return .Some("/") }
+    .Some(move out)
+}
+
+pub fn encode(path: str) -> str {
+    let out = ""
+    let first = true
+    for part in path.split("/") {
+        if !first { out.push("/") }
+        std.url.encode_component(mut out, part)
+        first = false
+    }
+    out
+}
+
+/// Absolute Destination and If resource tags must name the same authority.
+pub fn local(uri: str, host: str) -> Option<str> {
+    if uri.starts_with("/") { return decode(uri) }
+    if !uri.starts_with("http://") || host.is_empty() { return .None }
+    let rest = uri[7..]
+    let slash = rest.find("/") ?? rest.len()
+    if !rest[..slash].eq_ignore_ascii_case(host) { return .None }
+    if slash == rest.len() { return .Some("/") }
+    decode(rest[slash..])
+}
+
+pub fn within(path: str, root: str) -> bool {
+    root == "/" || root == path || (path.starts_with(root) && path.len() > root.len() && path.byte(root.len()) == 47)
+}
+
+test "round-trip a DAV resource name" {
+    let path = "/a+b/100% #1/é"
+    assert decode(encode(path)) is .Some(p) && p == path
+    assert encode("/a b/") == "/a%20b/"
+    assert local("http://localhost:8000/file%20name", "localhost:8000") is .Some(p) && p == "/file name"
+    assert local("http://other/item", "localhost:8000").is_none()
+    assert within("/a/b", "/a") && !within("/ab", "/a")
+}
+
+test "resource paths share a single root" {
+    assert decode("/dir//file/?q=1") is .Some(p) && p == "/dir/file"
+    assert decode("/.blood-dav/props").is_none()
+    assert decode("/a/../b").is_none()
+    assert decode("/a%2Fb").is_none()
+}

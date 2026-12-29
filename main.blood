@@ -1,30 +1,57 @@
 namespace dav
 
 priv const VERSION: str = "blood-dav 0.1.0-dev\n"
-priv const USAGE: str = "Usage: blood-dav --memory [--port PORT] | --help | --version\n"
+priv const USAGE: str = "Usage: blood-dav [DIRECTORY | --memory] [--port PORT] [--read-only]\n       blood-dav --help | --version\nServes the current directory on 127.0.0.1:8080 by default. Use port 0 for an ephemeral port.\n"
 
-@derive(Copy)
-priv enum Command { Help, Version, Serve { port: u16 }, Invalid }
-
-priv fn command(args: [str]) -> Command {
-    if args.is_empty() { return .Help }
-    if args[0] == "--memory" {
-        if args.len() == 1 { return .Serve { port: 8080 } }
-        if args.len() != 3 || args[1] != "--port" { return .Invalid }
-        let port = std.num.parse_u64(args[2]) ?? 65536
-        if port > 65535 { return .Invalid }
-        return .Serve { port: port.to_u16() }
-    }
-    if args.len() != 1 { return .Invalid }
-    if args[0] == "--version" { return .Version }
-    if args[0] == "--help" { return .Help }
-    .Invalid
+priv enum Command {
+    Help, Version, Invalid,
+    Serve { root: str, port: u16, read_only: bool },
 }
 
-pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Net } fails { std.sys.IoError } {
+priv fn command(args: [str]) -> Command {
+    if args.len() == 1 && args[0] == "--version" { return .Version }
+    if args.len() == 1 && args[0] == "--help" { return .Help }
+    let root = "."
+    let has_root = false
+    let port: u16 = 8080
+    let has_port = false
+    let read_only = false
+    let i: u64 = 0
+    while i < args.len() {
+        let flag = args[i]
+        if flag == "--port" {
+            i += 1
+            if has_port || i == args.len() { return .Invalid }
+            let raw = args[i]
+            if raw.is_empty() { return .Invalid }
+            for c in raw.chars() {
+                if c < 48 || c > 57 { return .Invalid }
+            }
+            let n = std.num.parse_u64(raw) ?? 65536
+            if n > 65535 { return .Invalid }
+            port = n.to_u16()
+            has_port = true
+        } else if flag == "--read-only" {
+            if read_only { return .Invalid }
+            read_only = true
+        } else {
+            if has_root || flag.is_empty() { return .Invalid }
+            if flag == "--memory" { root = "" }
+            else if flag.starts_with("-") { return .Invalid }
+            else { root = flag.clone() }
+            has_root = true
+        }
+        i += 1
+    }
+    .Serve { root, port, read_only }
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { std.sys.IoError } {
     let args = std.os.args()
     match command(args) {
-        .Serve { port } => dav.server.run(port)?,
+        .Serve { root, port, read_only } => provide { std.tasks.PoolTasks } {
+            dav.server.run(port, root, read_only)?
+        },
         .Version => std.sys.Stdio.write_out(VERSION)?,
         .Help => std.sys.Stdio.write_out(USAGE)?,
         .Invalid => {
@@ -43,11 +70,19 @@ test "help and version are explicit commands" {
 test "reject ambiguous arguments" {
     assert command(["--help", "--version"]) is .Invalid
     assert command(["--other"]) is .Invalid
+    assert command(["foo", "--memory"]) is .Invalid
+    assert command(["--memory", "foo"]) is .Invalid
+    assert command(["--read-only", "--read-only"]) is .Invalid
+    assert command(["--port", "80", "--port", "80"]) is .Invalid
 }
 
-test "select an ephemeral or explicit port" {
-    assert command(["--memory"]) is .Serve { port } && port == 8080
-    assert command(["--memory", "--port", "0"]) is .Serve { port } && port == 0
+test "select storage and port independently" {
+    let empty: Vec<str> = []
+    assert command(empty) is .Serve { root, port, read_only } && root == "." && port == 8080 && !read_only
+    assert command(["--port", "0", "--memory"]) is .Serve { root, port, .. } && root == "" && port == 0
+    assert command(["--read-only", "vault"]) is .Serve { root, read_only, .. } && root == "vault" && read_only
     assert command(["--memory", "--port", "65536"]) is .Invalid
-    assert command(["--memory", "--port", "abc"]) is .Invalid
+    assert command(["--port", "abc"]) is .Invalid
+    assert command(["--port", "-1"]) is .Invalid
+    assert command(["--port"]) is .Invalid
 }

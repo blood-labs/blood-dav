@@ -1,0 +1,117 @@
+namespace dav.storage
+
+priv fn contract(mut s: Store) needs { std.sys.Fs, std.sys.Clock, std.r#test.Asserts } fails { std.sys.IoError } {
+    assert stat(s, "/") is .Some(root) && root.dir
+    assert list(s, "/").len() == 0
+    assert put(mut s, "/absent/item", "data") == 409
+    assert mkdir(mut s, "/absent/subdir") == 409
+    assert mkdir(mut s, "/a") == 201
+    assert mkdir(mut s, "/a") == 405
+    assert put(mut s, "/a", "data") == 403
+    assert put(mut s, "/a/雪", "") == 201
+    assert put(mut s, "/a/雪", "aaa") == 204
+    let first = stat(s, "/a/雪")
+    assert first is .Some(file) && !file.dir && file.size == 3 && file.etag.starts_with("\"")
+    assert put(mut s, "/a/雪", "bbb") == 204
+    let current = stat(s, "/a/雪")
+    assert current is .Some(v) && first is .Some(u) && v.etag != u.etag
+    assert read(s, "/a/雪")? == std.bytes.of_str("bbb")
+    assert mkdir(mut s, "/a/sub") == 201
+    assert put(mut s, "/a/sub/a #2", "content") == 201
+    assert list(s, "/a").len() == 2
+    assert list(s, "/").len() == 1
+    assert copy(mut s, "/a", "/a/self", false, true, false) == 403
+    assert copy(mut s, "/a", "/ab", false, false, true) == 201
+    assert list(s, "/ab").is_empty()
+    assert copy(mut s, "/a", "/ab", false, false, false) == 412
+    assert copy(mut s, "/a", "/ab", false, true, false) == 204
+    assert read(s, "/ab/sub/a #2")? == std.bytes.of_str("content")
+    assert put(mut s, "/ab/extra", "surplus") == 201
+    assert copy(mut s, "/a", "/ab", true, true, false) == 204
+    assert stat(s, "/a").is_none()
+    assert stat(s, "/ab/extra").is_none()
+    assert read(s, "/ab/雪")? == std.bytes.of_str("bbb")
+    assert put(mut s, "/a", "sibling") == 201
+    assert remove(mut s, "/ab") == 204
+    assert remove(mut s, "/ab") == 404
+    assert read(s, "/a")? == std.bytes.of_str("sibling")
+    assert remove(mut s, "/") == 403
+    assert put(mut s, "/../outside", "outside") == 403
+    assert mkdir(mut s, "/.blood-dav") == 403
+    assert stat(s, "/.BLOOD-DAV").is_none()
+}
+
+test "memory tree contract and instance isolation" {
+    provide { std.sys.Host } {
+        let s = open("")?
+        contract(mut s)?
+        let separate = open("")?
+        assert list(separate, "/").is_empty()
+    }
+}
+
+test "disk tree contract and restart persistence" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("dav-storage-")?
+        defer { temp.close() ?? () }
+        let s = open(temp.path())?
+        contract(mut s)?
+        let later = open(temp.path())?
+        assert read(later, "/a")? == std.bytes.of_str("sibling")
+        assert std.sys.Fs.list(temp.path())?.len() == 1
+    }
+}
+
+test "disk links are absent from listings and cannot act as parents" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("dav-links-")?
+        defer { temp.close() ?? () }
+        let target = temp.join("other")?
+        std.sys.Fs.create_dir(target)?
+        let base = temp.join("root")?
+        std.sys.Fs.create_dir(base)?
+        let s = open(base)?
+        std.sys.Fs.symlink(target, temp.join("root/link")?)?
+        assert stat(s, "/link").is_none()
+        assert list(s, "/").is_empty()
+        assert put(mut s, "/link/item", "data") != 201
+        assert put(mut s, "/link", "data") != 201
+        assert std.sys.Fs.list(target)?.is_empty()
+    }
+}
+
+test "failed recursive copy leaves the old destination and no staging directory" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("dav-rollback-")?
+        defer { temp.close() ?? () }
+        let s = open(temp.path())?
+        assert mkdir(mut s, "/src") == 201
+        assert put(mut s, "/src/file", "new") == 201
+        assert mkdir(mut s, "/dst") == 201
+        assert put(mut s, "/dst/file", "old") == 201
+        std.sys.Fs.symlink("file", temp.join("src/link")?)?
+        assert copy(mut s, "/src", "/dst", false, true, false) == 403
+        assert read(s, "/dst/file")? == std.bytes.of_str("old")
+        assert read(s, "/src/file")? == std.bytes.of_str("new")
+        assert std.sys.Fs.list(temp.path())?.len() == 2
+    }
+}
+
+test "disk entity tags cover binary data across multiple reads" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("dav-etag-")?
+        defer { temp.close() ?? () }
+        let s = open(temp.path())?
+        let bytes = Vec.filled<u8>(200000, 255)
+        bytes[0] = 0
+        let digest = std.enc.hex_32(std.crypto.sha256(bytes))
+        assert put(mut s, "/binary", bytes) == 201
+        assert stat(s, "/binary") is .Some(item) && item.etag.contains(digest)
+        assert copy(mut s, "/binary", "/copy", false, false, false) == 201
+        assert read(s, "/copy")? == bytes
+        assert copy(mut s, "/binary", "/copy", true, true, false) == 204
+        assert stat(s, "/binary").is_none()
+        assert remove(mut s, "/copy") == 204
+        assert std.sys.Fs.list(temp.path())?.is_empty()
+    }
+}

@@ -1,5 +1,6 @@
 """Black-box checks for the native process. Only the test driver uses Python."""
 import http.client
+import os
 import select
 import socket
 import subprocess
@@ -14,7 +15,8 @@ DAV = "{DAV:}"
 class Loopback(unittest.TestCase):
     def setUp(self):
         self.process = subprocess.Popen(
-            [sys.argv[1], "--memory", "--port", "0"],
+            [sys.argv[1], *getattr(self, "arguments", ["--memory"]), "--port", "0"],
+            env={**{k: v for k, v in os.environ.items() if k != "BLOOD_DAV_AUTH"}, **getattr(self, "environment", {})},
             stdout=subprocess.PIPE,
             text=True,
         )
@@ -71,7 +73,7 @@ class Loopback(unittest.TestCase):
     def test_multiple_connections(self):
         status, headers, _ = self.request("OPTIONS")
         self.assertEqual(status, 200)
-        self.assertEqual(set(headers["Allow"].split(", ")), {"OPTIONS", "PROPFIND"})
+        self.assertTrue({"OPTIONS", "PROPFIND", "GET", "PUT"}.issubset(headers["Allow"].split(", ")))
         self.assertEqual(self.request("PROPFIND", "/missing")[0], 404)
         self.assertEqual(self.request("PROPFIND", Depth="1")[0], 207)
 

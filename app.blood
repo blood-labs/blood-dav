@@ -1,0 +1,150 @@
+namespace dav.app
+
+pub struct State {
+    pub files: dav.storage.Store,
+    pub read_only: bool,
+    auth: str,
+}
+
+pub fn init(root: str, read_only: bool) -> State needs { std.sys.Fs, std.sys.Clock, std.sys.Env } fails { std.sys.IoError } {
+    let auth = ""
+    if std.sys.Env.var("BLOOD_DAV_AUTH") is .Some(pair) {
+        let first = pair.find(":") ?? 0
+        if first == 0 || first + 1 == pair.len() {
+            fail std.sys.IoError { kind: .Invalid, path: "BLOOD_DAV_AUTH" }
+        }
+        auth = std.enc.base64_str(pair, .Standard)
+    }
+    State { files: dav.storage.open(root)?, read_only, auth }
+}
+
+priv fn status(code: u16) -> dav.Response {
+    dav.Response { status: code }
+}
+
+pub fn authorized(state: State, r: dav.Request) -> bool {
+    let expected = state.auth
+    if expected.is_empty() { return true }
+    let .Some(raw) = r.headers.get_view("authorization") else { return false }
+    let pair = raw.split_whitespace()
+    pair.len() == 2 && pair[0].eq_ignore_ascii_case("Basic") && pair[1] == expected
+}
+
+priv fn methods(read_only: bool) -> str {
+    let base = "Allow: OPTIONS, GET, HEAD, PROPFIND"
+    if read_only { return "${base}\r\n" }
+    "${base}, PUT, MKCOL, COPY, MOVE, DELETE\r\n"
+}
+
+priv fn validators(item: dav.Entry) -> str {
+    let out = "Last-Modified: ${dav.dates.format(item.modified)}\r\n"
+    if !item.etag.is_empty() { out.push("ETag: ${item.etag}\r\n") }
+    out
+}
+
+priv fn download(files: dav.storage.Store, item: dav.Entry, r: dav.Request) -> dav.Response needs { std.sys.Fs } {
+    if item.dir { return status(405) }
+    let headers = validators(item)
+    headers.push("Content-Type: application/octet-stream\r\nAccept-Ranges: bytes\r\n")
+    let first: u64 = 0
+    let limit = item.size
+    let code: u16 = 200
+    if r.method == "GET" && dav.conditions.range_allowed(r, item) && r.headers.get_view("range") is .Some(value) {
+        match dav.conditions.range(value, item.size) {
+            .Full => (),
+            .Unsatisfied => return dav.Response { status: 416, headers: "Content-Range: bytes */${item.size}\r\n" },
+            .Part { start, end } => {
+                first = start
+                limit = end
+                code = 206
+                headers.push("Content-Range: bytes ${first}-${limit-1}/${item.size}\r\n")
+            },
+        }
+    }
+    if r.method == "HEAD" {
+        headers.push("Content-Length: ${item.size}\r\n")
+        return dav.Response { status: code, headers }
+    }
+    if item.size > 67108864 && !files.root.is_empty() { return status(507) }
+    let .Ok(bytes) = try dav.storage.read(files, item.path) else { return status(500) }
+    if bytes.len() != item.size { return status(409) }
+    if code == 206 { return dav.Response { status: code, headers, body: bytes.slice(first, limit) } }
+    dav.Response { status: code, headers, body: bytes }
+}
+
+priv fn discover(state: State, item: dav.Entry, r: dav.Request) -> dav.Response needs { std.sys.Fs } {
+    let depth = r.headers.get("depth") ?? "infinity"
+    if depth != "0" && depth != "1" && depth != "infinity" { return status(400) }
+    if !r.body.is_empty() { return status(501) }
+    let entries = Vec.new<dav.Entry>()
+    entries.push(item.clone())
+    if depth != "0" && item.dir {
+        let children = dav.storage.list(state.files, item.path)
+        if depth == "infinity" && !children.is_empty() { return status(403) }
+        for child in children { entries.push(child.clone()) }
+    }
+    let xml = "<D:multistatus xmlns:D=\"DAV:\">"
+    for entry in entries {
+        let href = dav.paths.encode(entry.path)
+        if entry.dir && href != "/" { href.push("/") }
+        let kind = if entry.dir { "<D:collection/>" } else { "" }
+        xml.push("<D:response><D:href>${href}</D:href><D:propstat><D:prop><D:resourcetype>${kind}</D:resourcetype></D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response>")
+    }
+    xml.push("</D:multistatus>")
+    dav.Response { status: 207, headers: "Content-Type: application/xml; charset=utf-8\r\n", body: std.bytes.of_str(xml) }
+}
+
+priv fn relocate(mut state: State, path: str, r: dav.Request) -> dav.Response needs { std.sys.Fs } {
+    let .Some(dest) = r.headers.get_view("destination") else { return status(400) }
+    let host = r.headers.get("host") ?? ""
+    let .Some(dst) = dav.paths.local(dest, host) else { return status(502) }
+    if dav.paths.within(dst, path) || dav.paths.within(path, dst) { return status(403) }
+    let depth = r.headers.get("depth") ?? "infinity"
+    let is_move = r.method == "MOVE"
+    if depth != "infinity" && (is_move || depth != "0") { return status(400) }
+    let overwrite = r.headers.get("overwrite") ?? "T"
+    if overwrite != "T" && overwrite != "F" { return status(400) }
+    status(dav.storage.copy(mut state.files, path, dst, is_move, overwrite == "T", depth == "0"))
+}
+
+/// The transport holds the state mutex through validation and commit. It reads
+/// the request before taking the mutex and writes the response after releasing it.
+pub fn handle(mut state: State, request: dav.Request) -> dav.Response needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    if !authorized(state, request) {
+        return dav.Response { status: 401, headers: "WWW-Authenticate: Basic realm=\"blood-dav\"\r\n" }
+    }
+    let method = request.method
+    if method == "OPTIONS" { return dav.Response { status: 200, headers: methods(state.read_only) } }
+    let .Some(path) = dav.paths.decode(request.target) else { return status(400) }
+    let read = method == "GET" || method == "HEAD"
+    if state.read_only && !read && method != "PROPFIND" { return status(403) }
+    let existing = dav.storage.stat(state.files, path)
+    if existing is .Some(item) {
+        let result = dav.conditions.check(request, true, item.etag, item.modified)
+        if result != 0 { return dav.Response { status: result, headers: validators(item) } }
+        if read { return download(state.files, item, request) }
+        if method == "PROPFIND" { return discover(state, item, request) }
+    } else {
+        if read || method == "PROPFIND" { return status(404) }
+        let result = dav.conditions.check(request, false, "", 0)
+        if result != 0 { return status(result) }
+    }
+    if method == "PUT" {
+        if request.headers.contains("content-range") || request.target.ends_with("/") { return status(400) }
+        let result = dav.storage.put(mut state.files, path, request.body)
+        if result < 300 && dav.storage.stat(state.files, path) is .Some(new_file) {
+            return dav.Response { status: result, headers: validators(new_file) }
+        }
+        return status(result)
+    }
+    if method == "MKCOL" {
+        if !request.body.is_empty() { return status(415) }
+        return status(dav.storage.mkdir(mut state.files, path))
+    }
+    if method == "DELETE" {
+        if (request.headers.get("depth") ?? "infinity") != "infinity" { return status(400) }
+        return status(dav.storage.remove(mut state.files, path))
+    }
+    if method == "COPY" || method == "MOVE" { return relocate(mut state, path, request) }
+    dav.Response { status: 405, headers: methods(state.read_only) }
+}

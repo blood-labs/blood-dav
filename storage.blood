@@ -1,0 +1,341 @@
+namespace dav.storage
+
+// One Store per served root. An empty root selects a per-instance in-memory
+// tree. The caller serializes mutations and precondition checks together.
+pub struct Store {
+    pub root: str,
+    nodes: Map<str, Node>,
+    sequence: u64 = 0,
+}
+
+priv struct Node {
+    dir: bool,
+    modified: u64,
+    data: Vec<u8> = [],
+    etag: str = "",
+}
+
+priv fn seconds(t: std.time.Timestamp) -> u64 {
+    if t.ns < 0 { return 0 }
+    (t.ns / 1000000000).to_u64()
+}
+
+pub fn open(root: str) -> Store needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    let items = Map.new<str, Node>()
+    if root.is_empty() {
+        items.insert("/", Node { dir: true, modified: seconds(std.sys.Clock.wall()) })
+        return Store { root: "", nodes: items }
+    }
+    let resolved = std.sys.Fs.resolve(root)?
+    if !(std.sys.Fs.stat(resolved)?.kind is .Dir) {
+        fail std.sys.IoError { kind: .NotDir, path: resolved }
+    }
+    Store { root: resolved, nodes: items }
+}
+
+// Only decoded, canonical DAV paths enter storage. Reject ambiguous names,
+// including the private property directory on case-insensitive filesystems.
+priv fn allowed(path: str) -> bool {
+    if path == "/" { return true }
+    if !path.starts_with("/") || path.contains("\\") || path.contains("\0") { return false }
+    let parts = path[1..].clone().split("/")
+    for name in parts {
+        if name.is_empty() || name == "." || name == ".." || name.eq_ignore_ascii_case(".blood-dav") {
+            return false
+        }
+    }
+    true
+}
+
+priv fn local(s: Store, path: str) -> str {
+    if path == "/" { return s.root.clone() }
+    std.path.join(s.root, path[1..].clone())
+}
+
+priv fn parent(path: str) -> str {
+    std.path.parent(path) ?? "/"
+}
+
+// Fs.stat is lstat. Never follow symlink components or open devices. This
+// path-based API assumes that outside processes do not race directory changes.
+priv fn disk_stat(s: Store, path: str) -> std.sys.Stat needs { std.sys.Fs } fails { std.sys.IoError } {
+    let p = s.root.clone()
+    if path != "/" {
+        for part in path[1..].clone().split("/") {
+            if !(std.sys.Fs.stat(p)?.kind is .Dir) {
+                fail std.sys.IoError { kind: .NotDir, path: p }
+            }
+            p = std.path.join(p, part)
+        }
+    }
+    std.sys.Fs.stat(p)?
+}
+
+priv fn kind(s: Store, path: str) -> Option<std.sys.FileKind> needs { std.sys.Fs } {
+    if !allowed(path) { return .Some(.Other) }
+    if s.root.is_empty() {
+        let .Some(item) = s.nodes.get_view(path) else { return .None }
+        if item.dir { return .Some(.Dir) }
+        return .Some(.File)
+    }
+    try {
+        .Some(disk_stat(s, path)?.kind)
+    } catch {
+        std.sys.IoError { kind: .NotFound, .. } => .None,
+        std.sys.IoError { kind: .NotDir, .. } => .None,
+        std.sys.IoError { .. } => .Some(.Other),
+    }
+}
+
+// Hash incrementally so a metadata query never allocates a file-sized buffer.
+priv fn file_tag(path: str, info: std.sys.Stat) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(path, .ReadNonBlockNoFollow)?
+    defer { std.sys.Fs.close_quiet(move fd) }
+    if !(std.sys.Fs.stat_fd(fd)?.kind is .File) {
+        fail std.sys.IoError { kind: .Invalid, path: path.clone() }
+    }
+    let hash = std.crypto.Sha256.new()
+    let chunk = std.bytes.Bytes.with_capacity(65536)
+    loop {
+        chunk.clear()
+        if std.sys.Fs.read_some(fd, mut chunk)? == 0 { break }
+        hash.update(chunk)
+    }
+    let digest = std.enc.hex_32(hash.finish())
+    "\"d-${info.inode}-${info.changed.ns}-${digest}\""
+}
+
+pub fn stat(s: Store, path: str) -> Option<dav.Entry> needs { std.sys.Fs } {
+    if !allowed(path) { return .None }
+    if s.root.is_empty() {
+        let .Some(n) = s.nodes.get_view(path) else { return .None }
+        return .Some(dav.Entry {
+            path: path.clone(), dir: n.dir, modified: n.modified,
+            size: n.data.len(), etag: n.etag.clone(),
+        })
+    }
+    let .Ok(info) = try disk_stat(s, path) else { return .None }
+    let mtime = seconds(info.modified)
+    if info.kind is .Dir {
+        return .Some(dav.Entry { path: path.clone(), dir: true, modified: mtime })
+    }
+    if !(info.kind is .File) { return .None }
+    let .Ok(tag) = try file_tag(local(s, path), info) else { return .None }
+    .Some(dav.Entry { path: path.clone(), dir: false, modified: mtime, size: info.len, etag: tag })
+}
+
+pub fn list(s: Store, path: str) -> Vec<dav.Entry> needs { std.sys.Fs } {
+    let result = Vec.new<dav.Entry>()
+    if !(kind(s, path) is .Some(.Dir)) { return result }
+    if s.root.is_empty() {
+        for key in s.nodes.keys_view() {
+            if key != "/" && parent(key) == path {
+                if stat(s, key) is .Some(entry) { result.push(entry) }
+            }
+        }
+    } else {
+        let entries = std.sys.Fs.list(local(s, path)) ?? []
+        for item in entries {
+            let key = std.path.join(path, item.name)
+            if stat(s, key) is .Some(entry) { result.push(entry) }
+        }
+    }
+    result
+}
+
+pub fn read(s: Store, path: str) -> Vec<u8> needs { std.sys.Fs } fails { std.sys.IoError } {
+    if !(kind(s, path) is .Some(.File)) {
+        fail std.sys.IoError { kind: .NotFound, path: path.clone() }
+    }
+    if s.root.is_empty() {
+        let .Some(n) = s.nodes.get_view(path) else {
+            fail std.sys.IoError { kind: .NotFound, path: path.clone() }
+        }
+        return n.data.clone()
+    }
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow(local(s, path), 67108864)?
+    std.bytes.Bytes.into_vec(move bytes)
+}
+
+priv fn status(err: std.sys.IoError) -> u16 {
+    match err.kind {
+        .NotFound => 404,
+        .Exists => 409,
+        .NotDir => 409,
+        .Denied => 403,
+        .NotPermitted => 403,
+        .Other { code } => if code == std.os.ENOSPC { 507 } else { 500 },
+        _ => 500,
+    }
+}
+
+priv fn publish(path: str, data: [u8]) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let file = std.sys.AtomicFile.create(path, 384)?
+    if (try file.write_all(data)) is .Err(e) {
+        std.sys.AtomicFile.abort(move file)
+        fail e
+    }
+    std.sys.AtomicFile.commit(move file)?
+}
+
+pub fn put(mut s: Store, path: str, data: [u8]) -> u16 needs { std.sys.Fs, std.sys.Clock } {
+    if !allowed(path) || path == "/" { return 403 }
+    if !(kind(s, parent(path)) is .Some(.Dir)) { return 409 }
+    let existing = kind(s, path)
+    if existing.is_some() && !(existing is .Some(.File)) { return 403 }
+    if s.root.is_empty() {
+        s.sequence += 1
+        let digest = std.enc.hex_32(std.crypto.sha256(data))
+        let tag = "\"m-${s.sequence}-${digest}\""
+        s.nodes.insert(path.clone(), Node {
+            dir: false, data: data.to_vec(), etag: tag, modified: seconds(std.sys.Clock.wall()),
+        })
+    } else {
+        if (try publish(local(s, path), data)) is .Err(e) { return status(e) }
+    }
+    if existing.is_some() { 204 } else { 201 }
+}
+
+pub fn mkdir(mut s: Store, path: str) -> u16 needs { std.sys.Fs, std.sys.Clock } {
+    if !allowed(path) { return 403 }
+    if kind(s, path).is_some() { return 405 }
+    if !(kind(s, parent(path)) is .Some(.Dir)) { return 409 }
+    if s.root.is_empty() {
+        s.nodes.insert(path.clone(), Node { dir: true, modified: seconds(std.sys.Clock.wall()) })
+    } else {
+        if (try std.sys.Fs.create_dir_mode(local(s, path), 448)) is .Err(e) { return status(e) }
+    }
+    201
+}
+
+priv fn under(path: str, root: str) -> bool {
+    path == root || (path.len() > root.len() && path.starts_with(root) && path.byte(root.len()) == 47)
+}
+
+priv fn keys(s: Store, path: str) -> Vec<str> {
+    let result = Vec.new<str>()
+    for key in s.nodes.keys_view() {
+        if under(key, path) { result.push(key.clone()) }
+    }
+    result
+}
+
+priv fn erase(mut s: Store, path: str) {
+    for key in keys(s, path) {
+        let _ = s.nodes.remove(key)
+    }
+}
+
+pub fn remove(mut s: Store, path: str) -> u16 needs { std.sys.Fs } {
+    if !allowed(path) || path == "/" { return 403 }
+    let .Some(k) = kind(s, path) else { return 404 }
+    if k != .File && k != .Dir { return 403 }
+    if s.root.is_empty() {
+        erase(mut s, path)
+    } else {
+        if (try std.sys.Fs.remove_tree(local(s, path))) is .Err(e) { return status(e) }
+    }
+    204
+}
+
+// Reject overlapping source and destination trees. The physical check catches
+// aliases on case-insensitive or Unicode-normalizing filesystems too.
+priv fn contains_disk(s: Store, base: str, child: str) -> bool needs { std.sys.Fs } {
+    let .Ok(info) = try disk_stat(s, base) else { return true }
+    let .Some(id) = info.file_id() else { return true }
+    let cursor = child.clone()
+    loop {
+        let .Ok(candidate) = try disk_stat(s, cursor) else { return true }
+        if candidate.file_id() is .Some(other) && id == other { return true }
+        if cursor == "/" { break }
+        cursor = parent(cursor)
+    }
+    false
+}
+
+priv fn copy_tree(src: str, dst: str, shallow: bool) needs { std.sys.Fs } fails { std.sys.IoError } {
+    // An explicit stack keeps deep copies off the native call stack.
+    let todo = Vec.new<str>()
+    todo.push("")
+    while !todo.is_empty() {
+        let suffix = todo.pop() ?? ""
+        let origin = "${src}${suffix}"
+        let target = "${dst}${suffix}"
+        let item = std.sys.Fs.stat(origin)?
+        if item.kind is .File {
+            let _ = std.sys.Fs.copy_file(origin, target)?
+        } else if item.kind is .Dir {
+            std.sys.Fs.create_dir_mode(target, 448)?
+            if !shallow {
+                for entry in std.sys.Fs.list(origin)? {
+                    if !allowed("/${entry.name}") {
+                        fail std.sys.IoError { kind: .Denied, path: origin }
+                    }
+                    todo.push("${suffix}/${entry.name}")
+                }
+            }
+        } else {
+            fail std.sys.IoError { kind: .Denied, path: origin }
+        }
+    }
+}
+
+priv fn publish_tree(src: str, dst: str, replace: bool) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if replace {
+        std.sys.Fs.exchange(src, dst)?
+        std.sys.Fs.remove_tree(src)?
+    } else {
+        std.sys.Fs.rename(src, dst)?
+    }
+}
+
+priv fn copy_disk(src: str, dst: str, is_move: bool, replace: bool, shallow: bool)
+    needs { std.sys.Fs } fails { std.sys.IoError } {
+    if is_move {
+        publish_tree(src, dst, replace)?
+        return
+    }
+    let (pid, nonce) = std.sys.Fs.temp_seed(dst)
+    let stage = std.path.join(parent(dst), ".blood-copy-${pid}-${nonce}")
+    if stage == dst { fail std.sys.IoError { kind: .Exists, path: stage } }
+    std.sys.Fs.create_dir_mode(stage, 448)?
+    defer { std.sys.Fs.remove_tree(stage) ?? () }
+    let temp = std.path.join(stage, "tree")
+    copy_tree(src, temp, shallow)?
+    publish_tree(temp, dst, replace)?
+}
+
+priv fn copy_memory(mut s: Store, src: str, dst: str, is_move: bool, replace: bool, shallow: bool) {
+    if replace { erase(mut s, dst) }
+    for key in keys(s, src) {
+        if shallow && key != src { continue }
+        let suffix = key[src.len()..].clone()
+        let dest = "${dst}${suffix}"
+        let item = if is_move { s.nodes.remove(key) } else { s.nodes.get_cloned(key) }
+        if item is .Some(n) { s.nodes.insert(dest, n) }
+    }
+}
+
+pub fn copy(mut s: Store, src: str, dst: str, is_move: bool, overwrite: bool, shallow: bool) -> u16
+    needs { std.sys.Fs } {
+    if !allowed(src) || !allowed(dst) || src == "/" || dst == "/" { return 403 }
+    let .Some(k) = kind(s, src) else { return 404 }
+    if k != .File && k != .Dir { return 403 }
+    if under(src, dst) || under(dst, src) { return 403 }
+    if is_move && shallow { return 400 }
+    let dest_parent = parent(dst)
+    if !(kind(s, dest_parent) is .Some(.Dir)) { return 409 }
+    let existing = kind(s, dst)
+    let replace = existing.is_some()
+    if replace && !overwrite { return 412 }
+    if existing is .Some(d) && d != .File && d != .Dir { return 403 }
+    if s.root.is_empty() {
+        copy_memory(mut s, src, dst, is_move, replace, shallow)
+    } else {
+        if contains_disk(s, src, dest_parent) || (replace && contains_disk(s, dst, src)) { return 403 }
+        if (try copy_disk(local(s, src), local(s, dst), is_move, replace, shallow)) is .Err(e) {
+            return status(e)
+        }
+    }
+    if replace { 204 } else { 201 }
+}
