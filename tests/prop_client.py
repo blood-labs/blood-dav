@@ -113,6 +113,34 @@ class Properties(unittest.TestCase):
         with serve("--memory") as port:
             self.request(port, "PROPFIND", 404, QUERY, Depth="0")
 
+    def test_property_language_reset_and_attribute_whitespace(self):
+        lang = "{http://www.w3.org/XML/1998/namespace}lang"
+        patch = ('<propertyupdate xmlns="DAV:" xmlns:p="urn:example" xml:lang="es"><set><prop>'
+                 '<p:title xml:lang="" p:id="a\tb\r\nc\rd\ne&#9;&#13;&#10;"> text </p:title>'
+                 '<p:subtitle>Dos</p:subtitle></prop></set></propertyupdate>')
+
+        def check(port, path):
+            tree = self.request(port, "PROPFIND", 207, path=path, Depth="0")
+            props = self.properties(tree, path)
+            title = props[CUSTOM][1]
+            self.assertEqual(title.get(lang), "")
+            self.assertEqual(title.get("{urn:example}id"), "a b c d e\t\r\n")
+            self.assertEqual(title.text, " text ")
+            self.assertEqual(props["{urn:example}subtitle"][1].get(lang), "es")
+
+        with tempfile.TemporaryDirectory() as root:
+            for backend in ("--memory", root):
+                with self.subTest(backend=backend), serve(backend) as port:
+                    self.request(port, "PUT", 201, "contents")
+                    self.request(port, "PROPPATCH", 207, patch)
+                    check(port, PATH)
+                    self.request(port, "COPY", 201, Destination="/copy")
+                    self.request(port, "MOVE", 201, path="/copy", Destination="/moved")
+                    check(port, "/moved")
+            with serve(root) as port:
+                check(port, PATH)
+                check(port, "/moved")
+
     def test_replacement_timestamps_follow_destination_urls(self):
         named = '<propfind xmlns="DAV:"><prop><getlastmodified/></prop></propfind>'
         earlier = "Sat, 01 Jan 2000 00:00:00 GMT"
