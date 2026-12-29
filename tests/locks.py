@@ -19,6 +19,16 @@ class Locks(Server):
         self.assertEqual(ET.fromstring(data).findtext(f".//{DAV}locktoken/{DAV}href"), token[1:-1])
         return token
 
+    def test_dav_lock_error_elements_and_timeout(self):
+        self.expect(201, "PUT", "/a%20b", b"one")
+        head, body = self.expect(200, "LOCK", "/a%20b", EXCLUSIVE, Timeout="Second-43, Infinite")
+        self.assertEqual(head["Time-Out"], "Second-43")
+        self.assertEqual(ET.fromstring(body).findtext(f".//{DAV}timeout"), head["Timeout"])
+        _, body = self.expect(423, "LOCK", "/a%20b", EXCLUSIVE)
+        self.assertEqual(ET.fromstring(body).findtext(f"{DAV}no-conflicting-lock/{DAV}href"), "/a%20b")
+        _, body = self.expect(409, "UNLOCK", "/other", **{"Lock-Token": head["Lock-Token"]})
+        self.assertIsNotNone(ET.fromstring(body).find(DAV + "lock-token-matches-request-uri"))
+
     def test_parent_and_descendant_rules(self):
         self.expect(201, "MKCOL", "/dir")
         self.expect(201, "PUT", "/dir/f", b"ok")
@@ -71,7 +81,7 @@ class Locks(Server):
                             for node in tree.findall(DAV + "response")]
                 expected = [(child, "HTTP/1.1 423 Locked")]
                 if method == "LOCK":
-                    expected.append((path, "HTTP/1.1 424 Failed Dependency"))
+                    expected.append((path + "/", "HTTP/1.1 424 Failed Dependency"))
                 self.assertCountEqual(statuses, expected)
                 self.assertEqual(self.expect(200, "GET", child)[1], b"locked")
                 self.assertEqual(self.expect(200, "GET", "/source/a")[1], b"untouched")

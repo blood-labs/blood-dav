@@ -157,8 +157,8 @@ priv fn relocate(mut state: State, path: str, r: dav.Request, submitted: Vec<str
     if depth != "infinity" && (is_move || depth != "0") { return status(400) }
     let overwrite = r.headers.get("overwrite") ?? "T"
     if overwrite != "T" && overwrite != "F" { return status(400) }
-    if dav.locks.blocker(state.locks, dst, submitted, true, true) is .Some(member) {
-        return dav.tree_response(423, member, "")
+    if dav.locks.blocker(state.locks, dst, submitted, r.principal, true, true) is .Some(member) {
+        return dav.locks.denied(member, true)
     }
     let pending = state.props.clone()
     dav.properties.copy(mut pending, path, dst, is_move, depth == "0")
@@ -188,7 +188,7 @@ pub fn handle(mut state: State, request: dav.Request) -> dav.Response needs { st
     if method == "OPTIONS" { return options(state, path, dav.storage.stat(state.files, path)) }
     let read = method == "GET" || method == "HEAD"
     if state.read_only && !read && method != "PROPFIND" { return status(403) }
-    let now = std.sys.Clock.now() / 1000000000
+    let now = std.sys.Clock.now()
     dav.locks.prune(mut state.locks, now)
     let submitted = Vec.new<str>()
     let check = dav.locks.evaluate(state.locks, state.files, path, request, mut submitted)
@@ -210,9 +210,8 @@ pub fn handle(mut state: State, request: dav.Request) -> dav.Response needs { st
     }
     if method == "UNLOCK" { return dav.locks.unlock(mut state.locks, path, request) }
     let tree = method == "DELETE" || method == "MOVE"
-    if method != "COPY" && dav.locks.blocker(state.locks, path, submitted, tree || existing.is_none(), tree) is .Some(member) {
-        if method == "MOVE" { return dav.tree_response(423, member, "") }
-        return status(423)
+    if method != "COPY" && dav.locks.blocker(state.locks, path, submitted, request.principal, tree || existing.is_none(), tree) is .Some(member) {
+        return dav.locks.denied(member, method == "MOVE")
     }
     if method == "PROPPATCH" && existing is .Some(entry) { return patch(mut state, entry, request) }
     if method == "PUT" {

@@ -4,7 +4,11 @@ namespace dav.locks
 priv struct Lock {
     path: str,
     token: str,
+    // DAV:owner is display metadata. Only the principal authenticated by
+    // the transport can exercise the privileges of the lock creator.
     owner: str,
+    creator: str = "",
+    collection: bool = false,
     deep: bool,
     shared: bool,
     until: u64,
@@ -39,11 +43,22 @@ pub fn discard(mut book: Book, path: str) {
     book.active = kept
 }
 
+priv fn href(lock: Lock) -> str {
+    let uri = dav.paths.encode(lock.path)
+    if lock.collection && uri != "/" { uri.push("/") }
+    uri
+}
+
+priv fn remaining(lock: Lock, now: u64) -> u64 {
+    let nanos = lock.until - std.num.min(now, lock.until)
+    (nanos + 999999999) / 1000000000
+}
+
 priv fn live(lock: Lock, now: u64) -> str {
     let scope = if lock.shared { "shared" } else { "exclusive" }
     let depth = if lock.deep { "infinity" } else { "0" }
-    let seconds = lock.until - std.num.min(now, lock.until)
-    let href = dav.paths.encode(lock.path)
+    let seconds = remaining(lock, now)
+    let href = href(lock)
     let out = "<D:activelock><D:locktype><D:write/></D:locktype>"
     out.push("<D:lockscope><D:${scope}/></D:lockscope><D:depth>${depth}</D:depth>")
     out.push(lock.owner)
@@ -60,15 +75,55 @@ pub fn discover(book: Book, path: str, now: u64) -> str {
     xml
 }
 
-priv fn granted(lock: Lock, now: u64, status: u16, refresh: bool) -> dav.Response {
+priv fn granted(book: Book, lock: Lock, path: str, now: u64, status: u16, refresh: bool) -> dav.Response {
     let headers = "Content-Type: application/xml; charset=utf-8\r\n"
     if !refresh { headers.push("Lock-Token: <${lock.token}>\r\n") }
-    let xml = "<D:prop xmlns:D=\"DAV:\"><D:lockdiscovery>${live(lock, now)}</D:lockdiscovery></D:prop>"
+    // Section 18.2 spells the response field Time-Out. The DAV XML value
+    // and the conventional Timeout spelling carry the same granted time.
+    let seconds = remaining(lock, now)
+    headers.push("Time-Out: Second-${seconds}\r\nTimeout: Second-${seconds}\r\n")
+    let xml = "<D:prop xmlns:D=\"DAV:\"><D:lockdiscovery>"
+    xml.push(live(lock, now))
+    for other in book.active {
+        if other.token != lock.token && other.until > now && covers(other, path) {
+            xml.push(live(other, now))
+        }
+    }
+    xml.push("</D:lockdiscovery></D:prop>")
     dav.Response { status, headers, body: std.bytes.of_str(xml) }
 }
 
 priv fn failure(code: u16) -> dav.Response {
     dav.Response { status: code }
+}
+
+pub struct Denied {
+    uri: str,
+    child: bool,
+}
+
+priv fn forbidden(code: u16, condition: str, uri: str) -> dav.Response {
+    let ref_xml = if uri.is_empty() { "" } else { "<D:href>${uri}</D:href>" }
+    let xml = "<D:error xmlns:D=\"DAV:\"><D:${condition}>${ref_xml}</D:${condition}></D:error>"
+    dav.Response { status: code, headers: "Content-Type: application/xml; charset=utf-8\r\n", body: std.bytes.of_str(xml) }
+}
+
+// For a deep LOCK, identify the failed member and its dependent root. For
+// COPY/MOVE, omit the 424 for the root. All hrefs are encoded absolute paths.
+priv fn conflict(uri: str, condition: str, dependency: str) -> dav.Response {
+    let xml = "<D:multistatus xmlns:D=\"DAV:\"><D:response><D:href>${uri}</D:href>"
+    xml.push("<D:status>HTTP/1.1 423 Locked</D:status><D:error>")
+    xml.push("<D:${condition}><D:href>${uri}</D:href></D:${condition}></D:error></D:response>")
+    if !dependency.is_empty() && dependency != uri {
+        xml.push("<D:response><D:href>${dependency}</D:href><D:status>HTTP/1.1 424 Failed Dependency</D:status></D:response>")
+    }
+    xml.push("</D:multistatus>")
+    dav.Response { status: 207, headers: "Content-Type: application/xml; charset=utf-8\r\n", body: std.bytes.of_str(xml) }
+}
+
+pub fn denied(reason: Denied, multistatus: bool) -> dav.Response {
+    if multistatus && reason.child { return conflict(reason.uri, "lock-token-submitted", "") }
+    forbidden(423, "lock-token-submitted", reason.uri)
 }
 
 priv fn timeout(request: dav.Request) -> u64 {
@@ -78,7 +133,7 @@ priv fn timeout(request: dav.Request) -> u64 {
         if s == "Infinite" { return 3600 }
         if s.starts_with("Second-") {
             let n = std.num.parse_u64(s[7..]) ?? 0
-            if n > 0 { return std.num.min(n, 3600u64) }
+            if n > 0 && n <= 4294967295 { return std.num.min(n, 3600u64) }
         }
     }
     3600
@@ -86,14 +141,15 @@ priv fn timeout(request: dav.Request) -> u64 {
 
 pub fn acquire(mut book: Book, mut files: dav.storage.Store, r: dav.Request, path: str, now: u64, tokens: Vec<str>) -> dav.Response
     needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
-    let expiry = now + timeout(r)
+    let expiry = now + timeout(r) * 1000000000
     if r.body.is_empty() {
         if tokens.len() != 1 { return failure(400) }
         let i: u64 = 0
         while i < book.active.len() {
             if book.active[i].token == tokens[0] && covers(book.active[i], path) {
+                if book.active[i].creator != r.principal { return failure(403) }
                 book.active[i].until = expiry
-                return granted(book.active[i], now, 200, true)
+                return granted(book, book.active[i], path, now, 200, true)
             }
             i += 1
         }
@@ -104,25 +160,29 @@ pub fn acquire(mut book: Book, mut files: dav.storage.Store, r: dav.Request, pat
     let depth = r.headers.get("depth") ?? "infinity"
     if depth != "0" && depth != "infinity" { return failure(400) }
     let deep = depth == "infinity"
+    let existing = dav.storage.stat(files, path)
+    let collection = existing is .Some(item) && item.dir
     for lock in book.active {
         if lock.shared && shared { continue }
-        if covers(lock, path) { return failure(423) }
-        if deep && dav.paths.within(lock.path, path) {
-            return dav.tree_response(423, lock.path, path)
+        if deep && collection && (covers(lock, path) || dav.paths.within(lock.path, path)) {
+            let root = dav.paths.encode(path)
+            if root != "/" { root.push("/") }
+            return conflict(href(lock), "no-conflicting-lock", root)
         }
+        if covers(lock, path) { return forbidden(423, "no-conflicting-lock", href(lock)) }
     }
     let .Ok(id) = try std.Uuid.v4() else { return failure(500) }
     let lock = Lock {
         path: path.clone(), token: "urn:uuid:${id.text()}",
-        deep, shared, owner: dav.properties.lock_owner(r.body), until: expiry,
+        deep, shared, collection, creator: r.principal.clone(), owner: dav.properties.lock_owner(r.body), until: expiry,
     }
     let code: u16 = 200
-    if dav.storage.stat(files, path).is_none() {
-        if !allows(book, path, tokens, true, false) { return failure(423) }
+    if existing.is_none() {
+        if blocker(book, path, tokens, r.principal, true, false) is .Some(reason) { return denied(reason, false) }
         code = dav.storage.put(mut files, path, b"")
         if code != 201 { return failure(code) }
     }
-    let response = granted(lock, now, code, false)
+    let response = granted(book, lock, path, now, code, false)
     book.active.push(move lock)
     response
 }
@@ -134,16 +194,17 @@ pub fn unlock(mut book: Book, path: str, r: dav.Request) -> dav.Response {
     let kept = Vec.new<Lock>()
     for lock in book.active {
         if lock.token != token || !covers(lock, path) { kept.push(lock.clone()) }
+        else if lock.creator != r.principal { return failure(403) }
     }
-    if kept.len() == book.active.len() { return failure(409) }
+    if kept.len() == book.active.len() { return forbidden(409, "lock-token-matches-request-uri", "") }
     book.active = kept
     failure(204)
 }
 
 // A change to membership affects the parent even with a depth-zero lock.
 // One submitted token suffices for a set of shared locks on the same resource.
-// A denial returns the affected descendant, or "" for a root-level failure.
-pub fn blocker(book: Book, path: str, submitted: Vec<str>, membership: bool, tree: bool) -> Option<str> {
+// Record the lock root separately from whether the failure is nested.
+pub fn blocker(book: Book, path: str, submitted: Vec<str>, principal: str, membership: bool, tree: bool) -> Option<Denied> {
     if book.active.is_empty() { return .None }
     let parent = std.path.parent(path) ?? "/"
     for lock in book.active {
@@ -151,12 +212,12 @@ pub fn blocker(book: Book, path: str, submitted: Vec<str>, membership: bool, tre
         let ancestor = membership && covers(lock, parent)
         let nested = tree && dav.paths.within(lock.path, path)
         if !direct && !ancestor && !nested { continue }
-        if submitted.contains(lock.token) { continue }
-        let member = if nested && !direct { lock.path.clone() } else { "" }
+        if lock.creator == principal && submitted.contains(lock.token) { continue }
+        let member = Denied { uri: href(lock), child: nested && !direct }
         if !lock.shared { return .Some(member) }
         let ok = false
         for peer in book.active {
-            if !peer.shared || !submitted.contains(peer.token) { continue }
+            if !peer.shared || peer.creator != principal || !submitted.contains(peer.token) { continue }
             if (!direct || covers(peer, path)) && (!ancestor || covers(peer, parent)) && (!nested || covers(peer, lock.path)) {
                 ok = true
                 break
@@ -168,7 +229,7 @@ pub fn blocker(book: Book, path: str, submitted: Vec<str>, membership: bool, tre
 }
 
 priv fn allows(book: Book, path: str, submitted: Vec<str>, membership: bool, tree: bool) -> bool {
-    blocker(book, path, submitted, membership, tree).is_none()
+    blocker(book, path, submitted, "", membership, tree).is_none()
 }
 
 priv fn active(book: Book, path: str, token: str) -> bool {
@@ -180,12 +241,12 @@ priv fn active(book: Book, path: str, token: str) -> bool {
 
 test "a collection lock protects descendants until expiry" {
     let book = Book {}
-    book.active.push(Lock { path: "/a", deep: true, shared: false, token: "token", owner: "", until: 20 })
+    book.active.push(Lock { path: "/a", deep: true, shared: false, token: "token", owner: "", until: 20000000000 })
     assert !allows(book, "/a/b", [], true, false)
     assert allows(book, "/a/b", ["token"], true, false)
     assert allows(book, "/ab", [], true, false)
-    assert discover(book, "/a/b", 15).contains("Second-5")
-    prune(mut book, 20)
+    assert discover(book, "/a/b", 15000000000).contains("Second-5")
+    prune(mut book, 20000000000)
     assert allows(book, "/a/b", [], true, false)
 }
 
