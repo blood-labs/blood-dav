@@ -95,7 +95,8 @@ class BodyContract:
         self.expect(201, "PUT", "/file", b"original", **{"Content-Encoding": "Identity"})
         for body in (b"", b"encoded", b"x" * (1048576 + 1)):
             with self.subTest(length=len(body)):
-                self.expect(415, "PUT", "/file", body, **{"Content-Encoding": "gzip"})
+                headers, _ = self.expect(415, "PUT", "/file", body, **{"Content-Encoding": "gzip"})
+                self.assertEqual(headers.get("Accept-Encoding"), "identity")
                 self.assertEqual(self.expect(200, "GET", "/file")[1], b"original")
         # File PUT data stays opaque, including a document with a DTD.
         raw = b'<!DOCTYPE memo><memo>sample</memo>'
