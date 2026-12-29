@@ -14,9 +14,18 @@ priv fn validator(version: str, digest: [u8]) -> str {
 
 pub struct Store {
     pub root: str,
+    names: Names,
+    stored_names: bool = false,
     nodes: Map<str, Node>,
     sequence: u64 = 0,
     tags: Vec<std.cell.Cell<Option<Digest>>> = [],
+}
+
+// Remember at most one directory. Its metadata must still agree before
+// reusing any name. This bounds the cost of looking up many sibling files.
+priv struct Names {
+    stamp: Option<std.sys.Stat> = .None,
+    files: Map<str, bool>,
 }
 
 // Only accessed inside the application mutex. Keep a small fixed number of
@@ -43,15 +52,24 @@ pub fn open(root: str) -> Store needs { std.sys.Fs, std.sys.Clock } fails { std.
     let items = Map.new<str, Node>()
     if root.is_empty() {
         items.insert("/", Node { dir: true, modified: seconds(std.sys.Clock.wall()) })
-        return Store { root: "", nodes: items }
+        return Store { root: "", nodes: items, names: Names { files: Map.new<str, bool>() } }
     }
     let resolved = std.sys.Fs.resolve(root)?
-    if !(std.sys.Fs.stat(resolved)?.kind is .Dir) {
+    let root_info = std.sys.Fs.stat(resolved)?
+    if !(root_info.kind is .Dir) {
         fail std.sys.IoError { kind: .NotDir, path: resolved }
+    }
+    let names = Names { files: Map.new<str, bool>() }
+    let stored_names = (std.os.target() is .MacOs) && std.sys.allows_native_watch()
+    if stored_names {
+        let .Some(original) = std.sys.pal_watch_darwin_canonical(resolved) else {
+            fail std.sys.IoError { kind: .Denied, path: resolved }
+        }
+        resolved = original
     }
     let tags = Vec.new<std.cell.Cell<Option<Digest>>>()
     while tags.len() < 64 { tags.push(std.cell.Cell.new<Option<Digest>>(.None)) }
-    Store { root: resolved, nodes: items, tags }
+    Store { root: resolved, stored_names, names, nodes: items, tags }
 }
 
 // Only decoded, canonical DAV paths enter storage. Reject ambiguous names,
@@ -66,6 +84,72 @@ priv fn allowed(path: str) -> bool {
         }
     }
     true
+}
+
+// F_GETPATH in Blood's Darwin filesystem provider gives the stored directory
+// spelling. For regular files the directory entry is authoritative. Do not
+// guess how a volume folds Unicode, or turn a hard link into another name.
+priv fn stored_leaf(mut cache: Names, dir: str, leaf: str, file: std.sys.Stat)
+    -> Option<str> needs { std.sys.Fs } {
+    let .Ok(stamp) = try std.sys.Fs.stat(dir) else { return .None }
+    let reusable = stamp.inode != 0 && stamp.changed.ns % 1000000 != 0 && stamp.modified.ns % 1000000 != 0
+    if reusable && cache.stamp is .Some(old) && old == stamp && cache.files.contains(leaf) {
+        return .Some(leaf.clone())
+    }
+    let .Ok(entries) = try std.sys.Fs.list(dir) else { return .None }
+    if reusable && entries.len() <= 16384 {
+        cache.stamp = .Some(stamp)
+        cache.files = Map.new<str, bool>()
+        for item in entries { cache.files.insert(item.name.clone(), true) }
+    }
+    for item in entries { if item.name == leaf { return .Some(leaf.clone()) } }
+    if file.kind == .File && file.nlink > 1 { return .None }
+    let .Some(id) = file.file_id() else { return .None }
+    for item in entries {
+        let .Ok(info) = try std.sys.Fs.stat(std.path.join(dir, item.name)) else { continue }
+        if info.file_id() is .Some(other) && other == id { return .Some(item.name.clone()) }
+    }
+    .None
+}
+
+// The caller holds the request mutex through conditions, locks and publication.
+// Check every component with lstat before asking for a physical directory name.
+// New names inherit the spelling of their closest existing parent.
+pub fn canonical(mut s: Store, path: str) -> Option<str> needs { std.sys.Fs } {
+    if !allowed(path) { return .None }
+    if !s.stored_names || path == "/" { return .Some(path.clone()) }
+    let cursor = s.root.clone()
+    let consumed: u64 = 0
+    let leaf = ""
+    for name in path[1..].clone().split("/") {
+        let next = std.path.join(cursor, name)
+        let info = match try std.sys.Fs.stat(next) {
+            .Ok(meta) => meta,
+            .Err(e) => {
+                if e.kind == .NotFound { break }
+                return .None
+            },
+        }
+        if info.kind != .Dir && info.kind != .File { return .None }
+        consumed += name.len() + 1
+        if info.kind == .File {
+            let .Some(stored) = stored_leaf(mut s.names, cursor, name, info) else { return .None }
+            leaf = "/${stored}"
+            break
+        }
+        cursor = next
+    }
+    let prefix = ""
+    if cursor != s.root {
+        let .Some(actual) = std.sys.pal_watch_darwin_canonical(cursor) else { return .None }
+        if s.root != "/" && !under(actual, s.root) { return .None }
+        let start = if s.root == "/" { 0 } else { s.root.len() }
+        prefix = actual[start..].clone()
+    }
+    let suffix = path[consumed..]
+    let key = "${prefix}${leaf}${suffix}"
+    if !allowed(key) { return .None }
+    .Some(key)
 }
 
 priv fn local(s: Store, path: str) -> str {
@@ -308,6 +392,7 @@ pub fn remove(mut s: Store, path: str) -> TreeResult needs { std.sys.Fs } {
             return TreeResult { code: status(e), member: member(e, dir, path) }
         }
     }
+    s.names.stamp = .None
     TreeResult { code: 204 }
 }
 
@@ -505,6 +590,7 @@ pub fn copy(mut s: Store, src: str, dst: str, is_move: bool, overwrite: bool, sh
             return result
         }
     }
+    s.names.stamp = .None
     TreeResult { code: if replace { 204 } else { 201 } }
 }
 
