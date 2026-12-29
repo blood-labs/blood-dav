@@ -1,24 +1,15 @@
 namespace dav.app
 
+priv enum Access { Anonymous, Shared, Dedicated { owner: str } }
+
 pub struct State {
     pub files: dav.storage.Store,
     pub read_only: bool,
-    pub origins: Vec<str> = [],
     index: DirectoryIndex = .Disabled,
-    auth: dav.auth.Config,
-    advertise_classes: bool,
+    access: Access = .Anonymous,
     blocked: bool = false,
     props: dav.properties.Store,
     locks: dav.locks.Book = dav.locks.Book {},
-}
-
-pub fn init(root: str, read_only: bool, index: DirectoryIndex, move auth: dav.auth.Config) -> State
-    needs { std.sys.Fs, std.sys.Clock, std.sys.Env } fails { std.sys.IoError } {
-    let origins = dav.cors.config()?
-    let files = dav.storage.open(root)?
-    let props = dav.properties.load(files.root)?
-    let advertise_classes = (std.sys.Env.var("BLOOD_DAV_EXPERIMENTAL_CLASSES") ?? "1") != "0"
-    State { files, read_only, index, auth, origins, props, advertise_classes }
 }
 
 priv fn status(code: u16) -> dav.Response {
@@ -26,14 +17,20 @@ priv fn status(code: u16) -> dav.Response {
 }
 
 // Authorize once, before Expect: 100-continue and before any PUT staging.
-pub fn authorize(mut state: State, mut r: dav.Request) -> Option<dav.Response>
+pub fn authorize(mut server: Server, mut r: dav.Request, mut selected: Option<u64>) -> Option<dav.Response>
     needs { std.sys.Clock, std.sys.Random } {
-    if dav.auth.authorize(mut state.auth, mut r) is .Some(refusal) { return .Some(move refusal) }
+    if dav.auth.authorize(mut server.auth, mut r) is .Some(refusal) { return .Some(move refusal) }
+    let index: u64 = 0
+    if !server.assignments.is_empty() {
+        let .Ok(i) = try server.assignments.get(r.principal) else { return .Some(status(403)) }
+        index = i
+    }
+    selected = .Some(index)
     // Digest authenticates the exact request target before absolute-form
     // routing selects the effective origin (RFC 9112 section 3.2.2).
     if !dav.paths.route(mut r) { return .Some(status(400)) }
-    if state.blocked { return .Some(status(503)) }
-    if state.read_only && r.method == "PUT" { return .Some(status(403)) }
+    if server.roots[index].blocked { return .Some(status(503)) }
+    if server.roots[index].read_only && r.method == "PUT" { return .Some(status(403)) }
     .None
 }
 
@@ -70,8 +67,9 @@ priv fn options(mut state: State, path: str, existing: Option<dav.Entry>, r: dav
 }
 
 // Include class discovery on all final OPTIONS responses, even 401 and 415.
-pub fn class_header(state: State) -> str {
-    if state.advertise_classes && !state.read_only { "DAV: 1, 2, 3\r\n" } else { "" }
+pub fn class_header(server: Server, selected: Option<u64>) -> str {
+    let limited = if selected is .Some(i) { server.roots[i].read_only } else { server.read_only }
+    if server.advertise_classes && !limited { "DAV: 1, 2, 3\r\n" } else { "" }
 }
 
 priv fn disallowed(state: State, path: str, existing: Option<dav.Entry>) -> dav.Response {
@@ -221,7 +219,8 @@ priv fn relocate(mut state: State, path: str, dir: bool, target: Relocation, r: 
 /// The transport holds the state mutex through validation and commit. It reads
 /// the request before taking the mutex and writes the response after releasing it.
 pub fn handle(mut state: State, request: dav.Request) -> dav.Response needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
-    if dav.auth.required(state.auth) && request.principal.is_empty() { return status(403) }
+    if state.access is .Shared && request.principal.is_empty() { return status(403) }
+    if state.access is .Dedicated { owner } && request.principal != owner { return status(403) }
     if state.blocked { return status(503) }
     let method = request.method
     if method == "OPTIONS" && request.target == "*" { return options(mut state, "*", .None, request) }

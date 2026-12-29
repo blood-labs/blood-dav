@@ -38,7 +38,7 @@ test "PROPFIND distinguishes an unreadable directory from an empty one" {
         provide { ListingDisk, std.sys.SimFs } {
             let state = State {
                 files: dav.storage.open("/root")?, props: dav.properties.init(),
-                auth: dav.auth.Config {}, read_only: true, advertise_classes: false,
+                read_only: true,
             }
             let r = dav.Request { method: "PROPFIND", target: "/denied", body: [], headers: Map.new<str,str>() }
             r.headers.insert("depth", "0")
@@ -67,7 +67,7 @@ test "browse preserves directory listing errors and never substitutes an empty i
         provide { ListingDisk, std.sys.SimFs } {
             let state = State {
                 files: dav.storage.open("/root")?, props: dav.properties.init(),
-                auth: dav.auth.Config {}, read_only: true, advertise_classes: false, index: .Html,
+                read_only: true, index: .Html,
             }
             let r = dav.Request { method: "GET", target: "/denied", body: [], headers: Map.new<str,str>() }
             assert handle(mut state, r).status == 403

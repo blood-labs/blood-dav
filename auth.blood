@@ -61,6 +61,12 @@ pub fn config(secure: bool) -> Config needs { std.sys.Env } fails { std.sys.IoEr
 
 pub fn required(cfg: Config) -> bool { !cfg.users.is_empty() }
 
+pub fn names(cfg: Config) -> Vec<str> {
+    let result = Vec.new<str>()
+    for user in cfg.users { result.push(user.name.clone()) }
+    result
+}
+
 priv fn skip(s: str, mut i: u64) {
     while i < s.len() && (s.byte(i) == 32 || s.byte(i) == 9) { i += 1 }
 }

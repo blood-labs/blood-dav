@@ -28,6 +28,7 @@ check-http:
 	python3 tests/bodies.py ./build/blood-dav
 	python3 tests/files.py ./build/blood-dav
 	python3 tests/auth.py ./build/blood-dav
+	python3 tests/user_roots.py ./build/blood-dav
 	python3 tests/cors.py ./build/blood-dav
 	python3 tests/bind.py ./build/blood-dav
 	python3 tests/browse.py ./build/blood-dav

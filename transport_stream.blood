@@ -42,7 +42,7 @@ priv fn stream(mut conn: Connection, file: std.os.Fd, offset: u64, size: u64, st
     }
 }
 
-priv fn exchange(mut conn: Connection, mut buf: std.bytes.Bytes, app: std.sync.Mutex<dav.app.State>, last: bool, stop: std.tasks.CancelToken, mut target: ReplyTo)
+priv fn exchange(mut conn: Connection, mut buf: std.bytes.Bytes, app: std.sync.Mutex<dav.app.Server>, last: bool, stop: std.tasks.CancelToken, mut target: ReplyTo)
     -> (bool, u16) needs { std.sys.Poll, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks }
     fails { std.sys.IoError, dav.protocol.Rejected } {
     let head = read(mut conn, mut buf, stop)?
@@ -50,12 +50,17 @@ priv fn exchange(mut conn: Connection, mut buf: std.bytes.Bytes, app: std.sync.M
     target.method = if head.request.method == "OPTIONS" { .Options }
         else if head.request.method == "HEAD" { .Head } else { .Other }
     let is_put = head.request.method == "PUT"
+    let needs_stage = is_put && (head.chunked || head.length > 1048576)
     let (early, root): (Option<dav.Response>, str) = app.with { mut state =>
         let code = dav.cors.evaluate(state.origins, state.read_only, head, mut target.cors)
         if code != 0 {
             (.Some(dav.Response { status: code }), "")
         } else {
-            (dav.app.authorize(mut state, mut head.request), state.files.root.clone())
+            let response = dav.app.authorize(mut state, mut head.request, mut target.selected)
+            let folder = if needs_stage && target.selected is .Some(i) {
+                state.roots[i].files.root.clone()
+            } else { "" }
+            (response, folder)
         }
     }
     if target.logging { target.label = request_label(head.request) }
@@ -65,7 +70,8 @@ priv fn exchange(mut conn: Connection, mut buf: std.bytes.Bytes, app: std.sync.M
         send(mut conn, reply, end, target, app)?
         return (end, reply.status)
     }
-    let path = if is_put && !root.is_empty() && (head.chunked || head.length > 1048576) {
+    let .Some(index) = target.selected else { fail dav.protocol.Rejected { status: 403 } }
+    let path = if !root.is_empty() {
         let .Ok(file) = try dav.storage.stage(root) else { fail dav.protocol.Rejected { status: 507 } }
         file
     } else { "" }
@@ -81,7 +87,7 @@ priv fn exchange(mut conn: Connection, mut buf: std.bytes.Bytes, app: std.sync.M
             } else { "" }
             (dav.Response { status, headers }, .None)
         } else {
-            app.with { mut state => prepare(mut state, head.request) }
+            app.with { mut state => prepare(mut state.roots[index], head.request) }
         }
     }
     let (reply, source) = move prepared
