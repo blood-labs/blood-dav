@@ -68,6 +68,44 @@ class Contract:
         self.expect(501, "UNKNOWN", "/", **conditional)
         self.expect(404, "GET", "/missing", **{"If-Match": "*"})
 
+    def test_options_distinguishes_dav_and_representation_conditions(self):
+        headers, _ = self.expect(201, "PUT", "/file", b"data")
+        tag = headers["ETag"]
+        for path in ("/file", "*", "/unmapped"):
+            self.expect(200, "OPTIONS", path, **{"If-Match": '"stale"'})
+            self.expect(200, "OPTIONS", path, **{"If-None-Match": "*"})
+            self.expect(200, "OPTIONS", path, If=f"</file> ([{tag}])")
+            rejected, _ = self.expect(412, "OPTIONS", path, If="</file> (<DAV:no-lock>)")
+            self.assertEqual(rejected.get_all("DAV"), ["1, 2, 3"])
+            self.expect(400, "OPTIONS", path, If="()")
+        self.expect(412, "OPTIONS", "/file", If="(<DAV:no-lock>)")
+        self.expect(200, "OPTIONS", "/file", If=f"([{tag}])")
+
+    def test_preflight_errors_win_over_validators(self):
+        self.expect(201, "PUT", "/a", b"old")
+        self.expect(201, "MKCOL", "/dir")
+        stale = {"If-Match": '"absent"'}
+        for code, verb, path, extra in (
+            (404, "DELETE", "/missing", {}),
+            (409, "PUT", "/missing/child", {}),
+            (409, "MKCOL", "/missing/child", {}),
+            (405, "PUT", "/dir", {}),
+            (400, "PUT", "/a", {"Content-Range": "bytes 0-1/2"}),
+            (400, "PUT", "/a", {"Content-Type": "bad"}),
+            (400, "COPY", "/a", {}),
+            (400, "COPY", "/a", {"Destination": "/b", "Overwrite": "invalid"}),
+            (409, "COPY", "/a", {"Destination": "/missing/child"}),
+            (502, "MOVE", "/a", {"Destination": "http://elsewhere.test/b"}),
+            (400, "DELETE", "/dir", {"Depth": "0"}),
+            (400, "MOVE", "/dir", {"Depth": "0", "Destination": "/b"}),
+            (400, "PROPFIND", "/", {"Depth": "2"}),
+        ):
+            with self.subTest(method=verb, url=path, extra=extra):
+                self.expect(code, verb, path, **extra, **stale)
+        self.expect(412, "MOVE", "/a", Destination="/b", **stale)
+        self.assertEqual(self.expect(200, "GET", "/a")[1], b"old")
+        self.expect(404, "GET", "/b")
+
     def test_legacy_dates(self):
         headers, _ = self.expect(201, "PUT", "/timed", b"dated")
         dt = parsedate_to_datetime(headers["Last-Modified"])

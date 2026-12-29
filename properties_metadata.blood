@@ -147,12 +147,17 @@ priv fn write_body(mut files: dav.storage.Store, path: str, r: dav.Request) -> u
     dav.storage.commit(mut files, path, r.staged)
 }
 
+pub fn valid_put_headers(r: dav.Request) -> bool {
+    if r.headers.contains("content-range") { return false }
+    if r.headers.get_view("content-type") is .Some(media) && !valid_header("getcontenttype", media) { return false }
+    if r.headers.get_view("content-language") is .Some(lang) && !valid_header("getcontentlanguage", lang) { return false }
+    true
+}
+
 pub fn put(mut files: dav.storage.Store, mut s: Store, path: str, r: dav.Request, mut blocked: bool) -> u16
     needs { std.sys.Fs, std.sys.Clock } {
     let media = r.headers.get("content-type") ?? ""
     let lang = r.headers.get("content-language") ?? ""
-    if r.headers.contains("content-type") && !valid_header("getcontenttype", media) { return 400 }
-    if r.headers.contains("content-language") && !valid_header("getcontentlanguage", lang) { return 400 }
     let update_type = !media.is_empty() && media != header(s, path, "getcontenttype")
     let update_lang = !lang.is_empty() && lang != header(s, path, "getcontentlanguage")
     if !update_type && !update_lang { return write_body(mut files, path, r) }

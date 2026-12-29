@@ -360,7 +360,7 @@ pub fn evaluate(book: Book, mut files: dav.storage.Store, path: str, r: dav.Requ
         if i == s.len() || s.byte(i) != 40 { return 400 }
         // Unmapped URLs have no state (§10.4.4). A collection lock protects
         // creation here but only applies to the member once it exists.
-        mapped = mapped && dav.storage.mapped(files, resource, trailing)
+        mapped = mapped && resource != "*" && dav.storage.mapped(files, resource, trailing)
         while i < s.len() && s.byte(i) == 40 {
             i += 1
             skip(s, mut i)
