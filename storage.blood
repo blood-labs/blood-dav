@@ -187,11 +187,19 @@ priv fn publish(path: str, data: [u8]) needs { std.sys.Fs } fails { std.sys.IoEr
     std.sys.AtomicFile.commit(move file)?
 }
 
-pub fn put(mut s: Store, path: str, data: [u8]) -> u16 needs { std.sys.Fs, std.sys.Clock } {
+priv fn put_status(s: Store, path: str) -> u16 needs { std.sys.Fs } {
     if !allowed(path) || path == "/" { return 403 }
     if !(kind(s, parent(path)) is .Some(.Dir)) { return 409 }
-    let existing = kind(s, path)
-    if existing.is_some() && !(existing is .Some(.File)) { return 403 }
+    match kind(s, path) {
+        .None => 201,
+        .Some(.File) => 204,
+        _ => 403,
+    }
+}
+
+pub fn put(mut s: Store, path: str, data: [u8]) -> u16 needs { std.sys.Fs, std.sys.Clock } {
+    let code = put_status(s, path)
+    if code >= 400 { return code }
     if s.root.is_empty() {
         s.sequence += 1
         let tag = validator("memory-${s.sequence}", std.crypto.sha256(data))
@@ -201,7 +209,7 @@ pub fn put(mut s: Store, path: str, data: [u8]) -> u16 needs { std.sys.Fs, std.s
     } else {
         if (try publish(local(s, path), data)) is .Err(e) { return status(e) }
     }
-    if existing.is_some() { 204 } else { 201 }
+    code
 }
 
 pub fn mkdir(mut s: Store, path: str) -> u16 needs { std.sys.Fs, std.sys.Clock } {
@@ -346,4 +354,48 @@ pub fn copy(mut s: Store, src: str, dst: str, is_move: bool, overwrite: bool, sh
         }
     }
     if replace { 204 } else { 201 }
+}
+
+// The HTTP layer opens this path under the store mutex with
+// ReadNonBlockNoFollow. Once opened, a reader can safely retain its descriptor
+// while subsequent PUT requests replace the directory entry.
+pub fn stream_path(s: Store, path: str) -> str needs { std.sys.Fs } {
+    if s.root.is_empty() || !(kind(s, path) is .Some(.File)) { return "" }
+    local(s, path)
+}
+
+// Stage a disk PUT independently of the request target. The transport owns
+// cleanup on cancellation or failed commit. A successful rename consumes it.
+pub fn stage(root: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    if root.is_empty() { fail std.sys.IoError { kind: .Invalid, path: "" } }
+    let base = std.sys.Fs.resolve(root)?
+    let dir = std.path.join(base, ".blood-dav")
+    if (try std.sys.Fs.create_dir_mode(dir, 448)) is .Err(err) && err.kind != .Exists {
+        fail err
+    }
+    if !(std.sys.Fs.stat(dir)?.kind is .Dir) {
+        fail std.sys.IoError { kind: .Denied, path: dir }
+    }
+    let (pid, nonce) = std.sys.Fs.temp_seed("upload")
+    let file = std.path.join(dir, "upload-${pid}-${nonce}")
+    let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(file), .CreateNew, 384)?
+    if (try std.sys.Fs.close(move fd)) is .Err(e) {
+        std.sys.Fs.remove(file) ?? ()
+        fail e
+    }
+    file
+}
+
+pub fn commit(mut s: Store, path: str, staged: str) -> u16 needs { std.sys.Fs } {
+    if s.root.is_empty() { return 403 }
+    let dir = std.path.join(s.root, ".blood-dav")
+    if !staged.starts_with("${dir}/upload-") || parent(staged) != dir { return 403 }
+    let .Ok(folder) = try std.sys.Fs.stat(dir) else { return 403 }
+    if !(folder.kind is .Dir) { return 403 }
+    let .Ok(info) = try std.sys.Fs.stat(staged) else { return 403 }
+    if !(info.kind is .File) || info.nlink > 1 { return 403 }
+    let code = put_status(s, path)
+    if code >= 400 { return code }
+    if (try std.sys.Fs.rename(staged, local(s, path))) is .Err(e) { return status(e) }
+    code
 }
