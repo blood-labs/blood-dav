@@ -81,3 +81,20 @@ test "dead properties persist across disk restarts and removals" {
         assert text(find(load(dir.path())?, [entry], ASK)).contains("404 Not Found")
     }
 }
+
+test "preserve inherited xml:lang and apply repeated edits in document order" {
+    let s = init()
+    let entry = item("/file")
+    let body = "<propertyupdate xml:lang='es' xmlns='DAV:'><set><prop><title xmlns='urn:doc'>Uno</title></prop></set><remove><prop><title xmlns='urn:doc'/></prop></remove><set><prop><title xmlns='urn:doc'>Dos</title></prop></set></propertyupdate>"
+    assert patch(mut s, entry, body).status == 207
+    let stored = text(find(s, [entry], ASK))
+    assert stored.contains("xml:lang=\"es\"")
+    assert stored.contains(">Dos<")
+    assert !stored.contains(">Uno<")
+}
+
+test "a request with an empty property list has a complete propstat" {
+    let content = text(find(init(), [item("/empty")], "<propfind xmlns='DAV:'><prop/></propfind>"))
+    assert content.contains("<D:prop/>")
+    assert content.contains("200 OK")
+}

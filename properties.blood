@@ -128,7 +128,10 @@ priv fn describe(entry: dav.Entry, dead: [Property], query: Selection) -> str {
     if query.all || query.names {
         for local in ["displayname", "resourcetype", "getetag", "getcontentlength", "getcontenttype",
                       "getlastmodified", "supportedlock", "lockdiscovery"] {
-            if live_value(entry, local).is_some() { wanted.push(dav_name(local)) }
+            if local == "getlastmodified" && entry.modified == 0 { continue }
+            if local == "getetag" && entry.etag.is_empty() { continue }
+            if entry.dir && (local == "getcontenttype" || local == "getcontentlength") { continue }
+            wanted.push(dav_name(local))
         }
         for item in dead { append_once(mut wanted, item.name) }
     }
@@ -142,7 +145,9 @@ priv fn describe(entry: dav.Entry, dead: [Property], query: Selection) -> str {
             missing.push(property_name(name))
         }
     }
-    let ok = property_group(found, "200 OK")
+    let ok = if wanted.is_empty() {
+        "<D:propstat><D:prop/><D:status>HTTP/1.1 200 OK</D:status></D:propstat>"
+    } else { property_group(found, "200 OK") }
     let miss = property_group(missing, "404 Not Found")
     "<D:response>${href(entry)}${ok}${miss}</D:response>"
 }
