@@ -1,0 +1,110 @@
+namespace dav.protocol
+
+// Only the first exchange of a bodyless HTTP/1.1 request is supported so far.
+// Keep the wire method intact. Blood 0.0.26's http.Method excludes DAV verbs.
+pub const MAX_HEAD: u64 = 8192
+
+@derive(Copy)
+pub enum Reply {
+    NeedMore, Options, Collection, Invalid, Missing, Unsupported, TooLarge, BodyUnsupported,
+}
+
+pub fn inspect(bytes: [u8]) -> Reply {
+    let end = std.bytes.find(bytes, 0, bytes.len, b"\r\n\r\n")
+    if end == bytes.len {
+        if bytes.len >= MAX_HEAD { return .TooLarge }
+        return .NeedMore
+    }
+    if end + 4 > MAX_HEAD { return .TooLarge }
+    let head = std.text.from_utf8_slice(bytes[..end]) ?? ""
+    let lines = head.split("\r\n")
+    if lines.is_empty() { return .Invalid }
+    let line = lines[0].split(" ")
+    if line.len() != 3 || line[0].is_empty() || !line[1].starts_with("/") || line[2] != "HTTP/1.1" {
+        return .Invalid
+    }
+    let host = false
+    let depth = false
+    let length = false
+    let i: u64 = 1
+    while i < lines.len() {
+        let field = lines[i]
+        let colon = field.find(":") ?? 0
+        if colon == 0 { return .Invalid }
+        let name = field[..colon]
+        let value = field[colon + 1..].trim()
+        if name.contains(" ") || name.contains("\t") { return .Invalid }
+        if name.eq_ignore_ascii_case("host") {
+            if host || value.is_empty() { return .Invalid }
+            host = true
+        } else if name.eq_ignore_ascii_case("depth") {
+            if depth || (value != "0" && value != "1" && value != "infinity") { return .Invalid }
+            depth = true
+        } else if name.eq_ignore_ascii_case("content-length") {
+            if length { return .Invalid }
+            if value != "0" { return .BodyUnsupported }
+            length = true
+        } else if name.eq_ignore_ascii_case("transfer-encoding") {
+            return .BodyUnsupported
+        }
+        i += 1
+    }
+    if !host { return .Invalid }
+    if line[1] != "/" { return .Missing }
+    if line[0] == "PROPFIND" { return .Collection }
+    if line[0] == "OPTIONS" { return .Options }
+    .Unsupported
+}
+
+priv const ROOT: str = "<?xml version=\"1.0\" encoding=\"utf-8\"?><D:multistatus xmlns:D=\"DAV:\"><D:response><D:href>/</D:href><D:propstat><D:prop><D:resourcetype><D:collection/></D:resourcetype></D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response></D:multistatus>"
+
+pub fn response(reply: Reply) -> str {
+    let status = match reply {
+        .Collection => "207 Multi-Status",
+        .Options => "200 OK",
+        .Missing => "404 Not Found",
+        .Unsupported => "405 Method Not Allowed",
+        .TooLarge => "431 Request Header Fields Too Large",
+        .BodyUnsupported => "501 Not Implemented",
+        .Invalid => "400 Bad Request",
+        .NeedMore => "400 Bad Request",
+    }
+    let body = if reply is .Collection { ROOT } else { "" }
+    let extra = if reply is .Collection {
+        "Content-Type: application/xml; charset=utf-8\r\n"
+    } else if reply is .Unsupported || reply is .Options {
+        "Allow: OPTIONS, PROPFIND\r\n"
+    } else { "" }
+    "HTTP/1.1 ${status}\r\n${extra}Content-Length: ${body.len()}\r\nConnection: close\r\n\r\n${body}"
+}
+
+test "PROPFIND survives a fragmented header terminator" {
+    let bytes = std.bytes.Bytes.new()
+    bytes.push_str("PROPFIND / HTTP/1.1\r\nHost: localhost:8080\r\ndEpTh: 0\r\n\r")
+    assert inspect(bytes) is .NeedMore
+    bytes.push_byte(10)
+    assert inspect(bytes) is .Collection
+    let wire = response(.Collection)
+    assert wire.starts_with("HTTP/1.1 207 Multi-Status\r\n")
+    assert wire.contains("<D:collection/>")
+}
+
+test "reject unsupported request forms and missing host" {
+    assert inspect("GET / HTTP/1.1\r\nHost: local\r\n\r\n") is .Unsupported
+    assert inspect("PROPFIND /absent HTTP/1.1\r\nHost: local\r\n\r\n") is .Missing
+    assert inspect("PROPFIND / HTTP/1.1\r\n\r\n") is .Invalid
+    assert inspect("PROPFIND / HTTP/1.1\r\nHost: local\r\nDepth: 2\r\n\r\n") is .Invalid
+    assert inspect("PROPFIND / HTTP/1.1\r\nHost: local\r\nContent-Length: 1\r\n\r\nx") is .BodyUnsupported
+}
+
+test "stop waiting at the header budget" {
+    let full = std.bytes.Bytes.zeroed(MAX_HEAD)
+    assert inspect(full) is .TooLarge
+}
+
+test "options advertises only implemented methods" {
+    let reply = inspect("OPTIONS / HTTP/1.1\r\nHost: localhost\r\n\r\n")
+    assert reply is .Options
+    assert response(reply).contains("Allow: OPTIONS, PROPFIND\r\n")
+    assert !response(reply).contains("\r\nDAV:")
+}

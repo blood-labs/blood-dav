@@ -1,0 +1,27 @@
+namespace dav.server
+
+// Serve one HTTP exchange per connection during the initial loopback proof.
+priv fn exchange(fd: std.os.Fd) needs { std.sys.Net } fails { std.sys.IoError } {
+    let head = std.bytes.Bytes.new()
+    loop {
+        let n = std.sys.Net.recv_upto(fd, mut head, dav.protocol.MAX_HEAD - head.len())?
+        if n == 0 && head.is_empty() { return }
+        let reply = dav.protocol.inspect(head)
+        if n > 0 && reply is .NeedMore { continue }
+        std.sys.Net.send(fd, dav.protocol.response(reply))?
+        return
+    }
+}
+
+pub fn run(port: u16) needs { std.sys.Net, std.sys.Stdio } fails { std.sys.IoError } {
+    let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(port), std.sys.ListenOptions { backlog: 16 })?
+    defer { std.sys.Net.close_quiet(move listener) }
+    let bound = std.sys.Net.local_port(listener)?
+    std.sys.Stdio.write_out("http://127.0.0.1:${bound}/\n")?
+    loop {
+        let client = std.sys.Net.accept(listener)?
+        defer { std.sys.Net.close_quiet(move client) }
+        // A disconnected peer must not end the listener.
+        exchange(client) ?? ()
+    }
+}
