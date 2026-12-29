@@ -18,3 +18,5 @@ guest 0e41b3d7ad8ad7fcd36dd4d61ca91a70018478fc4af652e044f4be770784ddff pool/main
 guest 1108bc87879833d6d9a145f22a4a15cddb34e065b4b5f4b97bee586adbac2851 pool/main/g/gcc-14/libgcc-s1_14.2.0-19_arm64.deb
 amd64 a3f7d47e452129bb65aae201d6c115abf4d5d3efb136b38b7c6b4fa03ec065e9 pool/main/m/musl/musl-dev_1.2.5-3.1~deb13u1_amd64.deb
 amd64 ca6f2d36d96b19b3eb71405b0b80134d8c89380b02204a2512e5c58ceb090628 pool/main/g/gcc-14/libgcc-14-dev_14.2.0-19_amd64.deb
+notices 34ee90679b018c0e64234747a4c4c0ae6b7f63541115037465a8627c2dfbc594 pool/main/g/gcc-14/gcc-14-base_14.2.0-19_arm64.deb ./usr/share/doc/gcc-14-base/copyright
+notices 893616b7ce203a05a0528652f7d754cc5e3de7e8eff3b396f95383a5b8b1c668 pool/main/b/base-files/base-files_13.8+deb13u8_arm64.deb ./usr/share/common-licenses/GPL-3

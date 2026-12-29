@@ -1,5 +1,6 @@
 """Cross-build a committed revision on Apple Silicon, optionally test it in Linux."""
 import argparse
+import contextlib
 import hashlib
 import os
 from pathlib import Path
@@ -46,13 +47,12 @@ def fetch(url, sha):
 def unpack(group, directory):
     directory.mkdir()
     for line in (HERE / "debian.lock").read_text().splitlines():
-        target, sha, suffix = line.split()
+        target, sha, suffix, *entries = line.split()
         if target != group:
             continue
         archive = fetch("https://deb.debian.org/debian/" + suffix, sha)
         # Only extract package contents. Never run a .deb installation script.
         data = sp.check_output(["/usr/bin/tar", "-xOf", archive, "data.tar.xz"])
-        entries = []
         if archive.name.startswith("linux-image-"):
             entries = ["./boot/vmlinuz-*"]
         elif archive.name.startswith("qemu-user_"):
@@ -131,14 +131,11 @@ def test(tmp, src, out):
         raise RuntimeError(f"Linux test run incomplete or failed. See {log}")
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--ref", default="HEAD", help="committed revision to build")
-    parser.add_argument("--vm", action="store_true", help="exercise both architectures in a disposable VM")
-    args = parser.parse_args()
+@contextlib.contextmanager
+def checkout(ref):
     if platform.system() != "Darwin" or platform.machine() != "arm64":
-        parser.error("This recipe targets Apple Silicon hosts")
-    commit = output("git", "rev-parse", "--verify", "--end-of-options", args.ref + "^{commit}")
+        raise RuntimeError("This recipe targets Apple Silicon hosts")
+    commit = output("git", "rev-parse", "--verify", "--end-of-options", ref + "^{commit}")
     out = OUTPUT / commit
     out.mkdir(parents=True, exist_ok=True)
     CACHE.mkdir(exist_ok=True)
@@ -149,6 +146,15 @@ def main():
         src.mkdir()
         archive = sp.check_output(["git", "archive", commit], cwd=ROOT)
         sp.run(["tar", "-xf", "-", "-C", src], input=archive, check=True)
+        yield tmp, src, out
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--ref", default="HEAD", help="committed revision to build")
+    parser.add_argument("--vm", action="store_true", help="exercise both architectures in a disposable VM")
+    args = parser.parse_args()
+    with checkout(args.ref) as (tmp, src, out):
         build(tmp, src, out)
         if args.vm:
             test(tmp, src, out)
