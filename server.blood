@@ -19,55 +19,11 @@ priv fn until(fd: std.os.Fd, mut buf: std.bytes.Bytes, sep: str, limit: u64, ove
     }
 }
 
-priv fn collect(fd: std.os.Fd, mut buf: std.bytes.Bytes, mut body: std.bytes.Bytes, size: u64)
-    needs { std.sys.Net } fails { std.sys.IoError, dav.protocol.Rejected } {
-    let buffered = std.num.min(size, buf.len())
-    body.push_bytes(buf.view_range(0, buffered))
-    buf.consume(buffered)
-    let left = size - buffered
-    while left > 0 {
-        let n = std.sys.Net.recv_upto(fd, mut body, std.num.min(left, 65536u64))?
-        if n == 0 { fail dav.protocol.Rejected { status: 400 } }
-        left -= n
-    }
-}
-
-priv fn chunks(fd: std.os.Fd, mut buf: std.bytes.Bytes, mut body: std.bytes.Bytes)
-    needs { std.sys.Net } fails { std.sys.IoError, dav.protocol.Rejected } {
-    loop {
-        let line = until(fd, mut buf, "\r\n", dav.protocol.MAX_LINE, 400)?
-        let size = dav.protocol.chunk_size(buf.view_range(0, line), dav.protocol.MAX_BODY - body.len())?
-        buf.consume(line + 2)
-        if size == 0 { break }
-        collect(fd, mut buf, mut body, size)?
-        if until(fd, mut buf, "\r\n", 2, 400)? != 0 { fail dav.protocol.Rejected { status: 400 } }
-        buf.consume(2)
-    }
-    // Trailers are consumed for framing only. They cannot modify conditions or headers.
-    let remaining = dav.protocol.MAX_HEAD
-    loop {
-        let n = until(fd, mut buf, "\r\n", remaining, 431)?
-        buf.consume(n + 2)
-        if n == 0 { return }
-        remaining -= n + 2
-    }
-}
-
 priv fn read(fd: std.os.Fd, mut buf: std.bytes.Bytes) -> dav.protocol.Head
     needs { std.sys.Net } fails { std.sys.IoError, dav.protocol.Rejected } {
     let end = until(fd, mut buf, "\r\n\r\n", dav.protocol.MAX_HEAD, 431)?
     let head = dav.protocol.parse_head(buf.view_range(0, end))?
     buf.consume(end + 4)
-    if head.expect_continue && (head.length > 0 || head.chunked) {
-        std.sys.Net.send(fd, "HTTP/1.1 100 Continue\r\n\r\n")?
-    }
-    let body = std.bytes.Bytes.new()
-    if head.chunked {
-        chunks(fd, mut buf, mut body)?
-    } else if head.length > 0 {
-        collect(fd, mut buf, mut body, head.length)?
-    }
-    head.request.body = std.bytes.Bytes.into_vec(move body)
     head
 }
 
@@ -108,8 +64,9 @@ priv fn reason(status: u16) -> str {
 priv fn send(fd: std.os.Fd, reply: dav.Response, close: bool, head: bool)
     needs { std.sys.Net } fails { std.sys.IoError } {
     let no_body = reply.status == 204 || reply.status == 304
+    let size = if reply.stream_path.is_empty() { reply.body.len() } else { reply.stream_length }
     let length = if no_body || reply.headers.lower().contains("content-length:") { "" }
-        else { "Content-Length: ${reply.body.len()}\r\n" }
+        else { "Content-Length: ${size}\r\n" }
     let connection = if close { "Connection: close\r\n" } else { "" }
     std.sys.Net.send(fd, "HTTP/1.1 ${reply.status} ${reason(reply.status)}\r\n${reply.headers}${length}${connection}\r\n")?
     if !head && !no_body && !reply.body.is_empty() { std.sys.Net.send(fd, reply.body)? }
@@ -123,17 +80,14 @@ priv fn serve(fd: std.os.Fd, app: std.sync.Mutex<dav.app.State>)
     let count: u64 = 0
     while count < REQUESTS {
         if buf.is_empty() && std.sys.Net.recv_upto(fd, mut buf, dav.protocol.MAX_HEAD)? == 0 { return }
-        let head = try { read(fd, mut buf)? } catch {
+        count += 1
+        let close = try { exchange(fd, mut buf, app, count == REQUESTS)? } catch {
             dav.protocol.Rejected { status } => {
                 send(fd, dav.Response { status }, true, false)?
                 return
             },
             _ => ?,
         }
-        count += 1
-        let close = head.close || count == REQUESTS
-        let reply = app.with { mut state => dav.app.handle(mut state, head.request) }
-        send(fd, reply, close, head.request.method == "HEAD")?
         if close { return }
     }
 }

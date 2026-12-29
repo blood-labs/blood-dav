@@ -1,10 +1,14 @@
 """Exercise the native HTTP server with the standard library."""
 import http.client
 import socket
+import select
+import tempfile
+from pathlib import Path
 import subprocess
 import sys
 import unittest
 
+sys.dont_write_bytecode = True
 from loopback import Loopback, TIMEOUT
 
 
@@ -67,6 +71,44 @@ class Transport(unittest.TestCase):
                 self.assertEqual(response.status, 400)
                 response.read()
         self.assertEqual(self.send(c, "GET", "/saved"), (200, b"original"))
+
+    def test_disk_uploads_and_cleanup(self):
+        # Exercise both framing paths, including a transfer exceeding the memory cap.
+        with tempfile.TemporaryDirectory() as directory:
+            proc = subprocess.Popen([sys.argv[1], directory, "--port", "0"],
+                                    stdout=subprocess.PIPE, text=True)
+            try:
+                self.assertTrue(select.select([proc.stdout], [], [], TIMEOUT)[0])
+                port = int(proc.stdout.readline().strip().split(":")[-1][:-1])
+                conn = http.client.HTTPConnection("127.0.0.1", port, timeout=TIMEOUT)
+                self.addCleanup(conn.close)
+                data = bytes(range(256)) * (68 * 1024)
+                self.assertEqual(self.send(conn, "PUT", "/large", data)[0], 201)
+                self.assertEqual(self.send(conn, "GET", "/large"), (200, data))
+                pieces = [data[:777], data[777:65536]]
+                self.assertEqual(self.send(conn, "PUT", "/small", iter(pieces))[0], 201)
+                self.assertEqual(self.send(conn, "GET", "/small"), (200, data[:65536]))
+
+                # Staging is discarded when the body is interrupted or the commit fails.
+                with socket.create_connection(("127.0.0.1", port), TIMEOUT) as sock:
+                    sock.sendall(b"PUT /small HTTP/1.1\r\nHost: localhost\r\n"
+                                 b"Content-Length: 2000000\r\n\r\npartial")
+                    sock.shutdown(socket.SHUT_WR)
+                    with http.client.HTTPResponse(sock) as response:
+                        response.begin()
+                        self.assertEqual(response.status, 400)
+                        response.read()
+                conn.request("PUT", "/small", iter(pieces), {"If-Match": '"old"'})
+                with conn.getresponse() as response:
+                    self.assertEqual(response.status, 412)
+                    response.read()
+                self.assertEqual(Path(directory, "small").read_bytes(), data[:65536])
+                self.assertFalse(list(Path(directory, ".blood-dav").glob("upload-*")))
+                conn.close()
+            finally:
+                proc.terminate()
+                proc.wait(timeout=TIMEOUT)
+                proc.stdout.close()
 
     def test_second_listener_does_not_announce_occupied_port(self):
         r = subprocess.run([sys.argv[1], "--memory", "--port", str(self.port)],
