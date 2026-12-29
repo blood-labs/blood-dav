@@ -296,7 +296,18 @@ pub fn lock_info(body: [u8]) -> Option<bool> {
     let .Some(scope) = one_dav_child(nodes, 0, ["lockscope"]) else { return .None }
     let .Some(kind) = one_dav_child(nodes, 0, ["locktype"]) else { return .None }
     let .Some(choice) = one_dav_child(nodes, scope, ["shared", "exclusive"]) else { return .None }
-    if one_dav_child(nodes, kind, ["write"]).is_none() { return .None }
+    let .Some(write) = one_dav_child(nodes, kind, ["write"]) else { return .None }
+    // RFC 4918 §§14.11, 14.17 and 17. Only the optional owner permits
+    // mixed content. Extension subtrees are outside this command grammar.
+    for i in [0u64, scope, kind, choice, write] {
+        if !nodes[i].text.trim().is_empty() { return .None }
+    }
+    let owner = false
+    for i in nodes[0].children {
+        if !named(nodes[i], "owner") { continue }
+        if owner { return .None }
+        owner = true
+    }
     .Some(named(nodes[choice], "shared"))
 }
 

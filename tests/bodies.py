@@ -101,6 +101,24 @@ class BodyContract:
                 self.assertEqual(ET.fromstring(xml).findtext(f".//{DAV}owner"), "Ω 🖋")
                 self.expect(204, "UNLOCK", path, **{"Lock-Token": lock["Lock-Token"]})
 
+    def test_lockinfo_allows_one_owner_and_ignores_extensions(self):
+        for old, new in (("<owner>", "<owner/><owner>"), ("<owner>", "text<owner>"),
+                         ("<lockscope>", "<lockscope>text"), ("<locktype>", "<locktype>text"),
+                         ("<exclusive/>", "<exclusive>text</exclusive>"),
+                         ("<write/>", "<write>text</write>")):
+            with self.subTest(fragment=new):
+                self.expect(400, "LOCK", "/new", LOCK.replace(old, new).encode())
+                self.expect(404, "GET", "/new")
+        extra = '<x:extra xmlns:x="urn:x">text<owner>ignored</owner></x:extra>'
+        owner = '<owner xml:lang="" id="a\r\nb&#9;c">one<href>/contact</href>two</owner>'
+        doc = LOCK.replace("<owner>Ω 🖋</owner>", extra + owner)
+        headers, body = self.expect(201, "LOCK", "/new", doc.encode())
+        item = ET.fromstring(body).find(f".//{DAV}owner")
+        self.assertEqual(item.get("{http://www.w3.org/XML/1998/namespace}lang"), "")
+        self.assertEqual(item.get("id"), "a b\tc")
+        self.assertEqual("".join(item.itertext()), "one/contacttwo")
+        self.expect(204, "UNLOCK", "/new", **{"Lock-Token": headers["Lock-Token"]})
+
     def test_invalid_xml_encoding(self):
         for data, media, code in (
             (FIND.encode("utf-16le"), "application/xml; charset=utf-16", 400),
