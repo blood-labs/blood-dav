@@ -78,20 +78,26 @@ pub fn reason(status: u16) -> str {
 }
 
 @derive(Copy)
-priv enum ReplyTo { Unknown, Head, Options, Other }
+priv enum Method { Unknown, Head, Options, Other }
+
+// Scoped to one exchange, including early refusals and body errors.
+priv struct ReplyTo {
+    method: Method = .Unknown,
+    cors: str = "",
+}
 
 priv fn send(mut conn: Connection, reply: dav.Response, close: bool, target: ReplyTo, app: std.sync.Mutex<dav.app.State>)
     needs { std.sys.Poll, std.sys.Net, std.sys.Clock } fails { std.sys.IoError } {
     let now = std.sys.Clock.wall().ns
     let date = dav.dates.format(if now < 0 { 0 } else { (now / 1000000000).to_u64() })
-    let discovery = if target is .Options { app.with { state => dav.app.class_header(state) } } else { "" }
+    let discovery = if target.method is .Options { app.with { state => dav.app.class_header(state) } } else { "" }
     let no_body = reply.status == 204 || reply.status == 304
     let size = if reply.stream_path.is_empty() { reply.body.len() } else { reply.stream_length }
     let length = if no_body || reply.headers.lower().contains("content-length:") { "" }
         else { "Content-Length: ${size}\r\n" }
     let connection = if close { "Connection: close\r\n" } else { "" }
-    write_bytes(mut conn, "HTTP/1.1 ${reply.status} ${reason(reply.status)}\r\nDate: ${date}\r\n${discovery}${reply.headers}${length}${connection}\r\n")?
-    if !(target is .Head) && !no_body && !reply.body.is_empty() { write_bytes(mut conn, reply.body)? }
+    write_bytes(mut conn, "HTTP/1.1 ${reply.status} ${reason(reply.status)}\r\nDate: ${date}\r\n${discovery}${target.cors}${reply.headers}${length}${connection}\r\n")?
+    if !(target.method is .Head) && !no_body && !reply.body.is_empty() { write_bytes(mut conn, reply.body)? }
 }
 
 // Each worker owns a single connection. Only the application transaction is
@@ -103,12 +109,12 @@ priv fn serve(mut conn: Connection, app: std.sync.Mutex<dav.app.State>, stop: st
     while count < REQUESTS && !stop.is_cancelled() {
         if buf.is_empty() && receive(mut conn, mut buf, dav.protocol.MAX_HEAD)? == 0 { return }
         count += 1
-        let target = ReplyTo.Unknown
+        let target = ReplyTo {}
         let close = try { exchange(mut conn, mut buf, app, count == REQUESTS, stop, mut target)? } catch {
             dav.protocol.Rejected { status } => {
-                if target is .Unknown {
-                    if std.bytes.starts_with(buf, "OPTIONS ") { target = .Options }
-                    if std.bytes.starts_with(buf, "HEAD ") { target = .Head }
+                if target.method is .Unknown {
+                    if std.bytes.starts_with(buf, "OPTIONS ") { target.method = .Options }
+                    if std.bytes.starts_with(buf, "HEAD ") { target.method = .Head }
                 }
                 send(mut conn, dav.Response { status }, true, target, app)?
                 return
