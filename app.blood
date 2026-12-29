@@ -286,6 +286,9 @@ priv fn dispatch(mut state: State, request: dav.Request, path: str, existing: Op
     dav.locks.prune(mut state.locks, now)
     let submitted = Vec.new<str>()
     let check = dav.locks.evaluate(state.locks, mut state.files, path, request, mut submitted)
+    if check == 412 && method == "LOCK" && request.body.is_empty() {
+        return dav.locks.failed_refresh(state.locks, path, existing.is_some(), submitted)
+    }
     if check != 0 { return status(check) }
     if existing is .Some(item) {
         let result = dav.conditions.check(request, true, item.etag, item.modified)
