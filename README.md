@@ -84,16 +84,20 @@ These anonymous tests exclude installation, build time and TLS. Billing and band
 
 **Blood-dav and Apache each passed 19/19 trials** in the [seven-server M4 comparison](benchmarks/parity/README.md). All seven handled binary uploads and downloads, byte ranges, COPY and MOVE. Only blood-dav and Apache saved a custom property and returned its value on request.
 
-| Check | 🩸 **blood-dav** | Apache | dufs | hacdias/webdav | nginx | rclone | WsgiDAV |
+| Feature | 🩸 **blood-dav** | Apache | dufs | hacdias/webdav | nginx | rclone | WsgiDAV |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| List a folder | **Yes** | Yes | Yes | Yes | 405 | Yes | Yes |
+| List a folder with PROPFIND | **Yes** | Yes | Yes | Yes | 405 | Yes | Yes |
 | Save and read a custom property | **Yes** | Yes | No | No | 405 | No | No |
 | Block writes without a lock token | **Yes** | Yes | No | Yes | Blocked | Yes | Yes |
 | Allow two shared locks | **Yes** | Yes | No | 501 | 405 | 501 | Yes |
 | Reject duplicate creation | **Yes** | Yes | Yes | Yes | No | No | Yes |
 | Reject a stale edit | **5/5** | 5/5 | 5/5 | 5/5 | 0/5 | 0/5 | 0/5 |
+| Listen beyond localhost¹ | **No** | Yes | Yes | Yes | Yes | Yes | Yes |
+| Show an HTML folder listing¹ | **No** | Yes | Yes | Yes | Yes | Yes | Yes |
 
-These [disk tests](benchmarks/parity/m4.jsonl) used anonymous HTTP and blood-dav `c6ea8e6`. The last row counts stale writes rejected after a same-size edit. HTTP 405 and 501 indicate refusals. nginx refused the initial lock, blocking the write test. [Blood-dav `3299ba8`](benchmarks/parity/m1-3299ba8.jsonl) also passed 19/19 on an M1 Pro.
+¹ These [documented options](docs/comparison.md#documented-deployment-options) may require configuration. [Apache](https://httpd.apache.org/docs/2.4/mod/mod_autoindex.html) and [nginx](https://nginx.org/en/docs/http/ngx_http_autoindex_module.html) use separate modules for HTML listings.
+
+The first six rows show [M4 disk tests](benchmarks/parity/m4.jsonl) over anonymous HTTP with blood-dav `c6ea8e6`. Fractions count stale writes rejected after a same-size edit. HTTP 405 and 501 indicate refusals. nginx refused the initial lock, blocking the write test. [Blood-dav `3299ba8`](benchmarks/parity/m1-3299ba8.jsonl) also passed 19/19 on an M1 Pro.
 
 **For local CI**, run `./build/blood-dav --memory --port 0` in each worker. Each process gets its own empty store and a free port.
 
