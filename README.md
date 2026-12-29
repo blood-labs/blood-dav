@@ -61,30 +61,40 @@ For disk storage, replace `--memory` with a dedicated test folder you’ve creat
 
 ## WebDAV feature comparison
 
-All seven servers [handle file uploads, downloads, copies and moves](benchmarks/parity/README.md#capability-matrix). **Blood-dav v0.1.0 has no web interface or per-user folder permissions.**
+All seven servers handled file transfers and returned ETags. **Only four rejected every stale save** in the [disk tests](benchmarks/parity/README.md#what-the-checks-establish) — blood-dav, dufs, hacdias/webdav and Apache.
 
-Choose **dufs** for drag-and-drop uploads, **hacdias/webdav** for separate user folders or **rclone** for cloud storage.
+### What clients could do
 
-✅ Available, including bundled options · ❌ No built-in support · **Helper** requires an external program
+[19 trials per server](docs/comparison.md#measured-behavior) · ✅ Passed · ❌ Failed · 🟡 Mixed results · Off = optional feature disabled
 
 | Feature | 🩸**blood-dav** | [rclone](https://github.com/rclone/rclone) | [nginx](https://github.com/nginx/nginx) | [dufs](https://github.com/sigoden/dufs) | [hacdias/webdav](https://github.com/hacdias/webdav) | [Apache](https://github.com/apache/httpd) | [WsgiDAV](https://github.com/mar10/wsgidav) |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| Browser file list | ❌ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Web upload form | ❌ | ❌ | ❌ | ✅ | ❌ | ❌ | ❌ |
-| Folder ZIPs | ❌ | ✅ | ❌ | ✅ | ❌ | ❌ | ❌ |
-| LAN access | ❌¹ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Folder permissions | ❌ | [Helper](docs/comparison.md#rclone) | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Partial uploads | ❌ | ❌ | ❌ | ✅ | ✅ | ✅ | ❌ |
-| S3 storage | ❌ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
-| In-memory files | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
-| File locking | ✅ | ✅ | ❌ | ❌ | ✅ | ✅ | ✅ |
-| Locks on disk | ❌ | ❌ | ❌ | ❌ | ❌ | ✅ | ✅ |
-| Custom properties | ✅ | ❌ | ❌ | ❌ | ❌ | ✅ | ✅ |
-| Request logs | ❌ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| File transfers | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Folder listings | ✅ | ✅ | ❌ | ✅ | ✅ | ✅ | ✅ |
+| Copy and move | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Byte ranges | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Custom properties | ✅ | ❌ | ❌ | ❌ | ❌ | ✅ | [Off](docs/comparison.md#wsgidav) |
+| Exclusive locks | ✅ | ✅ | ❌ | ❌ | ✅ | ✅ | ✅ |
+| Conflict detection | ✅ | ❌ | ❌ | ✅ | ✅ | ✅ | 🟡 |
 
-¹ **v0.1.0** is local only. The [source build](docs/authentication.md#choose-a-listener) adds private IPv4 access with HTTPS and authentication, plus [CORS for web apps](docs/authentication.md#browser-access-with-cors).
+**Conflict detection** covers duplicate creates and stale saves after an immediate, same-size edit. WsgiDAV blocked duplicate creates but reused the ETag in all five edits. [Timing can change the result.](docs/comparison.md#measured-behavior)
 
-[Versions and sources](docs/comparison.md) · [Peers by GitHub stars](docs/comparison.md#column-order) · [WebDAV tests](benchmarks/parity/README.md) · [Client results](docs/clients.md)
+### Deployment options
+
+[Documented settings](docs/comparison.md#documented-deployment-options) · ✅ Available · ❌ Unavailable in the release · Helper = external program
+
+| Feature | 🩸**blood-dav** | [rclone](https://github.com/rclone/rclone) | [nginx](https://github.com/nginx/nginx) | [dufs](https://github.com/sigoden/dufs) | [hacdias/webdav](https://github.com/hacdias/webdav) | [Apache](https://github.com/apache/httpd) | [WsgiDAV](https://github.com/mar10/wsgidav) |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| Password login | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| HTTPS | [🧪](docs/authentication.md) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Read-only DAV | ✅ | ✅ | ❌ | ✅ | ✅ | ✅ | ✅ |
+| LAN access | ❌ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Per-user folders | ❌ | [Helper](docs/comparison.md#rclone) | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Browser CORS | ❌ | ✅ | Manual | ✅ | ✅ | Manual | ✅ |
+
+🧪 **blood-dav v0.1.0** has experimental TLS and shares one local folder across accounts. The source build adds [private IPv4](docs/authentication.md#choose-a-listener) and [CORS](docs/authentication.md#browser-access-with-cors). Apache and nginx need manual CORS configuration. [Origin and credential support varies.](docs/comparison.md#documented-deployment-options)
+
+[Versions and sources](docs/comparison.md#versions-and-sources) · [Peer order](docs/comparison.md#column-order) · [Client tests](docs/clients.md) · [WebDAV conformance](docs/conformance.md)
 
 ## GitHub Actions benchmark
 
