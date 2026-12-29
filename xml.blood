@@ -19,7 +19,7 @@ priv struct Node {
     // Direct character data only. Child XML remains in the original bytes.
     text: str = "",
     opening: str,
-    language: str,
+    language: Option<str>,
     content_start: u64,
     end: u64,
 }
@@ -143,19 +143,31 @@ priv fn valid_local(local: str) -> bool {
     false
 }
 
-priv fn read_node(tok: xml.Token, raw: [u8], move bindings: Map<str, str>, inherited_lang: str) -> Option<Node> {
+// XML 1.0 §§2.11 and 3.3.3. Normalize literal whitespace before resolving
+// character references so that a literal tab and &#9; remain distinct.
+priv fn attribute_value(raw: [u8]) -> str {
+    for c in raw {
+        if c == 9 || c == 10 || c == 13 {
+            let s = std.text.from_utf8_slice(raw) ?? ""
+            return xml.decode(s.replace("\r\n", " ").replace("\r", " ").replace("\n", " ").replace("\t", " "))
+        }
+    }
+    xml.decode(raw)
+}
+
+priv fn read_node(tok: xml.Token, raw: [u8], move bindings: Map<str, str>, inherited_lang: Option<str>) -> Option<Node> {
     let attrs = tok.attrs(raw)
     loop {
         let .Some(a) = attrs.next(raw) else { break }
         if !valid_references(a.raw_value(raw)) { return .None }
         let key = std.text.from_utf8_slice(a.qualified(raw)) ?? ""
         if key == "xmlns" {
-            let value = a.value(raw)
+            let value = attribute_value(a.raw_value(raw))
             if value == XML_URI || value == XMLNS_URI { return .None }
             bindings.insert("", value)
         } else if key.starts_with("xmlns:") {
             let prefix = key[6..]
-            let value = a.value(raw)
+            let value = attribute_value(a.raw_value(raw))
             if !valid_local(prefix) || value.is_empty() ||
                 prefix == "xmlns" || value == XMLNS_URI || (prefix == "xml") != (value == XML_URI) {
                 return .None
@@ -184,8 +196,9 @@ priv fn read_node(tok: xml.Token, raw: [u8], move bindings: Map<str, str>, inher
             for previous in seen { if equal(previous, name) { return .None } }
             seen.push(name)
         }
-        if full == "xml:lang" { language = a.value(raw) }
-        else { ordinary.push(" ${full}=\"${attribute(a.value(raw))}\"") }
+        let value = attribute_value(a.raw_value(raw))
+        if full == "xml:lang" { language = .Some(value) }
+        else { ordinary.push(" ${full}=\"${attribute(value)}\"") }
     }
     let qualified = std.text.from_utf8_slice(tok.qualified(raw)) ?? ""
     let local = std.text.from_utf8_slice(tok.local(raw)) ?? ""
@@ -193,7 +206,8 @@ priv fn read_node(tok: xml.Token, raw: [u8], move bindings: Map<str, str>, inher
     if qualified.starts_with(":") || prefix.contains(":") || !valid_local(local) { return .None }
     let ns = if prefix == "xml" { XML_URI } else { bindings.lookup(prefix) ?? "" }
     if !prefix.is_empty() && ns.is_empty() { return .None }
-    if !language.is_empty() { ordinary.push(" xml:lang=\"${attribute(language)}\"") }
+    // An explicit xml:lang="" clears an inherited language (RFC 4918 §4.3).
+    if language is .Some(lang) { ordinary.push(" xml:lang=\"${attribute(lang)}\"") }
     let opening = "<${qualified}${ordinary}"
     if tok.kind is .EmptyTag { opening.push("/") }
     .Some(Node { name: Name { ns, local }, qualified, bindings,
@@ -233,7 +247,7 @@ priv fn parse(body: [u8]) -> Option<Vec<Node>> {
         } else if token.kind is .StartTag | .EmptyTag {
             if nodes.len() >= 1024 || stack.len() >= 64 { return .None }
             let index = nodes.len()
-            let language = ""
+            let language: Option<str> = .None
             let bindings = Map.new<str, str>()
             if !stack.is_empty() {
                 let parent = stack[stack.len() - 1]
