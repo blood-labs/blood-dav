@@ -33,6 +33,18 @@ git diff --exit-code HEAD -- package.blood package.lock
 
 The [Linux workflow](.github/workflows/linux.yml) tests pull requests into both `integration` and `main`, including drafts and retargeted PRs. It also checks that the Ubuntu release builds require only `libc.so.6` as a direct shared library. The [static Linux snapshots](scripts/README.md), [Litmus matrix](docs/conformance.md) and [client checks](docs/clients.md) have separate procedures.
 
+## Test a private listener on disposable Linux
+
+The x86-64 hosted Linux job separately runs [the private listener test](tests/lan.py) against the release build. To reproduce it, use a fresh disposable Ubuntu 24.04 VM with Python 3, OpenSSL, iproute2, util-linux and noninteractive sudo. Run as an unprivileged user after `make check-release`. Keep this test off personal devices and shared runners.
+
+```sh
+python3 -B tests/lan.py --disposable ./build/blood-dav
+```
+
+The fixture uses sudo to create, enter and delete two temporary [network namespaces](https://man7.org/linux/man-pages/man8/ip-netns.8.html) connected only by a [virtual Ethernet pair](https://man7.org/linux/man-pages/man4/veth.4.html). It drops privileges before starting the server and client. Neither namespace has a default route or a host network interface. The test cleans up its namespaces on success and failure.
+
+Expect four passes covering disk and memory at both `192.168.43.2` and `100.80.42.1`. The client checks its source and peer addresses, verifies TLS 1.3 with a disposable certificate, and uses the [guest's DAV checks](tests/private_vm.py) for challenges, CORS, discovery, conditional writes, byte equality, MOVE and DELETE. This exercises a virtual link only. No physical network, VPN, system trust changes or real credentials are involved.
+
 ## Development workflow
 
 [Issue #1](https://github.com/blood-labs/blood-dav/issues/1) tracks the release. Each phase owns task sub-issues. Start from the task's acceptance checks. Link new findings to the affected phase with evidence and a way to verify the fix. If evidence invalidates an assumption, close the obsolete task as **not planned**, explain why and link its replacement. Recheck the phase after each merge.
