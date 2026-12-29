@@ -4,6 +4,7 @@ pub struct State {
     pub files: dav.storage.Store,
     pub read_only: bool,
     auth: str,
+    experimental_classes: bool,
     blocked: bool = false,
     props: dav.properties.Store,
     locks: dav.locks.Book = dav.locks.Book {},
@@ -20,7 +21,8 @@ pub fn init(root: str, read_only: bool) -> State needs { std.sys.Fs, std.sys.Clo
     }
     let files = dav.storage.open(root)?
     let props = dav.properties.load(files.root)?
-    State { files, read_only, auth, props }
+    let experimental_classes = (std.sys.Env.var("BLOOD_DAV_EXPERIMENTAL_CLASSES") ?? "") == "1"
+    State { files, read_only, auth, props, experimental_classes }
 }
 
 priv fn status(code: u16) -> dav.Response {
@@ -35,10 +37,33 @@ pub fn authorized(state: State, r: dav.Request) -> bool {
     pair.len() == 2 && pair[0].eq_ignore_ascii_case("Basic") && pair[1] == expected
 }
 
-priv fn methods(read_only: bool) -> str {
-    let base = "Allow: OPTIONS, GET, HEAD, PROPFIND"
-    if read_only { return "${base}\r\n" }
-    "${base}, PUT, MKCOL, COPY, MOVE, DELETE, PROPPATCH, LOCK, UNLOCK\r\n"
+// Keep OPTIONS and all 405 responses consistent. Asterisk-form OPTIONS
+// covers the entire server. Resource methods depend on kind and existence.
+priv fn methods(state: State, path: str, existing: Option<dav.Entry>) -> str {
+    let all = path == "*"
+    let base = "Allow: OPTIONS"
+    if all || (existing is .Some(item) && !item.dir) { base.push(", GET, HEAD") }
+    if all || existing.is_some() { base.push(", PROPFIND") }
+    if !state.read_only {
+        if all || existing.is_none() || (existing is .Some(item) && !item.dir) { base.push(", PUT") }
+        if all || existing.is_none() { base.push(", MKCOL") }
+        if all || (existing.is_some() && path != "/") { base.push(", COPY, MOVE, DELETE") }
+        if all || existing.is_some() { base.push(", PROPPATCH") }
+        base.push(", LOCK")
+        if all || existing.is_some() { base.push(", UNLOCK") }
+    }
+    base.push("\r\n")
+    base
+}
+
+priv fn options(state: State, path: str, existing: Option<dav.Entry>) -> dav.Response {
+    let headers = methods(state, path, existing)
+    if state.experimental_classes && !state.read_only { headers.push("DAV: 1, 2\r\n") }
+    dav.Response { status: 200, headers }
+}
+
+priv fn disallowed(state: State, path: str, existing: Option<dav.Entry>) -> dav.Response {
+    dav.Response { status: 405, headers: methods(state, path, existing) }
 }
 
 priv fn validators(item: dav.Entry) -> str {
@@ -48,7 +73,6 @@ priv fn validators(item: dav.Entry) -> str {
 }
 
 priv fn download(files: dav.storage.Store, item: dav.Entry, r: dav.Request) -> dav.Response needs { std.sys.Fs } {
-    if item.dir { return status(405) }
     let headers = validators(item)
     headers.push("Content-Type: application/octet-stream\r\nAccept-Ranges: bytes\r\n")
     let first: u64 = 0
@@ -92,9 +116,18 @@ priv fn discover(state: State, item: dav.Entry, r: dav.Request, now: u64) -> dav
     let i: u64 = 0
     while i < entries.len() && depth != "0" {
         if entries[i].dir {
-            for child in move dav.storage.list(state.files, entries[i].path) {
-                if entries.len() >= 50000 { return status(507) }
-                entries.push(child)
+            match try dav.storage.list(state.files, entries[i].path) {
+                .Ok(children) => {
+                    for child in move children {
+                        if entries.len() >= 50000 { return status(507) }
+                        entries.push(child)
+                    }
+                },
+                .Err(err) => {
+                    let code = dav.storage.status(err)
+                    if i == 0 { return status(code) }
+                    entries[i].listing_error = code
+                },
             }
         }
         if depth == "1" { break }
@@ -104,6 +137,7 @@ priv fn discover(state: State, item: dav.Entry, r: dav.Request, now: u64) -> dav
     while index < entries.len() {
         let xml = dav.locks.discover(state.locks, entries[index].path, now)
         entries[index].lock_xml = xml
+        entries[index].lockable = !state.read_only
         index += 1
     }
     dav.properties.find(state.props, entries, r.body)
@@ -157,12 +191,9 @@ pub fn handle(mut state: State, request: dav.Request) -> dav.Response needs { st
     }
     if state.blocked { return status(503) }
     let method = request.method
-    if method == "OPTIONS" {
-        let headers = methods(state.read_only)
-        if !state.read_only { headers.push("DAV: 1, 2\r\n") }
-        return dav.Response { status: 200, headers }
-    }
+    if method == "OPTIONS" && request.target == "*" { return options(state, "*", .None) }
     let .Some(path) = dav.paths.decode(request.target) else { return status(400) }
+    if method == "OPTIONS" { return options(state, path, dav.storage.stat(state.files, path)) }
     let read = method == "GET" || method == "HEAD"
     if state.read_only && !read && method != "PROPFIND" { return status(403) }
     let now = std.sys.Clock.now() / 1000000000
@@ -174,6 +205,7 @@ pub fn handle(mut state: State, request: dav.Request) -> dav.Response needs { st
     if existing is .Some(item) {
         let result = dav.conditions.check(request, true, item.etag, item.modified)
         if result != 0 { return dav.Response { status: result, headers: validators(item) } }
+        if read && item.dir { return disallowed(state, path, existing) }
         if read { return download(state.files, item, request) }
         if method == "PROPFIND" { return discover(state, item, request, now) }
     } else {
@@ -205,6 +237,7 @@ pub fn handle(mut state: State, request: dav.Request) -> dav.Response needs { st
     }
     if method == "MKCOL" {
         if !request.body.is_empty() { return status(415) }
+        if existing.is_some() { return disallowed(state, path, existing) }
         return status(dav.storage.mkdir(mut state.files, path))
     }
     if method == "DELETE" {
@@ -225,5 +258,5 @@ pub fn handle(mut state: State, request: dav.Request) -> dav.Response needs { st
         return dav.tree_response(code, outcome.member, "")
     }
     if method == "COPY" || method == "MOVE" { return relocate(mut state, path, request, submitted) }
-    dav.Response { status: 405, headers: methods(state.read_only) }
+    disallowed(state, path, existing)
 }

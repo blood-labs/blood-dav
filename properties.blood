@@ -58,6 +58,7 @@ priv fn live_value(entry: dav.Entry, local: str) -> Option<str> {
     }
     if local == "lockdiscovery" { return .Some(entry.lock_xml.clone()) }
     if local == "supportedlock" {
+        if !entry.lockable { return .Some("") }
         let types = ""
         for scope in ["exclusive", "shared"] {
             types.push("<D:lockentry><D:lockscope><D:${scope}/></D:lockscope><D:locktype><D:write/></D:locktype></D:lockentry>")
@@ -124,6 +125,10 @@ priv fn append_once(mut list: Vec<Name>, name: Name) {
 }
 
 priv fn describe(entry: dav.Entry, dead: [Property], query: Selection) -> str {
+    if entry.listing_error != 0 {
+        let code = entry.listing_error
+        return "<D:response>${href(entry)}<D:status>HTTP/1.1 ${code} ${dav.server.reason(code)}</D:status></D:response>"
+    }
     let wanted = Vec.new<Name>()
     if query.all || query.names {
         for local in ["displayname", "resourcetype", "getetag", "getcontentlength", "getcontenttype",
@@ -172,9 +177,8 @@ pub fn patch(mut s: Store, entry: dav.Entry, body: [u8]) -> dav.Response {
     for i in nodes[0].children {
         let setting = named(nodes[i], "set")
         if !setting && !named(nodes[i], "remove") { continue }
-        if nodes[i].children.len() != 1 { return dav.Response { status: 400 } }
-        let container = nodes[i].children[0]
-        if !named(nodes[container], "prop") || nodes[container].children.is_empty() {
+        let .Some(container) = one_dav_child(nodes, i, ["prop"]) else { return dav.Response { status: 400 } }
+        if nodes[container].children.is_empty() {
             return dav.Response { status: 400 }
         }
         for j in nodes[container].children {

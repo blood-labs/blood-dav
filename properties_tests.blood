@@ -98,3 +98,32 @@ test "a request with an empty property list has a complete propstat" {
     assert content.contains("<D:prop/>")
     assert content.contains("200 OK")
 }
+
+test "PROPPATCH ignores command extensions and preserves property content" {
+    let s = init()
+    let entry = item("/file")
+    let update = "<propertyupdate xmlns='DAV:' xmlns:x='urn:doc'><set x:hint='keep'>"
+    update.push("<x:prop><prop><getetag>ignored</getetag></prop></x:prop>")
+    update.push("<prop><x:title><x:tag>saved</x:tag></x:title></prop><lockscope/></set></propertyupdate>")
+    assert text(patch(mut s, entry, update)).contains("200 OK")
+    let value = text(find(s, [entry.clone()], ASK))
+    assert value.contains("<x:tag>saved</x:tag>")
+    let drop = "<propertyupdate xmlns='DAV:' xmlns:x='urn:doc'><remove><x:note/>"
+    drop.push("<prop><x:title/></prop><x:extra><prop><getetag/></prop></x:extra></remove></propertyupdate>")
+    assert text(patch(mut s, entry, drop)).contains("200 OK")
+    assert text(find(s, [entry], ASK)).contains("404 Not Found")
+}
+
+test "PROPPATCH still requires exactly one direct DAV prop per command" {
+    let s = init()
+    let entry = item("/file")
+    assert patch(mut s, entry, SET).status == 207
+    for command in ["<set><x:prop><prop><x:title/></prop></x:prop></set>",
+                    "<remove><prop><x:title/></prop><x:hint/><prop><x:title/></prop></remove>"] {
+        let update = "<propertyupdate xmlns='DAV:' xmlns:x='urn:doc'><remove><prop><x:title/></prop></remove>"
+        update.push(command)
+        update.push("</propertyupdate>")
+        assert patch(mut s, entry, update).status == 400
+        assert text(find(s, [entry.clone()], ASK)).contains("<k:b>C</k:b>")
+    }
+}

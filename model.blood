@@ -29,4 +29,6 @@ pub struct Entry {
     pub etag: str = "",
     pub modified: u64 = 0,
     pub lock_xml: str = "",
+    pub lockable: bool = true,
+    pub listing_error: u16 = 0,
 }
