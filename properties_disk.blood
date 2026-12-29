@@ -1,0 +1,84 @@
+namespace dav.properties
+
+// A single versioned sidecar keeps dead DAV properties out of user listings.
+// Each length-prefixed record contains the UTF-8 resource path and one
+// self-contained XML element. Reparse on load rather than trusting stored XML.
+priv const MAGIC: str = "blood-dav properties 1\n"
+priv const MAX_STORE: u64 = 67_108_864
+
+priv fn encode_store(s: Store) -> Option<std.bytes.Bytes> {
+    let data = std.bytes.Bytes.new()
+    data.push_str(MAGIC)
+    for path in s.records.keys_view() {
+        let .Some(props) = s.records.get_view(path) else { return .None }
+        for p in props {
+            if data.len() + 16 + path.len() + p.xml.len() > MAX_STORE { return .None }
+            data.push_u64_le(path.len())
+            data.push_str(path)
+            data.push_u64_le(p.xml.len())
+            data.push_str(p.xml)
+        }
+    }
+    .Some(data)
+}
+
+priv fn decode_store(data: [u8]) -> Option<Store> {
+    let r = std.bytes.Reader.new(data)
+    let .Some(magic) = r.take(MAGIC.len()) else { return .None }
+    if !magic.eq(MAGIC) { return .None }
+    let s = init()
+    while r.remaining() != 0 {
+        let .Some(n) = r.u64_le() else { return .None }
+        let .Some(path_bytes) = r.take(n) else { return .None }
+        let path = std.text.from_utf8_slice(path_bytes) ?? ""
+        if !path.starts_with("/") { return .None }
+        let .Some(m) = r.u64_le() else { return .None }
+        let .Some(value) = r.take(m) else { return .None }
+        let .Some(nodes) = parse(value) else { return .None }
+        let name = nodes[0].name.clone()
+        if name.ns == "DAV:" && name.local != "displayname" { return .None }
+        let items = s.records.remove(path) ?? []
+        items.push(Property { name, xml: standalone(nodes[0], value) })
+        s.records.insert(path, items)
+    }
+    .Some(s)
+}
+
+pub fn load(root: str) -> Store needs { std.sys.Fs } fails { std.sys.IoError } {
+    if root.is_empty() { return init() }
+    let dir = std.path.join(root, ".blood-dav")
+    if !std.sys.Fs.exists(dir)? { return init() }
+    if !(std.sys.Fs.stat(dir)?.kind is .Dir) { fail std.sys.IoError { kind: .Invalid, path: dir } }
+    let file = std.path.join(dir, "properties.v1")
+    if !std.sys.Fs.exists(file)? { return init() }
+    let stat = std.sys.Fs.stat(file)?
+    if !(stat.kind is .File) || stat.len > MAX_STORE {
+        fail std.sys.IoError { kind: .Invalid, path: file }
+    }
+    let data = std.sys.Fs.read(file)?
+    let .Some(store) = decode_store(data) else { fail std.sys.IoError { kind: .Invalid, path: file } }
+    store
+}
+
+priv fn write_store(s: Store, root: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    if root.is_empty() { return true }
+    let dir = std.path.join(root, ".blood-dav")
+    if !std.sys.Fs.exists(dir)? {
+        if s.records.len() == 0 { return true }
+        // A concurrent upload may also create the reserved directory.
+        std.sys.Fs.create_dir_mode(dir, 448) catch {
+            std.sys.IoError { kind: .Exists, .. } => { if !(std.sys.Fs.stat(dir)?.kind is .Dir) { return false } },
+            _ => ?,
+        }
+    }
+    if !(std.sys.Fs.stat(dir)?.kind is .Dir) { return false }
+    let file = std.path.join(dir, "properties.v1")
+    if !std.sys.Fs.exists(file)? && s.records.len() == 0 { return true }
+    let .Some(data) = encode_store(s) else { return false }
+    std.sys.Fs.write_atomic(file, data)?
+    true
+}
+
+pub fn save(s: Store, root: str) -> bool needs { std.sys.Fs } {
+    write_store(s, root) ?? false
+}

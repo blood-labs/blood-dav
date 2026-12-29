@@ -2,6 +2,16 @@ namespace dav.storage
 
 // One Store per served root. An empty root selects a per-instance in-memory
 // tree. The caller serializes mutations and precondition checks together.
+// Keep opaque tags compact for clients with small If header buffers. The
+// revision marker distinguishes recreation and the full digest covers bytes.
+priv fn validator(version: str, digest: [u8]) -> str {
+    let input = std.bytes.Bytes.new()
+    input.push_str(version)
+    input.push_bytes(digest)
+    let encoded = std.enc.base64_str(std.crypto.sha256(input), .UrlNoPad)
+    "\"${encoded}\""
+}
+
 pub struct Store {
     pub root: str,
     nodes: Map<str, Node>,
@@ -101,8 +111,7 @@ priv fn file_tag(path: str, info: std.sys.Stat) -> str needs { std.sys.Fs } fail
         if std.sys.Fs.read_some(fd, mut chunk)? == 0 { break }
         hash.update(chunk)
     }
-    let digest = std.enc.hex_32(hash.finish())
-    "\"d-${info.inode}-${info.changed.ns}-${digest}\""
+    validator("disk-${info.inode}-${info.changed.ns}", hash.finish())
 }
 
 pub fn stat(s: Store, path: str) -> Option<dav.Entry> needs { std.sys.Fs } {
@@ -185,8 +194,7 @@ pub fn put(mut s: Store, path: str, data: [u8]) -> u16 needs { std.sys.Fs, std.s
     if existing.is_some() && !(existing is .Some(.File)) { return 403 }
     if s.root.is_empty() {
         s.sequence += 1
-        let digest = std.enc.hex_32(std.crypto.sha256(data))
-        let tag = "\"m-${s.sequence}-${digest}\""
+        let tag = validator("memory-${s.sequence}", std.crypto.sha256(data))
         s.nodes.insert(path.clone(), Node {
             dir: false, data: data.to_vec(), etag: tag, modified: seconds(std.sys.Clock.wall()),
         })

@@ -104,9 +104,12 @@ test "disk entity tags cover binary data across multiple reads" {
         let s = open(temp.path())?
         let bytes = Vec.filled<u8>(200000, 255)
         bytes[0] = 0
-        let digest = std.enc.hex_32(std.crypto.sha256(bytes))
+        let digest = std.crypto.sha256(bytes)
         assert put(mut s, "/binary", bytes) == 201
-        assert stat(s, "/binary") is .Some(item) && item.etag.contains(digest)
+        let info = std.sys.Fs.stat(temp.join("binary")?)?
+        let expected = validator("disk-${info.inode}-${info.changed.ns}", digest)
+        assert stat(s, "/binary") is .Some(item) && item.etag == expected
+        assert expected.len() == 45
         assert copy(mut s, "/binary", "/copy", false, false, false) == 201
         assert read(s, "/copy")? == bytes
         assert copy(mut s, "/binary", "/copy", true, true, false) == 204

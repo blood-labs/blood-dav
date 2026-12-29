@@ -1,0 +1,248 @@
+namespace dav.locks
+
+/// Locks belong to one running server. Expiry uses a monotonic clock.
+priv struct Lock {
+    path: str,
+    token: str,
+    owner: str,
+    deep: bool,
+    shared: bool,
+    until: u64,
+}
+
+pub struct Book {
+    active: Vec<Lock> = [],
+}
+
+priv fn covers(lock: Lock, path: str) -> bool {
+    lock.path == path || (lock.deep && dav.paths.within(path, lock.path))
+}
+
+pub fn prune(mut book: Book, now: u64) {
+    for lock in book.active {
+        if lock.until <= now {
+            let kept = Vec.new<Lock>()
+            for current in book.active {
+                if current.until > now { kept.push(current.clone()) }
+            }
+            book.active = kept
+            return
+        }
+    }
+}
+
+pub fn discard(mut book: Book, path: str) {
+    let kept = Vec.new<Lock>()
+    for lock in book.active {
+        if !dav.paths.within(lock.path, path) { kept.push(lock.clone()) }
+    }
+    book.active = kept
+}
+
+priv fn live(lock: Lock, now: u64) -> str {
+    let scope = if lock.shared { "shared" } else { "exclusive" }
+    let depth = if lock.deep { "infinity" } else { "0" }
+    let seconds = lock.until - std.num.min(now, lock.until)
+    let href = dav.paths.encode(lock.path)
+    let out = "<D:activelock><D:locktype><D:write/></D:locktype>"
+    out.push("<D:lockscope><D:${scope}/></D:lockscope><D:depth>${depth}</D:depth>")
+    out.push(lock.owner)
+    out.push("<D:timeout>Second-${seconds}</D:timeout><D:locktoken><D:href>${lock.token}</D:href></D:locktoken>")
+    out.push("<D:lockroot><D:href>${href}</D:href></D:lockroot></D:activelock>")
+    out
+}
+
+pub fn discover(book: Book, path: str, now: u64) -> str {
+    let xml = ""
+    for lock in book.active {
+        if covers(lock, path) && lock.until > now { xml.push(live(lock, now)) }
+    }
+    xml
+}
+
+priv fn granted(lock: Lock, now: u64, status: u16, refresh: bool) -> dav.Response {
+    let headers = "Content-Type: application/xml; charset=utf-8\r\n"
+    if !refresh { headers.push("Lock-Token: <${lock.token}>\r\n") }
+    let xml = "<D:prop xmlns:D=\"DAV:\"><D:lockdiscovery>${live(lock, now)}</D:lockdiscovery></D:prop>"
+    dav.Response { status, headers, body: std.bytes.of_str(xml) }
+}
+
+priv fn failure(code: u16) -> dav.Response {
+    dav.Response { status: code }
+}
+
+priv fn timeout(request: dav.Request) -> u64 {
+    let value = request.headers.get("timeout") ?? ""
+    for choice in value.split(",") {
+        let s = choice.trim()
+        if s == "Infinite" { return 3600 }
+        if s.starts_with("Second-") {
+            let n = std.num.parse_u64(s[7..]) ?? 0
+            if n > 0 { return std.num.min(n, 3600u64) }
+        }
+    }
+    3600
+}
+
+pub fn acquire(mut book: Book, mut files: dav.storage.Store, r: dav.Request, path: str, now: u64, tokens: Vec<str>) -> dav.Response
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    let expiry = now + timeout(r)
+    if r.body.is_empty() {
+        if tokens.len() != 1 { return failure(400) }
+        let i: u64 = 0
+        while i < book.active.len() {
+            if book.active[i].token == tokens[0] && covers(book.active[i], path) {
+                book.active[i].until = expiry
+                return granted(book.active[i], now, 200, true)
+            }
+            i += 1
+        }
+        return failure(412)
+    }
+
+    let .Some(shared) = dav.properties.lock_info(r.body) else { return failure(400) }
+    let depth = r.headers.get("depth") ?? "infinity"
+    if depth != "0" && depth != "infinity" { return failure(400) }
+    let deep = depth == "infinity"
+    for lock in book.active {
+        let overlaps = covers(lock, path) || (deep && dav.paths.within(lock.path, path))
+        if overlaps && !(lock.shared && shared) { return failure(423) }
+    }
+    let .Ok(id) = try std.Uuid.v4() else { return failure(500) }
+    let lock = Lock {
+        path: path.clone(), token: "urn:uuid:${id.text()}",
+        deep, shared, owner: dav.properties.lock_owner(r.body), until: expiry,
+    }
+    let code: u16 = 200
+    if dav.storage.stat(files, path).is_none() {
+        if !allows(book, path, tokens, true, false) { return failure(423) }
+        code = dav.storage.put(mut files, path, b"")
+        if code != 201 { return failure(code) }
+    }
+    let response = granted(lock, now, code, false)
+    book.active.push(move lock)
+    response
+}
+
+pub fn unlock(mut book: Book, path: str, r: dav.Request) -> dav.Response {
+    let .Some(raw) = r.headers.get_view("lock-token") else { return failure(400) }
+    if !raw.starts_with("<") || !raw.ends_with(">") || raw.len() < 3 { return failure(400) }
+    let token = raw[1..raw.len()-1]
+    let kept = Vec.new<Lock>()
+    for lock in book.active {
+        if lock.token != token || !covers(lock, path) { kept.push(lock.clone()) }
+    }
+    if kept.len() == book.active.len() { return failure(409) }
+    book.active = kept
+    failure(204)
+}
+
+// A change to membership affects the parent even with a depth-zero lock.
+// One submitted token suffices for a set of shared locks on the same resource.
+pub fn allows(book: Book, path: str, submitted: Vec<str>, membership: bool, tree: bool) -> bool {
+    if book.active.is_empty() { return true }
+    let parent = std.path.parent(path) ?? "/"
+    for lock in book.active {
+        let direct = covers(lock, path)
+        let ancestor = membership && covers(lock, parent)
+        let nested = tree && dav.paths.within(lock.path, path)
+        if !direct && !ancestor && !nested { continue }
+        if submitted.contains(lock.token) { continue }
+        if !lock.shared { return false }
+        let ok = false
+        for peer in book.active {
+            if !peer.shared || !submitted.contains(peer.token) { continue }
+            if (!direct || covers(peer, path)) && (!ancestor || covers(peer, parent)) && (!nested || covers(peer, lock.path)) {
+                ok = true
+                break
+            }
+        }
+        if !ok { return false }
+    }
+    true
+}
+
+priv fn active(book: Book, path: str, token: str) -> bool {
+    for lock in book.active {
+        if lock.token == token && covers(lock, path) { return true }
+    }
+    false
+}
+
+test "a collection lock protects descendants until expiry" {
+    let book = Book {}
+    book.active.push(Lock { path: "/a", deep: true, shared: false, token: "token", owner: "", until: 20 })
+    assert !allows(book, "/a/b", [], true, false)
+    assert allows(book, "/a/b", ["token"], true, false)
+    assert allows(book, "/ab", [], true, false)
+    assert discover(book, "/a/b", 15).contains("Second-5")
+    prune(mut book, 20)
+    assert allows(book, "/a/b", [], true, false)
+}
+
+priv fn skip(s: str, mut i: u64) {
+    while i < s.len() && (s.byte(i) == 32 || s.byte(i) == 9) { i += 1 }
+}
+
+// RFC 4918 section 10.4. A list is a conjunction. Adjacent lists offer
+// alternatives, and each tagged resource must pass its own group.
+pub fn evaluate(book: Book, files: dav.storage.Store, path: str, r: dav.Request, mut submitted: Vec<str>) -> u16
+    needs { std.sys.Fs } {
+    let .Some(s) = r.headers.get_view("if") else { return 0 }
+    let host = r.headers.get("host") ?? ""
+    if s.is_empty() { return 400 }
+    let tagged = s.starts_with("<")
+    let i: u64 = 0
+    while i < s.len() {
+        let resource = path.clone()
+        if tagged {
+            if s.byte(i) != 60 { return 400 }
+            let end = s.find_from(">", i + 1) ?? s.len()
+            if end == s.len() { return 400 }
+            let .Some(local) = dav.paths.local(s[i+1..end], host) else { return 412 }
+            resource = local
+            i = end + 1
+            skip(s, mut i)
+        }
+        if i == s.len() || s.byte(i) != 40 { return 400 }
+        let matched = false
+        while i < s.len() && s.byte(i) == 40 {
+            i += 1
+            skip(s, mut i)
+            let conjunction = true
+            let any = false
+            while i < s.len() && s.byte(i) != 41 {
+                let negate = s[i..].starts_with("Not ") || s[i..].starts_with("Not\t")
+                if negate {
+                    i += 4
+                    skip(s, mut i)
+                }
+                if i >= s.len() { return 400 }
+                let token = s.byte(i) == 60
+                if !token && s.byte(i) != 91 { return 400 }
+                let delim = if token { ">" } else { "]" }
+                let end = s.find_from(delim, i+1) ?? s.len()
+                if end == s.len() || end == i + 1 { return 400 }
+                let value = s[i+1..end]
+                let ok = false
+                if token {
+                    ok = active(book, resource, value)
+                    if !negate && ok && !submitted.contains(value) { submitted.push(value.clone()) }
+                } else if dav.storage.stat(files, resource) is .Some(item) {
+                    ok = !item.etag.is_empty() && item.etag == value
+                }
+                if ok == negate { conjunction = false }
+                any = true
+                i = end + 1
+                skip(s, mut i)
+            }
+            if !any || i == s.len() { return 400 }
+            matched = matched || conjunction
+            i += 1
+            skip(s, mut i)
+        }
+        if !matched { return 412 }
+        if !tagged && i != s.len() { return 400 }
+    }
+    0
+}
