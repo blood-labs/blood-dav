@@ -70,7 +70,8 @@ def run(server, litmus, backend, group, timeout):
         base = Path(temp)
         root = base / "root"
         root.mkdir()
-        env = {"HOME": temp, "TMPDIR": temp, "PATH": "/usr/bin:/bin", "LC_ALL": "C"}
+        env = {"HOME": temp, "TMPDIR": temp, "PATH": "/usr/bin:/bin", "LC_ALL": "C",
+               "BLOOD_DAV_EXPERIMENTAL_CLASSES": "1"}
         target = "--memory" if backend == "memory" else str(root)
         cmd = [server, target, "--port", "0"]
         with (base / "server.log").open("w+") as log, subprocess.Popen(
@@ -139,6 +140,7 @@ def main():
     if args.json:
         report = {
             "version": version,
+            "experimental_classes": True,
             "server_sha256": hashlib.sha256(server.read_bytes()).hexdigest(),
             "platform": platform.platform(),
             "suites": results,

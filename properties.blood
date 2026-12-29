@@ -58,6 +58,7 @@ priv fn live_value(entry: dav.Entry, local: str) -> Option<str> {
     }
     if local == "lockdiscovery" { return .Some(entry.lock_xml.clone()) }
     if local == "supportedlock" {
+        if !entry.lockable { return .Some("") }
         let types = ""
         for scope in ["exclusive", "shared"] {
             types.push("<D:lockentry><D:lockscope><D:${scope}/></D:lockscope><D:locktype><D:write/></D:locktype></D:lockentry>")

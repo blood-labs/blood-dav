@@ -15,8 +15,10 @@ SECOND = b"changed by a second client\n"
 
 
 @contextlib.contextmanager
-def server(binary, root):
-    env = {k: v for k, v in os.environ.items() if k != "BLOOD_DAV_AUTH"}
+def server(binary, root, experimental):
+    env = {k: v for k, v in os.environ.items() if not k.startswith("BLOOD_DAV_")}
+    if experimental:
+        env["BLOOD_DAV_EXPERIMENTAL_CLASSES"] = "1"
     with subprocess.Popen([binary, root, "--port", "0"], env=env, text=True,
                           stdout=subprocess.PIPE) as proc:
         try:
@@ -150,7 +152,7 @@ if __name__ == "__main__":
     args = parser.parse_args()
     for mode in (["disk", "memory"] if args.mode == "both" else [args.mode]):
         with tempfile.TemporaryDirectory() as root, tempfile.TemporaryDirectory() as tmp:
-            with server(args.binary.resolve(), root if mode == "disk" else "--memory") as url:
+            with server(args.binary.resolve(), root if mode == "disk" else "--memory", args.mount_webdav) as url:
                 if args.rclone:
                     rclone(args.rclone.resolve(), url, Path(tmp))
                 elif args.duck:

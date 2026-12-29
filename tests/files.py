@@ -8,6 +8,7 @@ import tempfile
 from pathlib import Path
 import threading
 import unittest
+import xml.etree.ElementTree as ET
 
 import loopback
 
@@ -32,6 +33,29 @@ class Server(unittest.TestCase):
 
 
 class Contract:
+    def test_discovery_per_resource(self):
+        self.expect(201, "MKCOL", "/dir")
+        self.expect(201, "PUT", "/dir/file", b"abc")
+        for path, allowed, denied in [
+            ("/", {"PROPFIND", "LOCK"}, {"DELETE", "COPY", "GET", "PUT", "MKCOL"}),
+            ("/dir", {"PROPFIND", "MOVE", "DELETE"}, {"HEAD", "GET", "PUT", "MKCOL"}),
+            ("/dir/file", {"GET", "HEAD", "PUT", "COPY"}, {"MKCOL"}),
+            ("/missing", {"MKCOL", "PUT"}, {"HEAD", "PROPFIND", "PROPPATCH"}),
+        ]:
+            opts = self.expect(200, "OPTIONS", path)[0]
+            self.assertIsNone(opts.get("DAV"))
+            methods = set(opts["Allow"].split(", "))
+            self.assertTrue(allowed <= methods)
+            self.assertFalse(methods & denied)
+            for method in denied & {"GET", "HEAD", "MKCOL"}:
+                if path != "/missing":
+                    self.assertEqual(self.expect(405, method, path)[0]["Allow"], opts["Allow"])
+        for depth, expected in [("0", {"/"}), ("1", {"/", "/dir/"}),
+                                ("infinity", {"/", "/dir/", "/dir/file"})]:
+            _, body = self.expect(207, "PROPFIND", "/", Depth=depth)
+            hrefs = {item.text for item in ET.fromstring(body).findall("{DAV:}response/{DAV:}href")}
+            self.assertEqual(hrefs, expected)
+
     def test_collections(self):
         self.expect(409, "PUT", "/dir/file", b"x")
         self.expect(201, "MKCOL", "/dir/")
@@ -167,9 +191,17 @@ class Disk(Contract, Server):
         super().setUp()
 
 
+class ExperimentalClasses(Server):
+    environment = {"BLOOD_DAV_EXPERIMENTAL_CLASSES": "1"}
+
+    def test_writable_opt_in(self):
+        for target in ("*", "/"):
+            self.assertEqual(self.expect(200, "OPTIONS", target)[0].get("DAV"), "1, 2")
+
+
 class ReadOnly(Server):
     arguments = ["--memory", "--read-only"]
-    environment = {"BLOOD_DAV_AUTH": "example:test"}
+    environment = {"BLOOD_DAV_AUTH": "example:test", "BLOOD_DAV_EXPERIMENTAL_CLASSES": "1"}
 
     def test_access(self):
         auth = "Basic " + base64.b64encode(b"example:test").decode()
@@ -178,8 +210,12 @@ class ReadOnly(Server):
         self.expect(401, "GET", "/", Authorization="Basic bWlzc2luZw==")
         self.expect(207, "PROPFIND", "/", Authorization=auth, Depth="0")
         opts = self.expect(200, "OPTIONS", "/", Authorization=auth)[0]
-        self.assertEqual(set(opts["Allow"].split(", ")), {"OPTIONS", "HEAD", "GET", "PROPFIND"})
+        self.assertEqual(set(opts["Allow"].split(", ")), {"OPTIONS", "PROPFIND"})
         self.assertIsNone(opts.get("DAV"))
+        _, body = self.expect(207, "PROPFIND", "/", Authorization=auth, Depth="0")
+        prop = ET.fromstring(body).find(".//{DAV:}supportedlock")
+        self.assertIsNotNone(prop)
+        self.assertEqual(len(prop), 0)
         for verb in ["PUT", "DELETE", "MKCOL", "COPY", "MOVE", "PROPPATCH", "LOCK", "UNLOCK"]:
             with self.subTest(verb=verb):
                 self.expect(401, verb, "/doc")

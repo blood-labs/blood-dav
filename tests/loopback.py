@@ -16,7 +16,7 @@ class Loopback(unittest.TestCase):
     def setUp(self):
         self.process = subprocess.Popen(
             [sys.argv[1], *getattr(self, "arguments", ["--memory"]), "--port", "0"],
-            env={**{k: v for k, v in os.environ.items() if k != "BLOOD_DAV_AUTH"}, **getattr(self, "environment", {})},
+            env={**{k: v for k, v in os.environ.items() if not k.startswith("BLOOD_DAV_")}, **getattr(self, "environment", {})},
             stdout=subprocess.PIPE,
             text=True,
         )
@@ -52,7 +52,7 @@ class Loopback(unittest.TestCase):
                 payload = reply.read()
                 self.assertEqual(int(reply.headers["Content-Length"]), len(payload))
                 if method == "OPTIONS":
-                    self.assertEqual(reply.headers.get("DAV"), "1, 2")
+                    self.assertIsNone(reply.headers.get("DAV"))
                 return reply.status, reply.headers, payload
         finally:
             conn.close()
@@ -72,7 +72,7 @@ class Loopback(unittest.TestCase):
         self.assertIsNotNone(props.find(f"{DAV}prop/{DAV}resourcetype/{DAV}collection"))
 
     def test_multiple_connections(self):
-        status, headers, _ = self.request("OPTIONS")
+        status, headers, _ = self.request("OPTIONS", "*")
         self.assertEqual(status, 200)
         self.assertTrue({"OPTIONS", "PROPFIND", "GET", "PUT"}.issubset(headers["Allow"].split(", ")))
         self.assertEqual(self.request("PROPFIND", "/missing")[0], 404)
