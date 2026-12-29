@@ -10,6 +10,14 @@ NS = 1_000_000
 MIB = 1 << 20
 
 
+def quantiles(samples):
+    """Median plus nearest-rank p95 and p99, all in milliseconds."""
+    values = sorted(samples)
+    return (round(statistics.median(v / NS for v in values), 6),
+            round(values[math.ceil(.95 * len(values)) - 1] / NS, 6),
+            round(values[math.ceil(.99 * len(values)) - 1] / NS, 6))
+
+
 def passed(case, outcome):
     code, *evidence = outcome
     if case in ("depth0", "depth1"):
@@ -22,11 +30,10 @@ def summary(name, rows):
     out = {"server": name}
 
     def times(key, samples):
-        values = sorted(samples)
-        out[key + "_n"] = len(values)
-        if values:
-            out[key + "_median_ms"] = round(statistics.median(v / NS for v in values), 6)
-            out[key + "_p95_ms"] = round(values[math.ceil(.95 * len(values)) - 1] / NS, 6)
+        out[key + "_n"] = len(samples)
+        if samples:
+            for suffix, value in zip(("median", "p95", "p99"), quantiles(samples)):
+                out[f"{key}_{suffix}_ms"] = value
 
     for phase, label in (("GET", "get"), ("PROPFIND", "prop")):
         samples = [s for r in rows if r["kind"] == phase for s in r["samples"]]
@@ -66,6 +73,9 @@ def summary(name, rows):
     for r in rows:
         if r["kind"] == "SIZE":
             out.update(raw_bytes=r["raw"], tar_gzip_bytes=r["archive"])
+            if "stripped" in r:
+                out.update(gzip_bytes=r["gzip"], stripped_bytes=r["stripped"],
+                           stripped_tar_gzip_bytes=r["stripped_archive"])
     return out
 
 
@@ -74,6 +84,14 @@ if __name__ == "__main__":
     data = [json.loads(line) for line in path.read_text().splitlines()]
     rows = [summary(name, [r for r in data if r["server"] == name])
             for name in sorted({r["server"] for r in data})]
+    # Compare equal amounts of verified work. Missing or zero CPU stays blank.
+    blood = next((r for r in rows if r["server"] == "blood"), {})
+    for key in ("small", "large", "stream", "prop0"):
+        field = key + ("_cpu_ms_request" if key == "prop0" else "_cpu_ms_pair")
+        baseline = blood.get(field)
+        for row in rows:
+            if baseline and row.get(field):
+                row[key + "_cpu_vs_blood"] = round(row[field] / baseline, 4)
     fields = list(dict.fromkeys(k for row in rows for k in row))
     writer = csv.DictWriter(sys.stdout, fieldnames=fields, lineterminator="\n")
     writer.writeheader()
