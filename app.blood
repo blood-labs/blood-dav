@@ -166,7 +166,7 @@ priv fn relocate(mut state: State, path: str, dir: bool, r: dav.Request, submitt
     let overwrite = (r.headers.get("overwrite") ?? "T").upper()
     if overwrite != "T" && overwrite != "F" { return status(400) }
     if overwrite == "F" && dav.storage.stat(state.files, dst).is_some() { return status(412) }
-    if dav.locks.blocker(state.locks, dst, submitted, r.principal, true, true) is .Some(member) {
+    if dav.locks.blocker(state.locks, state.files, dst, submitted, r.principal, true, true) is .Some(member) {
         return dav.locks.denied(member, true)
     }
     if dir && depth != "0" && dav.storage.check_members(state.files, path, r) is .Some(failure) {
@@ -253,9 +253,9 @@ priv fn dispatch(mut state: State, request: dav.Request, path: str, existing: Op
     if method == "LOCK" {
         return dav.locks.acquire(mut state.locks, mut state.files, request, path, now, submitted)
     }
-    if method == "UNLOCK" { return dav.locks.unlock(mut state.locks, path, request) }
+    if method == "UNLOCK" { return dav.locks.unlock(mut state.locks, path, request, existing.is_some()) }
     let tree = method == "DELETE" || method == "MOVE"
-    if method != "COPY" && dav.locks.blocker(state.locks, path, submitted, request.principal, tree || existing.is_none(), tree) is .Some(member) {
+    if method != "COPY" && dav.locks.blocker(state.locks, state.files, path, submitted, request.principal, tree || existing.is_none(), tree) is .Some(member) {
         return dav.locks.denied(member, method == "MOVE")
     }
     if method == "PROPPATCH" && existing is .Some(entry) {

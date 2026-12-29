@@ -4,27 +4,15 @@ namespace dav.protocol
 // or lock owner then refer to the same UTF-8 byte buffer.
 priv fn xml_charset(media: str) -> str fails { Rejected } {
     if media.is_empty() { return "" }
-    let parts = media.split(";")
-    let kind = parts[0].trim()
+    let end = media.find(";") ?? media.len()
+    let kind = media[..end].trim()
     if !kind.eq_ignore_ascii_case("text/xml") && !kind.eq_ignore_ascii_case("application/xml") {
         fail Rejected { status: 415 }
     }
-    let charset = ""
-    let i: u64 = 1
-    while i < parts.len() {
-        let field = parts[i].trim()
-        i += 1
-        let .Ok(pair) = try field.split_once("=") else { continue }
-        if !pair.before.trim().eq_ignore_ascii_case("charset") { continue }
-        if !charset.is_empty() { fail Rejected { status: 400 } }
-        let value = pair.after.trim()
-        if value.len() >= 2 && value.starts_with("\"") && value.ends_with("\"") {
-            value = value[1..value.len()-1].clone()
-        }
-        if value.is_empty() { fail Rejected { status: 400 } }
-        charset = value.lower()
-    }
-    charset
+    let .Some(values) = dav.properties.media_charsets(media) else { fail Rejected { status: 400 } }
+    if values.is_empty() { return "" }
+    if values.len() != 1 || values[0].is_empty() { fail Rejected { status: 400 } }
+    values[0].lower()
 }
 
 priv fn utf16_body(raw: [u8], little: bool) -> Vec<u8> fails { Rejected } {

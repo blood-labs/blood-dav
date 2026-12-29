@@ -49,36 +49,53 @@ priv fn token_end(s: str, from: u64) -> u64 {
     i
 }
 
-priv fn media_type(s: str) -> bool {
+// RFC 9110 §§5.6.4, 5.6.6 and 8.3.1. Validate the media type once and
+// collect charset parameters for DAV XML. Semicolons inside quoted values
+// are data, and a quoted pair contributes just its second octet.
+pub fn media_charsets(s: str) -> Option<Vec<str>> {
+    let charsets = Vec.new<str>()
     let i = token_end(s, 0)
-    if i == 0 || i == s.len() || s.byte(i) != 47 { return false }
+    if i == 0 || i == s.len() || s.byte(i) != 47 { return .None }
     i += 1
     let end = token_end(s, i)
-    if i == end { return false }
+    if i == end { return .None }
     i = end
     while i < s.len() {
-        while i < s.len() && s.byte(i) == 32 { i += 1 }
-        if i == s.len() || s.byte(i) != 59 { return false }
+        while i < s.len() && (s.byte(i) == 32 || s.byte(i) == 9) { i += 1 }
+        if i == s.len() || s.byte(i) != 59 { return .None }
         i += 1
-        while i < s.len() && s.byte(i) == 32 { i += 1 }
+        while i < s.len() && (s.byte(i) == 32 || s.byte(i) == 9) { i += 1 }
+        if i == s.len() || s.byte(i) == 59 { continue }
         let key_end = token_end(s, i)
-        if key_end == i || key_end + 1 >= s.len() || s.byte(key_end) != 61 { return false }
+        if key_end == i || key_end + 1 >= s.len() || s.byte(key_end) != 61 { return .None }
+        let charset = s[i..key_end].eq_ignore_ascii_case("charset")
         i = key_end + 1
         if s.byte(i) == 34 {
             i += 1
+            let start = i
+            let value = ""
             while i < s.len() && s.byte(i) != 34 {
-                if s.byte(i) == 92 { i += 1 }
+                if s.byte(i) == 92 {
+                    if charset { value.push(s[start..i]) }
+                    i += 1
+                    start = i
+                }
                 i += 1
             }
-            if i >= s.len() { return false }
+            if i >= s.len() { return .None }
+            if charset {
+                value.push(s[start..i])
+                charsets.push(value)
+            }
             i += 1
         } else {
             let value_end = token_end(s, i)
-            if i == value_end { return false }
+            if i == value_end { return .None }
+            if charset { charsets.push(s[i..value_end].clone()) }
             i = value_end
         }
     }
-    true
+    .Some(charsets)
 }
 
 // Validate all three input paths, including metadata read back from disk.
@@ -86,7 +103,7 @@ priv fn media_type(s: str) -> bool {
 priv fn valid_header(local: str, value: str) -> bool {
     if value.is_empty() || value.len() > 8192 || value != value.trim() { return false }
     for c in value.chars() { if c < 32 || c > 126 { return false } }
-    if local == "getcontenttype" { return media_type(value) }
+    if local == "getcontenttype" { return media_charsets(value).is_some() }
     local == "getcontentlanguage" && language_tags(value)
 }
 

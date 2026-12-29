@@ -75,10 +75,14 @@ class BodyContract:
     def test_xml_encodings(self):
         variants = (
             ("utf-8", b"", "text/xml; charset=utf-8"),
+            ("utf-8", b"", r'text/xml; charset="UTF\-8"'),
+            ("utf-8", b"", r'application/xml; profile="x\";charset=other"; charset=utf-8'),
+            ("utf-8", b"", 'text/xml; profile="urn:t;charset=other"'),
             ("utf-8", codecs.BOM_UTF8, "application/xml"),
             ("utf-16le", codecs.BOM_UTF16_LE, 'text/xml; charset="UTF-16"'),
             ("utf-16be", codecs.BOM_UTF16_BE, "application/xml"),
             ("utf-16le", b"", "Application/XML; Charset=UTF-16LE"),
+            ("utf-16le", b"", 'application/xml;\tprofile="a;b";; charset="UTF-16LE"'),
             ("utf-16be", b"", "text/xml; charset=utf-16be"),
         )
         for i, (codec, bom, media) in enumerate(variants):
@@ -130,6 +134,10 @@ class BodyContract:
             (FIND.encode().replace(b"note", b"n\xff"), "text/xml", 400),
             (FIND.encode().replace(b"note", b"n\x00"), "text/xml", 400),
             (FIND.encode(), "text/plain", 415),
+            (FIND.encode(), 'text/xml; charset="utf-8"; charset=UTF-8', 400),
+            (FIND.encode(), 'application/xml; charset=""', 400),
+            (FIND.encode(), 'application/xml; profile="unfinished', 400),
+            (FIND.encode(), 'text/xml; charset="utf-8"suffix', 400),
             (FIND.encode(), "text/xml; charset=iso-8859-2", 415),
             (b'<?xml version="1.0" encoding="iso-8859-2"?>' + FIND.encode(), "application/xml", 415),
         ):
