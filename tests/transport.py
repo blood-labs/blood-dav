@@ -2,6 +2,7 @@
 import http.client
 import socket
 import select
+import signal
 import tempfile
 from pathlib import Path
 import subprocess
@@ -109,6 +110,34 @@ class Transport(unittest.TestCase):
                 proc.terminate()
                 proc.wait(timeout=TIMEOUT)
                 proc.stdout.close()
+
+    def test_shutdown_cancels_an_active_upload(self):
+        for number in (signal.SIGTERM, signal.SIGINT):
+            with self.subTest(signal=number), tempfile.TemporaryDirectory() as directory:
+                target = Path(directory, "saved")
+                target.write_bytes(b"original")
+                proc = subprocess.Popen([sys.argv[1], directory, "--port", "0"],
+                                        stdout=subprocess.PIPE, text=True)
+                try:
+                    self.assertTrue(select.select([proc.stdout], [], [], TIMEOUT)[0])
+                    port = int(proc.stdout.readline().strip().split(":")[-1][:-1])
+                    with socket.create_connection(("127.0.0.1", port), TIMEOUT) as sock:
+                        sock.sendall(b"PUT /saved HTTP/1.1\r\nHost: localhost\r\nExpect: 100-continue\r\n"
+                                     b"Content-Length: 2000000\r\n\r\n")
+                        with sock.makefile("rb") as stream:
+                            self.assertEqual(stream.readline(), b"HTTP/1.1 100 Continue\r\n")
+                            self.assertEqual(stream.readline(), b"\r\n")
+                            sock.sendall(b"partial")
+                            self.assertTrue(list(Path(directory, ".blood-dav").glob("upload-*")))
+                            proc.send_signal(number)
+                            self.assertEqual(proc.wait(timeout=TIMEOUT), 0)
+                    self.assertEqual(target.read_bytes(), b"original")
+                    self.assertFalse(list(Path(directory, ".blood-dav").glob("upload-*")))
+                finally:
+                    if proc.poll() is None:
+                        proc.kill()
+                        proc.wait()
+                    proc.stdout.close()
 
     def test_second_listener_does_not_announce_occupied_port(self):
         r = subprocess.run([sys.argv[1], "--memory", "--port", str(self.port)],

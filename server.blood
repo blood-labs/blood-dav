@@ -104,13 +104,22 @@ priv fn worker(listener: std.os.Fd, app: std.sync.Mutex<dav.app.State>)
 }
 
 pub fn run(port: u16, root: str, read_only: bool)
-    needs { std.sys.Net, std.sys.Stdio, std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks, std.sys.Env }
+    needs { std.sys.Net, std.sys.Stdio, std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks, std.sys.Env, std.sys.Signals }
     fails { std.sys.IoError } {
     let app = std.sync.Mutex.new(dav.app.init(root, read_only)?)
     defer { let _ = std.sync.Mutex.into_inner(move app) }
     let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(port), std.sys.ListenOptions { backlog: 64 })?
     defer { std.sys.Net.close_quiet(move listener) }
+    let signals = std.sys.Signals.open([.Int, .Term])?
+    defer { std.sys.Signals.close(move signals) ?? () }
     let bound = std.sys.Net.local_port(listener)?
     std.sys.Stdio.write_out("http://127.0.0.1:${bound}/\n")?
-    let _ = std.tasks.for_n_bounded(WORKERS, WORKERS) { _i => worker(listener, app) }
+    scope {
+        let workers = fork {
+            let _ = std.tasks.for_n_bounded(WORKERS, WORKERS) { _i => worker(listener, app) }
+        }
+        let signal = try std.sys.Signals.wait(signals, .None)
+        std.tasks.Task.cancel(move workers)
+        let _ = signal?
+    }
 }
