@@ -197,8 +197,9 @@ pub fn acquire(mut book: Book, mut files: dav.storage.Store, r: dav.Request, pat
 pub fn unlock(mut book: Book, path: str, r: dav.Request, mapped: bool) -> dav.Response {
     let .Some(raw) = r.headers.get_view("lock-token") else { return failure(400) }
     if !raw.starts_with("<") || !raw.ends_with(">") || raw.len() < 3 { return failure(400) }
-    if !mapped { return forbidden(409, "lock-token-matches-request-uri", "") }
     let token = raw[1..raw.len()-1]
+    if !dav.paths.absolute_uri(token, false) { return failure(400) }
+    if !mapped { return forbidden(409, "lock-token-matches-request-uri", "") }
     let kept = Vec.new<Lock>()
     for lock in book.active {
         if lock.token != token || !covers(lock, path) { kept.push(lock.clone()) }
@@ -347,7 +348,7 @@ pub fn evaluate(book: Book, mut files: dav.storage.Store, path: str, r: dav.Requ
             if s.byte(i) != 60 { return 400 }
             let end = s.find_from(">", i + 1) ?? s.len()
             if end == s.len() { return 400 }
-            if end == i + 1 { return 400 }
+            if !dav.paths.simple_ref(s[i+1..end]) { return 400 }
             trailing = dav.paths.trailing(s[i+1..end])
             if dav.paths.local(s[i+1..end], host, r.secure) is .Some(local) &&
                 dav.storage.canonical(mut files, local) is .Some(canonical) {
@@ -383,6 +384,7 @@ pub fn evaluate(book: Book, mut files: dav.storage.Store, path: str, r: dav.Requ
                     let quote = if s[i+1..].starts_with("W/") { i + 3 } else { i + 1 }
                     if quote >= s.len() || s.byte(quote) != 34 { return 400 }
                     let .Ok(last) = try s.find_from("\"", quote + 1) else { return 400 }
+                    if s[quote+1..last].contains(" ") || s[quote+1..last].contains("\t") { return 400 }
                     end = last + 1
                     if end >= s.len() || s.byte(end) != 93 { return 400 }
                 }
@@ -390,6 +392,7 @@ pub fn evaluate(book: Book, mut files: dav.storage.Store, path: str, r: dav.Requ
                 let value = s[i+1..end]
                 let ok = false
                 if token {
+                    if !dav.paths.absolute_uri(value, false) { return 400 }
                     ok = mapped && active(book, resource, value)
                     if !submitted.contains(value) { submitted.push(value.clone()) }
                 } else if mapped && dav.storage.stat(files, resource) is .Some(item) {

@@ -61,11 +61,34 @@ class Locks(Server):
 
     def test_dav_if_opaque_etag(self):
         self.expect(201, "PUT", "/opaque", b"saved")
-        for tag in ('"a]b"', 'W/"a]b"', '""'):
+        for tag in ('"a]b"', 'W/"a]b"', '"a>b"', 'W/"a>b"', '"a,b"', '""'):
             self.expect(412, "GET", "/opaque", If=f"([{tag}])")
             self.expect(200, "GET", "/opaque", If=f"(Not [{tag}])")
         for field in ('([bad])', '(["a"b])', '([W/])'):
             self.expect(400, "GET", "/opaque", If=field)
+
+    def test_if_field_syntax_is_checked_before_mutation(self):
+        self.expect(201, "PUT", "/doc", b"saved")
+        for field in ('(Not <not a URI>)', '(Not <relative>)', '(Not </doc>)',
+                      '(Not <urn:bad%zz>)', '(Not <urn:test#fragment>)',
+                      '(Not ["bad tag"])', '(Not [W/"bad\ttag"])',
+                      '</in valid> (Not <DAV:no-lock>)', '<relative> (Not <DAV:no-lock>)',
+                      '</a/../doc> (Not <DAV:no-lock>)', '</a/.%2E/doc> (Not <DAV:no-lock>)',
+                      '<//host/doc> (Not <DAV:no-lock>)',
+                      '</doc> (Not <DAV:no-lock>) </doc> (Not <urn:bad token>)'):
+            with self.subTest(field=field):
+                self.expect(400, "PUT", "/doc", b"changed", If=field)
+        self.assertEqual(self.expect(200, "GET", "/doc")[1], b"saved")
+        # Valid but unrecognized URIs do not identify local state.
+        self.expect(412, "GET", "/doc", If="(<opaquelocktoken:abc>)")
+        self.expect(200, "GET", "/doc", If="<urn:other:resource> (Not <urn:test:a%20b>)")
+        self.expect(200, "GET", "/doc", If="<http://other.invalid/doc> (Not <DAV:no-lock>)")
+        token = self.lock("/doc")
+        for raw in ("<bad token>", "</doc>", "<urn:test#fragment>", token + token):
+            with self.subTest(raw=raw):
+                self.expect(400, "UNLOCK", "/doc", **{"Lock-Token": raw})
+        self.expect(409, "UNLOCK", "/doc", **{"Lock-Token": "<urn:valid:unknown>"})
+        self.expect(204, "UNLOCK", "/doc", **{"Lock-Token": token})
 
     def test_dav_lock_error_elements_and_timeout(self):
         self.expect(201, "PUT", "/a%20b", b"one")

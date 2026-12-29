@@ -25,10 +25,14 @@ class Contract:
         headers, _ = self.expect(201, "COPY", "/file", Destination=f"HTTP://{origin}/a%20b")
         self.assertEqual(headers["Location"], "/a%20b")
         for dest in ("//other/file", "relative", "http://user@" + origin + "/file",
-                     "/bad%2Fsegment", "/bad%5Csegment", "/%2e%2e/escape", "/a#fragment"):
+                     "/bad%2Fsegment", "/bad%5Csegment", "/%2e%2e/escape", "/a#fragment",
+                     "/raw|pipe", "/raw[bracket]", '/raw"quote', "/raw{brace}", "/path?q=%zz",
+                     f"http://{origin}/raw|pipe"):
             self.expect(400, "MOVE", "/file", Destination=dest)
         for dest in (f"https://{origin}/other", "http://other.example/new", "http://127.0.0.1/new"):
             self.expect(502, "MOVE", "/file", Destination=dest)
+        self.expect(201, "COPY", "/file", Destination="/valid%7Cpipe?query=/a/../b")
+        self.assertEqual(self.expect(200, "GET", "/valid%7Cpipe")[1], b"payload")
         self.expect(403, "COPY", "/file", Destination="/%66ile")
         self.assertEqual(self.expect(200, "GET", "/file")[1], b"payload")
 
