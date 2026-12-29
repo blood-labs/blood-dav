@@ -1,6 +1,6 @@
 # Local clients and access boundaries
 
-The development listener binds IPv4 loopback only. Run one process per private, disposable directory. With no arguments it makes the current directory writable to other local processes. Prefer an explicit, empty directory or `--memory --port 0`. Use `--read-only` to block PUT, DELETE, MKCOL, COPY, MOVE, PROPPATCH, LOCK and UNLOCK. A read-only listener can still reveal data. Never forward this port or serve sensitive files.
+The development listener defaults to IPv4 loopback. See the [private interface preview](authentication.md#choose-a-listener) before using `--bind`. Run one process per private, disposable directory. With no arguments it makes the current directory writable to other local processes. Prefer an explicit, empty directory or `--memory --port 0`. Use `--read-only` to block PUT, DELETE, MKCOL, COPY, MOVE, PROPPATCH, LOCK and UNLOCK. A read-only listener can still reveal data. Never forward this port or serve sensitive files.
 
 By default all callers share an anonymous identity. For local tests, set `BLOOD_DAV_AUTH` to a temporary `username:password` pair or multiple pairs separated by newlines. Plain HTTP supports Digest SHA-256 and leaves payloads visible. Basic is refused on plain HTTP. Every account has access to the same root. Use only throwaway credentials. See the [authentication review](authentication.md) and [conformance matrix](conformance.md) before testing clients.
 

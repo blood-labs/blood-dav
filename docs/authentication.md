@@ -1,6 +1,22 @@
 # Authentication and transport
 
-blood-dav listens on 127.0.0.1. Use synthetic data and temporary credentials. The [Blood TLS implementation](https://github.com/anomalyco/blood/blob/v0.0.26/pkg/README.md) is pre-alpha and unaudited. No third-party library is required at runtime. Neither the TLS option nor passing a compatibility suite qualifies this server for public or production use.
+blood-dav listens on 127.0.0.1 by default. Use synthetic data and temporary credentials. The [Blood TLS implementation](https://github.com/anomalyco/blood/blob/v0.0.26/pkg/README.md) is pre-alpha and unaudited. No third-party library is required at runtime. Neither the TLS option nor passing a compatibility suite qualifies this server for public or production use.
+
+## Choose a listener
+
+Omit `--bind` to keep the default. The following command explicitly selects loopback and prints the URL with the assigned port.
+
+```sh
+./build/blood-dav --memory --bind 127.0.0.1 --port 0
+```
+
+`--bind IPV4` accepts one dotted decimal IPv4 address with no leading zeros. The [loopback range](https://www.iana.org/assignments/iana-ipv4-special-registry/iana-ipv4-special-registry.xhtml) (`127.0.0.0/8`) keeps all local modes below. The OS must accept the requested address and port. Wildcards including `0.0.0.0`, public addresses, hostnames, IPv6, CIDR notation and duplicate flags fail at startup. A failed bind never retries on a different address or port.
+
+**Private interface preview.** For a trusted development network, specify one IPv4 address assigned to an active interface. The server accepts [RFC 1918](https://www.rfc-editor.org/rfc/rfc1918.html#section-3) ranges (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`) and [RFC 6598](https://www.rfc-editor.org/rfc/rfc6598.html#section-7) shared space (`100.64.0.0/10`), which [Tailscale also uses](https://tailscale.com/docs/concepts/tailscale-ip-addresses). The prefix alone cannot establish that a connection is from a trusted network. Restrict reachability to the intended peers.
+
+Before binding off loopback, configure **all three** of `BLOOD_DAV_AUTH`, `BLOOD_DAV_TLS_CERT` and `BLOOD_DAV_TLS_KEY` as described below. Use a certificate valid for the address or hostname that clients use. Startup fails if authentication or TLS cannot be initialized. Read-only mode and [CORS](#browser-access-with-cors) leave these requirements in place.
+
+The [policy tests](../bind.blood) use synthetic addresses and simulated settings. The [HTTP](../tests/bind.py) and [HTTPS](../tests/tls.py) fixtures open sockets only on loopback. They cannot verify routing, VPN configuration or reachability from another machine.
 
 ## Choose a local mode
 

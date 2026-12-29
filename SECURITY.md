@@ -2,7 +2,7 @@
 
 This project is in development. There is no supported production release.
 
-Run on an isolated development machine or CI worker, using synthetic data and temporary accounts. The listener binds to IPv4 loopback. By default other processes on that host can read and modify the served tree. Use an explicit empty folder or `--memory`. Reserve the directory for one server and keep unrelated writers, credentials and TLS keys outside it. Read-only mode still allows reads.
+Run on an isolated development machine or CI worker, using synthetic data and temporary accounts. The default IPv4 loopback listener lets other processes on that host read and modify the served tree. The [private interface preview](docs/authentication.md#choose-a-listener) requires both TLS and authentication. Limit network access to trusted development peers. Use an explicit empty folder or `--memory`. Reserve the directory for one server and keep unrelated writers, credentials and TLS keys outside it. Read-only mode still allows reads.
 
 Do not forward the listener, expose it through a proxy, or share it with untrusted users. Digest authenticates requests without encrypting file contents. Basic requires HTTPS. The first-party TLS code is pre-alpha and unaudited. See the [authentication model](docs/authentication.md) and [client limitations](docs/clients.md).
 
