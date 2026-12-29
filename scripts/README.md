@@ -16,7 +16,7 @@ shasum -a 256 -c SHA256SUMS
 ./blood-dav --memory --port 0
 ```
 
-The script builds the selected commit from a Git archive, excluding local edits. It unpacks each snapshot and runs the HTTP and HTTPS suites against those executables. The macOS arm64 executable is ad hoc signed and links to the system libSystem library. Both static musl builds run in an isolated Linux VM, with QEMU user-mode translation for x86-64. The script publishes nothing.
+The script builds the selected commit from a Git archive, excluding local edits. It unpacks each snapshot and runs the HTTP and HTTPS suites against those executables, including request logging, HTML browsing, per-user roots and partial uploads. The macOS arm64 executable is ad hoc signed and links to the system libSystem library. Both static musl builds run in an isolated Linux VM, with QEMU user-mode translation for x86-64. The script publishes nothing.
 
 After all checks pass, `build/snapshots/<full-commit>/` contains one tar.gz per target and a SHA-256 manifest. Each archive includes its own checksums, usage notes and notices for Blood and Unicode. Linux also includes the musl and GCC runtime notices from the pinned Debian packages. These notices apply to the upstream components. When the selected commit includes a project `LICENSE`, the script also copies that file to the archive root and includes it in the checksums.
 

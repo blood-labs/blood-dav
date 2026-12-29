@@ -30,7 +30,13 @@ This is unencrypted HTTP on 127.0.0.1. Other local processes can connect.
 With no options the current directory is writable. For disk tests use a
 dedicated temporary directory under exclusive control of one process.
 Use --read-only to reject client writes. Startup can replay the recovery
-journal. See ./blood-dav --help for more options.
+journal. Add --browse for HTML listings or --log for request logs on stderr.
+Logs include file names. Use trusted test content and keep logs private.
+
+Accounts share a root unless you configure BLOOD_DAV_USER_ROOTS. Private
+IPv4 access requires authentication and experimental HTTPS. Use isolated
+test networks only. See ./blood-dav --help and the setup guide at
+https://github.com/blood-labs/blood-dav/blob/{commit}/docs/authentication.md
 
 Check files with shasum -a 256 -c SHA256SUMS or sha256sum -c SHA256SUMS.
 The notices directory contains upstream licenses for their respective components.
@@ -94,7 +100,7 @@ def check_host(binary, src, tmp, version):
         raise RuntimeError("Packaged macOS version does not match package.blood")
     env = dict(os.environ, TMPDIR=str(tmp))
     env.pop("BLOOD_DAV_AUTH", None)
-    for suite in ("loopback", "transport", "bodies", "files", "partial_uploads", "auth", "user_roots", "cors", "bind", "prop_client", "locks", "aliases", "tls"):
+    for suite in ("loopback", "request_log", "browse", "transport", "bodies", "files", "partial_uploads", "auth", "user_roots", "cors", "bind", "prop_client", "locks", "aliases", "tls"):
         sp.run([sys.executable, "-B", src / f"tests/{suite}.py", binary],
                cwd=tmp, env=env, check=True, timeout=120)
 
