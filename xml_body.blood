@@ -84,12 +84,22 @@ priv fn normalize_xml(mut body: Vec<u8>, media: str) fails { Rejected } {
     if body.len() > 1_048_576 { fail Rejected { status: 413 } }
 }
 
-pub fn prepare_body(mut r: dav.Request) fails { Rejected } {
-    if r.body.is_empty() || r.method == "PUT" { return }
+// Only coding-related 415 responses can advertise Accept-Encoding (RFC 9110 §12.5.3).
+pub fn unsupported_coding(r: dav.Request) -> bool {
+    let .Some(encoding) = r.headers.get_view("content-encoding") else { return false }
     let method = r.method
+    if method != "PUT" && method != "PROPFIND" && method != "PROPPATCH" && method != "LOCK" { return false }
+    !encoding.eq_ignore_ascii_case("identity")
+}
+
+pub fn prepare_body(mut r: dav.Request) fails { Rejected } {
+    let method = r.method
+    // A disk PUT can have no buffered bytes because the payload is staged.
+    // Returning encoded bytes later without their encoding would mislabel them.
+    if r.body.is_empty() && method != "PUT" { return }
+    if unsupported_coding(r) { fail Rejected { status: 415 } }
+    if method == "PUT" { return }
     if method == "PROPFIND" || method == "PROPPATCH" || method == "LOCK" {
-        let encoding = r.headers.get("content-encoding") ?? "identity"
-        if !encoding.eq_ignore_ascii_case("identity") { fail Rejected { status: 415 } }
         normalize_xml(mut r.body, r.headers.get("content-type") ?? "")?
     } else if method == "OPTIONS" || method == "GET" || method == "HEAD" ||
         method == "MKCOL" || method == "DELETE" || method == "COPY" || method == "MOVE" || method == "UNLOCK" {
