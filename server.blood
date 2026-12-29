@@ -69,13 +69,15 @@ pub fn reason(status: u16) -> str {
 }
 
 priv fn send(fd: std.os.Fd, reply: dav.Response, close: bool, head: bool)
-    needs { std.sys.Net } fails { std.sys.IoError } {
+    needs { std.sys.Net, std.sys.Clock } fails { std.sys.IoError } {
+    let now = std.sys.Clock.wall().ns
+    let date = dav.dates.format(if now < 0 { 0 } else { (now / 1000000000).to_u64() })
     let no_body = reply.status == 204 || reply.status == 304
     let size = if reply.stream_path.is_empty() { reply.body.len() } else { reply.stream_length }
     let length = if no_body || reply.headers.lower().contains("content-length:") { "" }
         else { "Content-Length: ${size}\r\n" }
     let connection = if close { "Connection: close\r\n" } else { "" }
-    std.sys.Net.send(fd, "HTTP/1.1 ${reply.status} ${reason(reply.status)}\r\n${reply.headers}${length}${connection}\r\n")?
+    std.sys.Net.send(fd, "HTTP/1.1 ${reply.status} ${reason(reply.status)}\r\nDate: ${date}\r\n${reply.headers}${length}${connection}\r\n")?
     if !head && !no_body && !reply.body.is_empty() { std.sys.Net.send(fd, reply.body)? }
 }
 

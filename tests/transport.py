@@ -1,10 +1,12 @@
 """Exercise the native HTTP server with the standard library."""
 import contextlib
+import email.utils
 import http.client
 import socket
 import select
 import signal
 import tempfile
+import time
 from pathlib import Path
 import subprocess
 import sys
@@ -30,6 +32,29 @@ class Transport(unittest.TestCase):
             data = response.read()
             self.assertIsNotNone(response.getheader("Content-Length"))
         return status, data
+
+    def test_date_on_final_responses(self):
+        conn = self.connect()
+        for method, headers, expected in (
+            ("PUT", {}, 201),
+            ("HEAD", {}, 200),
+            ("GET", {"If-None-Match": "*"}, 304),
+            ("DELETE", {}, 204),
+            ("GET", {}, 404),
+            ("GET", {"Content-Length": "invalid"}, 400),
+        ):
+            with self.subTest(status=expected):
+                started = int(time.time())
+                conn.request(method, "/date", headers=headers)
+                with conn.getresponse() as reply:
+                    reply.read()
+                    self.assertEqual(reply.status, expected)
+                    dates = reply.headers.get_all("Date", [])
+                    self.assertEqual(len(dates), 1)
+                    stamp = email.utils.parsedate_to_datetime(dates[0])
+                    self.assertEqual(dates[0], email.utils.format_datetime(stamp, usegmt=True))
+                    self.assertLessEqual(started, stamp.timestamp())
+                    self.assertLessEqual(stamp.timestamp(), time.time())
 
     def test_idle_client_does_not_block_second_request(self):
         with socket.create_connection(("127.0.0.1", self.port), TIMEOUT) as slow:
