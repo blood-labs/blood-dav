@@ -192,6 +192,30 @@ class HTTPS(unittest.TestCase):
                     self.assertEqual(doc.read_bytes(), b"original")
                     self.assertFalse(list(Path(root, ".blood-dav").glob("upload-*")))
 
+    def test_cors_and_tls_authentication(self):
+        origin = "https://app.example"
+        pair = "writer:temporary"
+        env = {**self.env, "BLOOD_DAV_AUTH": pair, "BLOOD_DAV_CORS_ORIGINS": origin}
+        with server(sys.argv[1], env) as (_, port):
+            c = http.client.HTTPSConnection("127.0.0.1", port, timeout=TIMEOUT, context=self.ctx)
+            with contextlib.closing(c):
+                auth = "Basic " + base64.b64encode(pair.encode()).decode()
+                for method, status, extra in [
+                    ("OPTIONS", 204, {"Access-Control-Request-Method": "PROPFIND",
+                                      "Access-Control-Request-Headers": "authorization, depth"}),
+                    ("PROPFIND", 401, {}),
+                    ("PROPFIND", 207, {"Authorization": auth, "Depth": "0"}),
+                ]:
+                    c.request(method, "/", headers={"Origin": origin, **extra})
+                    with c.getresponse() as reply:
+                        self.assertEqual(reply.status, status)
+                        self.assertEqual(reply.headers["Access-Control-Allow-Origin"], origin)
+                        self.assertEqual(reply.headers["Access-Control-Allow-Credentials"], "true")
+                        if status == 401:
+                            schemes = reply.headers.get_all("WWW-Authenticate")
+                            self.assertEqual([s.split()[0] for s in schemes], ["Digest", "Basic"])
+                        reply.read()
+
     def test_basic_over_tls(self):
         pair = "sample:temporary-test-password"
         env = {**self.env, "BLOOD_DAV_AUTH": pair}

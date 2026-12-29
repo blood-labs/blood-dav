@@ -3,6 +3,7 @@ namespace dav.app
 pub struct State {
     pub files: dav.storage.Store,
     pub read_only: bool,
+    pub origins: Vec<str> = [],
     auth: dav.auth.Config,
     advertise_classes: bool,
     blocked: bool = false,
@@ -11,11 +12,12 @@ pub struct State {
 }
 
 pub fn init(root: str, read_only: bool, secure: bool) -> State needs { std.sys.Fs, std.sys.Clock, std.sys.Env } fails { std.sys.IoError } {
+    let origins = dav.cors.config()?
     let auth = dav.auth.config(secure)?
     let files = dav.storage.open(root)?
     let props = dav.properties.load(files.root)?
     let advertise_classes = (std.sys.Env.var("BLOOD_DAV_EXPERIMENTAL_CLASSES") ?? "1") != "0"
-    State { files, read_only, auth, props, advertise_classes }
+    State { files, read_only, auth, origins, props, advertise_classes }
 }
 
 priv fn status(code: u16) -> dav.Response {

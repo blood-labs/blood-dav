@@ -23,10 +23,29 @@ BLOOD_DAV_TLS_KEY=/path/to/loopback-key.pem \
 
 Have the client trust the test CA explicitly and verify the hostname. The [TLS test](../tests/tls.py) creates its own throwaway certificate for 127.0.0.1 and never changes system trust.
 
+## Browser access with CORS
+
+CORS is off by default. To let a browser application read responses, set `BLOOD_DAV_CORS_ORIGINS` to the exact origins of trusted **pages**. This example starts an anonymous, disposable collection for two development origins.
+
+```sh
+BLOOD_DAV_CORS_ORIGINS='http://localhost:5173, https://app.example' \
+./build/blood-dav --memory --port 0
+```
+
+Use the page's serialized origin (`location.origin`). The list accepts up to 64 distinct entries and 16 KiB total, separated by commas with optional spaces or tabs. Use lowercase `http` or `https`, a lowercase ASCII DNS name, dotted IPv4 or bracketed IPv6 address, and a decimal port from 1 to 65535 when different from the scheme default. Omit default ports, leading zeros, user information, paths, trailing slashes, queries and fragments. Wildcards, `null`, empty entries and invalid settings stop startup. Unset the variable to disable CORS.
+
+An allowed page can read responses with credentials, including authentication challenges. Trust every script at that origin. [Fetch CORS](https://fetch.spec.whatwg.org/#http-cors-protocol) controls browser sharing. Other clients can send requests without an Origin header. Use authentication and HTTPS for access control and transport protection. Browser trust, mixed content and local network policies still apply.
+
+- A bodyless OPTIONS with `Origin` and `Access-Control-Request-Method` checks only the configured origin, method and optional `Access-Control-Request-Headers`. Success returns 204 before authentication without looking up a path. A disallowed combination returns 403 without a grant. Ordinary OPTIONS keeps its existing authentication and resource discovery.
+- Read-only roots allow preflight for OPTIONS, GET, HEAD and PROPFIND. Writable roots also allow PUT, MKCOL, DELETE, COPY, MOVE, PROPPATCH, LOCK and UNLOCK. A grant says nothing about the existence or writability of a specific resource.
+- The [header lists](../cors.blood) include Authorization, Content-Type, Depth, Destination, Overwrite, If, Lock-Token, Timeout, Range and HTTP validators. Actual responses expose ETag, Lock-Token, DAV, Allow, WWW-Authenticate and range metadata even on challenges or conditional failures. The server varies responses by Origin and OPTIONS by both preflight request fields as well.
+
+Run `make check` for [HTTP exchanges](../tests/cors.py) and `make check-tls` for [verified HTTPS](../tests/tls.py). These fixtures send browser-shaped requests on loopback and check the wire responses. They do not exercise a browser engine.
+
 ## Protocol decisions
 
 - [RFC 4918 §20.1](https://www.rfc-editor.org/rfc/rfc4918.html#section-20.1) requires Digest and protects Basic credentials in transit. The [verifier](../auth.blood) implements [RFC 7616](https://www.rfc-editor.org/rfc/rfc7616.html#section-3) using Blood's SHA-256, constant-time comparison and system randomness. It accepts `qop=auth`, with the exact method and request target. It supports hashed usernames. It does not negotiate MD5, auth-int or session algorithms.
-- Each challenge has a random nonce, a five-minute lifetime and a 64-count window for concurrent requests. The process holds at most 512 challenges. A valid response to an expired or evicted challenge receives a fresh challenge with `stale=true`. Restart invalidates the entire store. Authentication runs once per request, before a 100 response, PUT staging or access to the target.
+- Each challenge has a random nonce, a five-minute lifetime and a 64-count window for concurrent requests. The process holds at most 512 challenges. A valid response to an expired or evicted challenge receives a fresh challenge with `stale=true`. Restart invalidates the entire store. Authentication runs once per actual request, before a 100 response, PUT staging or access to the target.
 - [RFC 4918 §6.4](https://www.rfc-editor.org/rfc/rfc4918.html#section-6.4) binds write privileges to the authenticated creator **and** the lock token. Client-supplied owner XML is descriptive. Independent shared lock holders must use their own tokens. Anonymous callers share one identity and cannot be distinguished by account. Locks expire on restart.
 - TLS termination runs inside the server with the official [tls](https://github.com/anomalyco/blood/tree/v0.0.26/pkg/tls) and [tls.io](https://github.com/anomalyco/blood/tree/v0.0.26/pkg/tls/io) packages locked in [package.lock](../package.lock). The direct HTTP path does not initiate a TLS handshake.
 
