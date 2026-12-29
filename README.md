@@ -1,54 +1,89 @@
 # blood-dav 🩸
 
-**A standalone WebDAV server in pure [Blood](https://github.com/anomalyco/blood) for macOS and Linux.** Serve a folder or start empty in memory. One native binary, no third-party runtime dependencies.
+**A standalone WebDAV server for local development and CI.** Serve a folder or start empty in memory. Written in pure [Blood](https://github.com/anomalyco/blood), it ships as one native binary with no third-party runtime dependencies.
 
-> **Experimental developer preview · loopback only.** Use disposable files. By default, other local processes can read and write over plain HTTP. [Digest and TLS 1.3](docs/authentication.md) are experimental.
+[Try it](#try-it) · [Why blood-dav?](#why-blood-dav) · [Compare servers](#webdav-feature-comparison) · [GitHub Actions benchmark](#github-actions-benchmark)
+
+> [!WARNING]
+> **Experimental developer preview.** Use disposable data on an isolated machine. Local processes can read and write anonymously over plain HTTP by default. [TLS 1.3](docs/authentication.md) is experimental and unaudited.
+
+**v0.1.0 listens only on loopback** (`127.0.0.1`), so other devices cannot connect directly. It has no [built-in CORS support](docs/comparison.md) for browser apps on another origin, even a different local port.
 
 ## Try it
 
-**[Download v0.1.0](https://github.com/blood-labs/blood-dav/releases/tag/v0.1.0)** for Apple Silicon or Linux (x86-64 and Arm64). Verify the archive against `SHA256SUMS`, extract it and run `./blood-dav --memory` from the extracted folder. The macOS build has an ad hoc signature and is not notarized.
-
-To [build from source](CONTRIBUTING.md#build-from-source), run these commands from the repository root with [Blood 0.0.26](https://github.com/anomalyco/blood/releases/tag/v0.0.26). The first build fetches three [locked packages](package.lock).
+**[Download v0.1.0](https://github.com/blood-labs/blood-dav/releases/tag/v0.1.0)** for macOS 15+ (Apple Silicon) or Linux (x86-64, Arm64). Verify the archive against `SHA256SUMS`, then run the binary from the extracted folder.
 
 ```sh
-make release
-./build/blood-dav --memory
+./blood-dav --memory
 ```
 
-When the URL appears, open another terminal. Save a note, then try to create another at the same path.
+**Or [build from source](CONTRIBUTING.md#build-from-source)** in the repository root with [Blood 0.0.26](https://github.com/anomalyco/blood/releases/tag/v0.0.26). The first build fetches three [locked packages](package.lock).
+
+```sh
+make release && ./build/blood-dav --memory
+```
+
+Wait for the server to print its URL. If port 8080 is busy, add `--port 0` and use the printed port below. **In a second terminal**, try creating the same note twice with curl.
 
 ```sh
 dav=http://127.0.0.1:8080
 printf 'first\n' | curl -fsS -T - "$dav/note.txt"
-curl -si -X PUT -H 'If-None-Match: *' -d 'second' "$dav/note.txt"
+curl -sSi -X PUT -H 'If-None-Match: *' -d 'second' "$dav/note.txt"
 curl -fsS "$dav/note.txt"
-curl -si -X PROPFIND -H 'Depth: 1' "$dav/"
+curl -sSi -X PROPFIND -H 'Depth: 1' "$dav/"
 ```
 
-The second PUT returns **412 Precondition Failed**. GET still prints `first`. Look for `/note.txt` in the **207 Multi-Status** listing. Ctrl-C discards the in-memory files.
+The second `PUT` returns **412 Precondition Failed** because the file exists. `GET` still prints `first`. The **207 Multi-Status** listing includes `/note.txt`. Press Ctrl-C in the first terminal to discard the files.
 
-| Start with | Command |
-| --- | --- |
-| An existing folder | `./build/blood-dav ./documents` |
-| The same folder, read-only | `./build/blood-dav ./documents --read-only` |
-| A fresh server per CI worker on a free port | `./build/blood-dav --memory --port 0` |
+For disk storage, replace `--memory` with a dedicated test folder you’ve created, such as `./test-files`. Add `--read-only` to block writes. **With no arguments, blood-dav serves the current directory read/write.**
 
-With no arguments, blood-dav serves the current directory read/write. Keep other processes from changing the folder. On Linux use a case-sensitive filesystem. The server reserves `.blood-dav` for staging and [recovery](docs/property-recovery.md).
+<details>
+<summary>Storage limits, client settings and macOS notes</summary>
+
+- **Storage.** Each `PUT` can send up to 8 GiB on disk or 16 MiB in memory. Both support byte ranges and atomic property updates. Locks expire on restart.
+- **Disk.** Keep other processes from changing the folder. Use a case-sensitive filesystem on Linux. The server reserves `.blood-dav` for staging and [recovery](docs/property-recovery.md).
+- **Discovery.** Writable roots advertise `DAV: 1, 2, 3` for [base WebDAV and locking](https://www.rfc-editor.org/rfc/rfc4918.html#section-18). Read-only roots omit that header. Set `BLOOD_DAV_EXPERIMENTAL_CLASSES=0` to disable it for diagnostics.
+- **Accounts.** All users share one root and the same permissions. [Digest authentication](docs/authentication.md) is experimental. Swift `URLSession` used Basic over trusted HTTPS. [Digest-only HTTP returned `401`](docs/clients.md#swift-and-authentication).
+- **macOS.** The [preview binary](https://github.com/blood-labs/blood-dav/releases/tag/v0.1.0) has an ad hoc signature and has not been notarized.
+
+</details>
+
+## Why blood-dav?
+
+- **One server per test.** `--memory --port 0` gives each CI worker an empty store and a free port. Each process prints its URL.
+- **Conflict detection.** When [two clients](docs/clients.md#two-editors) save different edits with `If-Match` and the same ETag, one succeeds and the other gets `412`.
+- **Client compatibility.** [rclone, Cyberduck CLI and macOS WebDAV mounts](docs/clients.md) worked on disk and in memory. Both modes passed [106/106 default Litmus tests](docs/conformance.md).
+- **Short CI runs.** In [a 42-request test on two Ubuntu runners](#github-actions-benchmark), blood-dav’s median server CPU time was **18–25% lower than Apache’s** and its median elapsed time was **73–82% lower than rclone’s**.
+
+## WebDAV feature comparison
+
+All seven servers transferred files. **Blood-dav and Apache** passed all 19 trials, including saving a custom property and reading it back.
+
+The [M4 tests](benchmarks/parity/README.md) used anonymous HTTP and writable folders on disk. Results apply to [these configurations](docs/comparison.md#measured-behavior), including blood-dav `3299ba8` and nginx with its stock DAV module.
+
+✅ Passed · ❌ Failed · ➖ Blocked by an earlier step
+
+| Operation | 🩸 **blood-dav** | [rclone](https://github.com/rclone/rclone) | [nginx](https://github.com/nginx/nginx) | [dufs](https://github.com/sigoden/dufs) | [hacdias/webdav](https://github.com/hacdias/webdav) | [Apache](https://github.com/apache/httpd) | [WsgiDAV](https://github.com/mar10/wsgidav) |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| Create folder `MKCOL` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| List folder `PROPFIND` | ✅ | ✅ | ❌ | ✅ | ✅ | ✅ | ✅ |
+| `PUT` and `GET` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| `COPY` and `MOVE` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| `DELETE` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Set property `PROPPATCH` | ✅ | ❌ | ❌ | ❌ | ❌ | ✅ | ❌¹ |
+| Exclusive `LOCK` | ✅ | ✅ | ❌ | ❌ | ✅ | ✅ | ✅ |
+| Two shared locks | ✅ | ❌ | ❌ | ❌ | ❌ | ✅ | ✅ |
+| `UNLOCK` → `PUT` | ✅ | ✅ | ➖ | ➖ | ✅ | ✅ | ✅ |
+
+¹ WsgiDAV ran with its [optional property manager](https://github.com/mar10/wsgidav/blob/v4.4.1/sample_wsgidav.yaml#L255-L266) disabled. The `PROPPATCH` check required `PROPFIND` to return the saved value.
+
+[Recorded responses](benchmarks/parity/m4-3299ba8.jsonl) · [Locks, conditional writes and ranges](benchmarks/parity/README.md#what-the-checks-establish) · [Deployment options](docs/comparison.md#documented-deployment-options)
 
 ## GitHub Actions benchmark
 
-Blood-dav used **18–25% less server CPU than Apache** and completed the same workload in **73–82% less time than rclone**.
+Each of [216 runs](https://github.com/blood-labs/blood-dav/actions/runs/52619156088) started a fresh server with an empty folder on disk. The client sent 42 anonymous HTTP requests over loopback to check readiness, write ten 4 KiB files, list them, read every byte back and verify deletion.
 
-These percentages compare medians from [216 runs on GitHub Actions](https://github.com/blood-labs/blood-dav/actions/runs/52619156088). Each runner tested [blood-dav source `3299ba8`](https://github.com/blood-labs/blood-dav/commit/3299ba8242467aa17cc9a16206ce4e4133047b08), Apache 2.4.58 prefork (`-X`) and Ubuntu’s rclone v1.60.1-DEV in rotating order for 36 rounds.
-
-Both runners used Ubuntu 24.04.5 LTS and ext4. RAM is the memory visible to Linux.
-
-- [x86-64](benchmarks/hosted/52619156088/x86_64-runner.json) · `ubuntu-24.04` · Intel Xeon 6973P-C · 2 vCPUs · 7.75 GiB RAM
-- [Arm64](benchmarks/hosted/52619156088/arm64-runner.json) · `ubuntu-24.04-arm` · Neoverse-N2 · 2 vCPUs · 7.72 GiB RAM
-
-Each run started a fresh server with an empty folder. The client sent 42 loopback HTTP requests to check readiness, write ten 4 KiB files, list them, read back every byte, delete them and verify removal.
-
-**Full run** includes setup, shutdown and cleanup. **Ready** ends at the first verified PROPFIND. **Peak RSS** is the memory high-water mark recorded before shutdown. Lower times and memory are better. Values are medians unless marked p95.
+**Full run** includes setup, shutdown and cleanup. **Ready** ends at the first verified `PROPFIND`. **Peak RSS** is the memory high-water mark before shutdown. Lower is better for time and memory. Times and memory use [nearest-rank](benchmarks/ci.md) medians unless marked p95.
 
 ### x86-64
 
@@ -74,51 +109,29 @@ Each run started a fresh server with an empty folder. The client sent 42 loopbac
 | Peak RSS (MiB) | **3.76** | 5.14 | 43.95 |
 | Runs passed | **36/36** | 36/36 | 36/36 |
 
+Apache used slightly less memory at readiness on x86-64 (4.23 vs 4.30 MiB). These runs exclude installation, compilation, authentication and TLS. Long-lived servers can give different results.
+
 [Tested merge `a9dc3f8` and source](benchmarks/hosted/README.md) · [x86-64 samples](benchmarks/hosted/52619156088/x86_64.json) · [Arm64 samples](benchmarks/hosted/52619156088/arm64.json) · [Reproduce](benchmarks/ci.md)
 
-Apache used slightly less memory at readiness on x86-64 (4.23 vs 4.30 MiB). It also had a lower x86-64 p95 in the [previous prefork run](benchmarks/hosted/README.md#earlier-prefork-run). Two earlier [Apache event MPM runs](benchmarks/hosted/README.md#earlier-event-mpm-run) each had one shutdown failure on Arm64.
+<details>
+<summary>Runner hardware, server versions and earlier results</summary>
+
+Each runner tested [blood-dav source `3299ba8`](https://github.com/blood-labs/blood-dav/commit/3299ba8242467aa17cc9a16206ce4e4133047b08), Apache 2.4.58 prefork (`-X`) and Ubuntu’s rclone v1.60.1-DEV in rotating order for 36 rounds. Both used Ubuntu 24.04.5 LTS and ext4. RAM is the memory visible to Linux.
+
+- [x86-64](benchmarks/hosted/52619156088/x86_64-runner.json) · `ubuntu-24.04` · Intel Xeon 6973P-C · 2 vCPUs · 7.75 GiB RAM
+- [Arm64](benchmarks/hosted/52619156088/arm64-runner.json) · `ubuntu-24.04-arm` · Neoverse-N2 · 2 vCPUs · 7.72 GiB RAM
+
+Apache had a lower x86-64 p95 in the [previous prefork run](benchmarks/hosted/README.md#earlier-prefork-run). Two earlier [Apache event MPM runs](benchmarks/hosted/README.md#earlier-event-mpm-run) each had one shutdown failure on Arm64.
 
 In [separate conditional write tests](benchmarks/hosted/README.md#conditional-writes), blood-dav passed all checks. Apache returned a weak ETag, so the driver skipped two checks. Ubuntu’s rclone accepted a stale overwrite.
 
-These anonymous tests exclude installation, build time and TLS. Billing and bandwidth savings are unmeasured. The [M1 Pro](benchmarks/m1/README.md) and [M4](benchmarks/m4/6a0db19/README.md) performance tests used different workloads.
+The benchmark did not measure billing or bandwidth savings. The [M1 Pro](benchmarks/m1/README.md) and [M4](benchmarks/m4/6a0db19/README.md) performance tests used different workloads.
 
-## WebDAV feature comparison
-
-All seven servers handled file transfers. Five rejected writes to a locked file without its token. **Blood-dav, Apache and WsgiDAV** also granted two shared locks on one file.
-
-The [M4 tests](benchmarks/parity/README.md) used anonymous HTTP and writable folders on disk. Results apply to [these configurations](docs/comparison.md#measured-behavior), including blood-dav `3299ba8` and nginx with its stock DAV module.
-
-✅ Passed · ❌ Failed · ➖ Blocked by an earlier step
-
-| Operation | 🩸 **blood-dav** | [rclone](https://github.com/rclone/rclone) | [nginx](https://github.com/nginx/nginx) | [dufs](https://github.com/sigoden/dufs) | [hacdias/webdav](https://github.com/hacdias/webdav) | [Apache](https://github.com/apache/httpd) | [WsgiDAV](https://github.com/mar10/wsgidav) |
-| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| Create a folder (`MKCOL`) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| List a folder (`PROPFIND`) | ✅ | ✅ | ❌ | ✅ | ✅ | ✅ | ✅ |
-| Upload and download (`PUT`, `GET`) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Copy and move a file (`COPY`, `MOVE`) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Delete a file and empty folder (`DELETE`) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Save a custom property (`PROPPATCH`) | ✅ | ❌ | ❌ | ❌ | ❌ | ✅ | ❌¹ |
-| Grant an exclusive lock (`LOCK`) | ✅ | ✅ | ❌ | ❌ | ✅ | ✅ | ✅ |
-| Reject a `PUT` without the lock token | ✅ | ✅ | ➖ | ❌ | ✅ | ✅ | ✅ |
-| Refresh a lock (`LOCK`) | ✅ | ✅ | ➖ | ❌ | ✅ | ✅ | ✅ |
-| Allow writes after `UNLOCK` | ✅ | ✅ | ➖ | ➖ | ✅ | ✅ | ✅ |
-| Grant two shared locks (`LOCK`) | ✅ | ❌ | ❌ | ❌ | ❌ | ✅ | ✅ |
-
-¹ WsgiDAV ran with its [optional property manager](https://github.com/mar10/wsgidav/blob/v4.4.1/sample_wsgidav.yaml#L255-L266) disabled. The property check required `PROPFIND` to return the saved value.
-
-[Recorded responses](benchmarks/parity/m4-3299ba8.jsonl) · [Conditional writes and byte ranges](benchmarks/parity/README.md#what-the-checks-establish) · [Deployment options](docs/comparison.md#documented-deployment-options)
-
-## What works today
-
-Both backends support byte ranges, atomic property updates and shared or exclusive locks. When [two clients](tests/files.py) save against the same ETag with `If-Match`, one gets `412`. Locks expire on restart. PUT limits are 8 GiB on disk and 16 MiB in memory.
-
-Writable servers advertise `DAV: 1, 2, 3` for [base WebDAV and locking](https://www.rfc-editor.org/rfc/rfc4918.html#section-18). Read-only servers omit the header. Set `BLOOD_DAV_EXPERIMENTAL_CLASSES=0` to disable it for diagnostics.
-
-Both backends passed [106/106 default Litmus cases](docs/conformance.md). [Client tests](docs/clients.md) cover rclone, Cyberduck CLI and macOS mounts. Swift `URLSession` authenticated with Basic over trusted HTTPS. Its Digest-only HTTP requests returned `401`.
+</details>
 
 ## Run the checks
 
-Tests use Python 3. The TLS check uses OpenSSL to create temporary certificates. Install [Litmus 0.18](https://github.com/notroj/litmus) separately for the last command.
+From a [source checkout](CONTRIBUTING.md#build-from-source), use Python 3 and the OpenSSL CLI for temporary TLS certificates. The last command also requires [Litmus 0.18](https://github.com/notroj/litmus).
 
 ```sh
 make check
@@ -126,4 +139,4 @@ make check-release
 python3 tests/litmus_matrix.py build/blood-dav --json build/litmus.json
 ```
 
-[Roadmap](https://github.com/blood-labs/blood-dav/issues/1) · [Build snapshots](scripts/README.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [MIT license](LICENSE)
+[Issues](https://github.com/blood-labs/blood-dav/issues) · [Roadmap](https://github.com/blood-labs/blood-dav/issues/1) · [Build snapshots](scripts/README.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [MIT license](LICENSE)
