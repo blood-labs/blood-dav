@@ -15,10 +15,10 @@ SECOND = b"changed by a second client\n"
 
 
 @contextlib.contextmanager
-def server(binary, root, experimental):
+def server(binary, root, classes):
     env = {k: v for k, v in os.environ.items() if not k.startswith("BLOOD_DAV_")}
-    if experimental:
-        env["BLOOD_DAV_EXPERIMENTAL_CLASSES"] = "1"
+    if classes != "default":
+        env["BLOOD_DAV_EXPERIMENTAL_CLASSES"] = "1" if classes == "enabled" else "0"
     with subprocess.Popen([binary, root, "--port", "0"], env=env, text=True,
                           stdout=subprocess.PIPE) as proc:
         try:
@@ -145,6 +145,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path)
     parser.add_argument("--mode", choices=["disk", "memory", "both"], default="both")
+    parser.add_argument("--classes", choices=["default", "enabled", "disabled"], default="default")
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--rclone", type=Path)
     group.add_argument("--duck", type=Path)
@@ -152,11 +153,11 @@ if __name__ == "__main__":
     args = parser.parse_args()
     for mode in (["disk", "memory"] if args.mode == "both" else [args.mode]):
         with tempfile.TemporaryDirectory() as root, tempfile.TemporaryDirectory() as tmp:
-            with server(args.binary.resolve(), root if mode == "disk" else "--memory", args.mount_webdav) as url:
+            with server(args.binary.resolve(), root if mode == "disk" else "--memory", args.classes) as url:
                 if args.rclone:
                     rclone(args.rclone.resolve(), url, Path(tmp))
                 elif args.duck:
                     cyberduck(args.duck.resolve(), url, Path(tmp))
                 else:
                     mount(url)
-            print(mode, "passed", flush=True)
+            print(mode, args.classes, "passed", flush=True)
