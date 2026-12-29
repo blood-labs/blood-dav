@@ -6,6 +6,18 @@ By default all callers share an anonymous identity. For local tests, set `BLOOD_
 
 The root reserves `.blood-dav` for stages and properties. Keep other processes from changing the served tree. The filesystem backend uses paths and assumes an exclusive writer, stable directory components and unambiguous names. The server uses macOS volume lookup for case and Unicode spellings. Use a case-sensitive Linux filesystem. Locks are in memory for the life of the server. A disk restart preserves published files and dead properties. See [recovery](property-recovery.md) before intervening after an interrupted operation.
 
+## Browse a folder
+
+Add `--browse` to show an HTML index when you open a collection URL. For example, start a disposable directory in read-only mode and open the URL printed by the server.
+
+```sh
+./build/blood-dav ./example-folder --browse --read-only --port 0
+```
+
+The view also works with `--memory`. It lists direct children, folders first, with links to files, subfolders and the parent within the served root. It omits the reserved `.blood-dav` directory, symlinks and special files. Ordinary dotfiles are visible. The page has no scripts, external assets, upload controls or administration features. The server returns `507` if a listing reaches 50,000 children or exceeds 16 MiB of HTML.
+
+Without the flag, GET and HEAD on collections still return `405`. With it, HEAD reports the HTML length and the same ETag as GET. The tag tracks the rendered listing. Use the file's own ETag for edits. Authentication, DAV properties and write permissions are unchanged. Use `--read-only` to block writes from DAV clients.
+
 ## Browser access from a different origin
 
 In the [CORS build](https://github.com/blood-labs/blood-dav/pull/105), a macOS WebKit client passed an 11-request workflow on both disk and memory. A page on a separate loopback port used Fetch with credentials, a temporary Basic account and a verified HTTPS certificate. The allowed page listed a folder, created a collection, uploaded and downloaded binary data, read its ETag, updated it and saw a stale save rejected with `412`. It then read the lock token, unlocked, moved the file, verified its bytes and deleted the collection.
