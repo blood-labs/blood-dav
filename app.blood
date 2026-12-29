@@ -163,7 +163,7 @@ priv fn relocate(mut state: State, path: str, dir: bool, r: dav.Request, submitt
     let depth = if dir { (r.headers.get("depth") ?? "infinity").lower() } else { "infinity" }
     let is_move = r.method == "MOVE"
     if depth != "infinity" && (is_move || depth != "0") { return status(400) }
-    let overwrite = r.headers.get("overwrite") ?? "T"
+    let overwrite = (r.headers.get("overwrite") ?? "T").upper()
     if overwrite != "T" && overwrite != "F" { return status(400) }
     if overwrite == "F" && dav.storage.stat(state.files, dst).is_some() { return status(412) }
     if dav.locks.blocker(state.locks, dst, submitted, r.principal, true, true) is .Some(member) {

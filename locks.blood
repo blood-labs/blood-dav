@@ -129,9 +129,9 @@ pub fn denied(reason: Denied, multistatus: bool) -> dav.Response {
 priv fn timeout(request: dav.Request) -> u64 {
     let value = request.headers.get("timeout") ?? ""
     for choice in value.split(",") {
-        let s = choice.trim()
-        if s == "Infinite" { return 3600 }
-        if s.starts_with("Second-") {
+        let s = choice.trim().lower()
+        if s == "infinite" { return 3600 }
+        if s.starts_with("second-") {
             let n = std.num.parse_u64(s[7..]) ?? 0
             if n > 0 && n <= 4294967295 { return std.num.min(n, 3600u64) }
         }
@@ -157,7 +157,7 @@ pub fn acquire(mut book: Book, mut files: dav.storage.Store, r: dav.Request, pat
     }
 
     let .Some(shared) = dav.properties.lock_info(r.body) else { return failure(400) }
-    let depth = r.headers.get("depth") ?? "infinity"
+    let depth = (r.headers.get("depth") ?? "infinity").lower()
     if depth != "0" && depth != "infinity" { return failure(400) }
     let deep = depth == "infinity"
     let existing = dav.storage.stat(files, path)
@@ -287,9 +287,9 @@ pub fn evaluate(book: Book, mut files: dav.storage.Store, path: str, r: dav.Requ
             let conjunction = true
             let any = false
             while i < s.len() && s.byte(i) != 41 {
-                let negate = s[i..].starts_with("Not ") || s[i..].starts_with("Not\t")
+                let negate = i + 3 <= s.len() && s[i..i+3].eq_ignore_ascii_case("Not")
                 if negate {
-                    i += 4
+                    i += 3
                     skip(s, mut i)
                 }
                 if i >= s.len() { return 400 }
