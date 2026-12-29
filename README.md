@@ -37,7 +37,7 @@ With no arguments, blood-dav serves the current directory read/write. Keep other
 
 [Hosted run](https://github.com/blood-labs/blood-dav/actions/runs/52613602163) · [Tested commit](https://github.com/blood-labs/blood-dav/commit/87436633b8a9905fa91ffe70488386e1760e4810) · [x86-64 samples](benchmarks/hosted/52613602163/x86_64.json) · [Arm64 samples](benchmarks/hosted/52613602163/arm64.json) · [Reproduce](benchmarks/ci.md)
 
-The three servers rotated through 36 rounds per Ubuntu 24.04 runner. Each test used a fresh disk folder and 42 loopback HTTP requests to check readiness, write ten 4 KiB files, list them, verify every byte, delete them and confirm removal.
+Each Ubuntu 24.04 runner tested the three servers in rotating order for 36 rounds. Each test used a fresh disk folder and 42 loopback HTTP requests to check readiness, write ten 4 KiB files, list them, verify every byte, delete them and confirm removal.
 
 **Ready** measures launch through a valid PROPFIND response. **Total** covers setup through shutdown and cleanup. Times are in ms, server RSS in MiB. Values are medians except p95 and failure counts.
 
@@ -50,7 +50,7 @@ The three servers rotated through 36 rounds per Ubuntu 24.04 runner. Each test u
 | Arm64 | Apache | 4.97 | 23.17 / 24.71 | 13.23 | 3.80 / 5.14 | 0 |
 | Arm64 | rclone | 46.69 | 72.56 / 78.37 | 65.70 | 41.72 / 43.93 | 0 |
 
-blood-dav had the lowest median total on both runners. Apache 2.4.58 with prefork `-X` used less memory at readiness and had a lower p95 on x86-64. In [two earlier Arm64 runs](benchmarks/hosted/README.md) with Apache’s event module, one Apache process per run failed during shutdown.
+Compared with Apache 2.4.58 prefork `-X`, blood-dav used **22–28% less server CPU** and finished **4.3–7.3 ms sooner** per fixture at the median. Apache used less memory at readiness and had a lower p95 on x86-64. In [two earlier Arm64 runs](benchmarks/hosted/README.md) with Apache’s event module, one Apache process per run failed during shutdown.
 
 blood-dav passed the separate conditional write checks. Apache returned a weak ETag, so two checks were skipped. Ubuntu’s rclone v1.60.1-DEV accepted a stale overwrite and changed the stored bytes.
 
@@ -62,7 +62,7 @@ Both backends support byte ranges, atomic property updates and shared or exclusi
 
 Writable servers advertise `DAV: 1, 2, 3` for [base WebDAV and locking](https://www.rfc-editor.org/rfc/rfc4918.html#section-18). Read-only servers omit the header. Set `BLOOD_DAV_EXPERIMENTAL_CLASSES=0` to disable it for diagnostics.
 
-Both backends passed [106/106 default Litmus cases](docs/conformance.md). [Client tests](docs/clients.md) cover rclone, Cyberduck CLI and macOS mounts. Swift `URLSession` needed Basic over trusted HTTPS to sign in. Digest over HTTP returned `401`.
+Both backends passed [106/106 default Litmus cases](docs/conformance.md). [Client tests](docs/clients.md) cover rclone, Cyberduck CLI and macOS mounts. Swift `URLSession` authenticated with Basic over trusted HTTPS. Its Digest-only HTTP requests returned `401`.
 
 ## Run the checks
 
