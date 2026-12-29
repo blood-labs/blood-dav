@@ -1,6 +1,6 @@
 # blood-dav 🩸
 
-**A standalone WebDAV server in pure [Blood](https://github.com/anomalyco/blood) for macOS and Linux.** Serve a folder or start empty in memory. One native binary, zero external runtime dependencies.
+**A standalone WebDAV server in pure [Blood](https://github.com/anomalyco/blood) for macOS and Linux.** Serve a folder or start empty in memory. One native binary, no third-party runtime dependencies.
 
 > **Private prerelease · loopback only.** Use disposable files. By default, other local processes can read and write over plain HTTP. [Digest and TLS 1.3](docs/authentication.md) are experimental.
 
@@ -35,22 +35,39 @@ With no arguments, blood-dav serves the current directory read/write. Keep other
 
 ## GitHub Actions benchmark
 
-[Hosted run](https://github.com/blood-labs/blood-dav/actions/runs/52613602163) · [Tested commit](https://github.com/blood-labs/blood-dav/commit/87436633b8a9905fa91ffe70488386e1760e4810) · [x86-64 samples](benchmarks/hosted/52613602163/x86_64.json) · [Arm64 samples](benchmarks/hosted/52613602163/arm64.json) · [Reproduce](benchmarks/ci.md)
+In [216 runs on GitHub Actions](https://github.com/blood-labs/blood-dav/actions/runs/52613602163), blood-dav used **22–28% less server CPU** than Apache and finished **4.3–7.3 ms sooner** at the median.
 
-Each Ubuntu 24.04 runner tested the three servers in rotating order for 36 rounds. Each test used a fresh disk folder and 42 loopback HTTP requests to check readiness, write ten 4 KiB files, list them, verify every byte, delete them and confirm removal.
+Each server started with an empty folder and handled 42 requests over loopback. The client wrote ten 4 KiB files, listed them, read back every byte, deleted the files and checked they were gone. The three servers rotated through 36 rounds per Ubuntu 24.04 runner.
 
-**Ready** measures launch through a valid PROPFIND response. **Total** covers setup through shutdown and cleanup. Times are in ms, server RSS in MiB. Values are medians except p95 and failure counts.
+**Lower is better** for time and memory. Bold marks blood-dav. Times and memory are medians unless marked p95. A full run includes setup, shutdown and cleanup. Ready ends at the first verified PROPFIND.
 
-| Runner | Server | Ready | Total p50 / p95 | Server CPU | RSS ready / peak | Failed |
-| --- | --- | ---: | ---: | ---: | ---: | ---: |
-| x86-64 | **blood-dav** | 2.36 | **14.83** / 26.05 | 9.22 | 4.35 / 4.53 | 0 |
-| x86-64 | Apache | 5.63 | 22.08 / 25.51 | 12.83 | 4.24 / 5.65 | 0 |
-| x86-64 | rclone | 60.26 | 86.86 / 92.44 | 83.10 | 44.21 / 46.50 | 0 |
-| Arm64 | **blood-dav** | 2.04 | **18.83** / 22.00 | 10.30 | 3.54 / 3.73 | 0 |
-| Arm64 | Apache | 4.97 | 23.17 / 24.71 | 13.23 | 3.80 / 5.14 | 0 |
-| Arm64 | rclone | 46.69 | 72.56 / 78.37 | 65.70 | 41.72 / 43.93 | 0 |
+### x86-64
 
-Compared with Apache 2.4.58 prefork `-X`, blood-dav used **22–28% less server CPU** and finished **4.3–7.3 ms sooner** per fixture at the median. Apache used less memory at readiness and had a lower p95 on x86-64. In [two earlier Arm64 runs](benchmarks/hosted/README.md) with Apache’s event module, one Apache process per run failed during shutdown.
+| Benchmark | 🩸 blood-dav | Apache | rclone |
+| :--- | ---: | ---: | ---: |
+| Full run (ms) | **14.83** | 22.08 | 86.86 |
+| Full run, p95 (ms) | **26.05** | 25.51 | 92.44 |
+| Ready (ms) | **2.36** | 5.63 | 60.26 |
+| Server CPU (ms) | **9.22** | 12.83 | 83.10 |
+| Ready RSS (MiB) | **4.35** | 4.24 | 44.21 |
+| Peak RSS (MiB) | **4.53** | 5.65 | 46.50 |
+| Runs passed | **36/36** | 36/36 | 36/36 |
+
+### Arm64
+
+| Benchmark | 🩸 blood-dav | Apache | rclone |
+| :--- | ---: | ---: | ---: |
+| Full run (ms) | **18.83** | 23.17 | 72.56 |
+| Full run, p95 (ms) | **22.00** | 24.71 | 78.37 |
+| Ready (ms) | **2.04** | 4.97 | 46.69 |
+| Server CPU (ms) | **10.30** | 13.23 | 65.70 |
+| Ready RSS (MiB) | **3.54** | 3.80 | 41.72 |
+| Peak RSS (MiB) | **3.73** | 5.14 | 43.93 |
+| Runs passed | **36/36** | 36/36 | 36/36 |
+
+[Measured commit](https://github.com/blood-labs/blood-dav/commit/87436633b8a9905fa91ffe70488386e1760e4810) · [x86-64 samples](benchmarks/hosted/52613602163/x86_64.json) · [Arm64 samples](benchmarks/hosted/52613602163/arm64.json) · [Reproduce](benchmarks/ci.md)
+
+Apache 2.4.58 prefork (`-X`) used less memory at readiness and had a lower p95 on x86-64. Two earlier [Apache event runs](benchmarks/hosted/README.md) each had one shutdown failure on Arm64.
 
 blood-dav passed the separate conditional write checks. Apache returned a weak ETag, so two checks were skipped. Ubuntu’s rclone v1.60.1-DEV accepted a stale overwrite and changed the stored bytes.
 
@@ -74,4 +91,4 @@ make check-tls
 python3 tests/litmus_matrix.py build/blood-dav --json build/litmus.json
 ```
 
-[Design notes](https://gist.github.com/eonist/e1b8f7e355242fb9f64d76b39e3b8a2c) · [Roadmap](https://github.com/blood-labs/blood-dav/issues/1) · [Build snapshots](scripts/README.md) · [Contributing](CONTRIBUTING.md)
+[Design notes](https://gist.github.com/eonist/e1b8f7e355242fb9f64d76b39e3b8a2c) · [Roadmap](https://github.com/blood-labs/blood-dav/issues/1) · [Build snapshots](scripts/README.md) · [Contributing](CONTRIBUTING.md) · [MIT license](LICENSE)
