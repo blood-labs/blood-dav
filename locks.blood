@@ -144,13 +144,24 @@ priv fn timeout(request: dav.Request) -> u64 {
     3600
 }
 
+priv fn mismatch() -> dav.Response {
+    forbidden(412, "lock-token-matches-request-uri", "")
+}
+
+// A false If list can fail on an ETag even when the token matches. Only
+// report the §9.10.6 condition when the requested lock is out of scope.
+pub fn failed_refresh(book: Book, path: str, mapped: bool, tokens: Vec<str>) -> dav.Response {
+    if tokens.len() == 1 && (!mapped || !active(book, path, tokens[0])) { return mismatch() }
+    failure(412)
+}
+
 pub fn acquire(mut book: Book, mut files: dav.storage.Store, r: dav.Request, path: str, now: u64, tokens: Vec<str>) -> dav.Response
     needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
     let expiry = now + timeout(r) * 1000000000
     if r.body.is_empty() {
         if tokens.len() != 1 { return failure(400) }
         // A tagged If can match the parent even if the Request-URI is unmapped.
-        if !dav.storage.mapped(files, path, false) { return forbidden(412, "lock-token-matches-request-uri", "") }
+        if !dav.storage.mapped(files, path, false) { return mismatch() }
         let i: u64 = 0
         while i < book.active.len() {
             if book.active[i].token == tokens[0] && covers(book.active[i], path) {
@@ -160,7 +171,7 @@ pub fn acquire(mut book: Book, mut files: dav.storage.Store, r: dav.Request, pat
             }
             i += 1
         }
-        return forbidden(412, "lock-token-matches-request-uri", "")
+        return mismatch()
     }
 
     let .Some(shared) = dav.properties.lock_info(r.body) else { return failure(400) }

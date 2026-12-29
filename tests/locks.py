@@ -41,8 +41,9 @@ class Locks(Server):
                 self.expect(412, "GET", "/group/file", If=f"<{path}> ({token})")
                 self.expect(412, "GET", "/group/file", If=f"<{path}> ([{tag}])")
                 self.expect(200, "GET", "/group/file", If=f"<{path}> (Not {token} Not [{tag}])")
-        self.expect(412, "LOCK", "/group/missing", If=f"({token})")
-        self.expect(412, "LOCK", "/group/missing", If=f"</group/> ({token})")
+        for condition in (f"({token})", f"</group/> ({token})"):
+            _, body = self.expect(412, "LOCK", "/group/missing", If=condition)
+            self.assertIsNotNone(ET.fromstring(body).find(DAV + "lock-token-matches-request-uri"))
         _, body = self.expect(409, "UNLOCK", "/group/missing", **{"Lock-Token": token})
         self.assertIsNotNone(ET.fromstring(body).find(DAV + "lock-token-matches-request-uri"))
         self.expect(423, "PUT", "/group/file", b"still locked")
@@ -58,6 +59,22 @@ class Locks(Server):
         self.assertNotIn("Lock-Token", head)
         self.expect(204, "UNLOCK", "/group/new", **{"Lock-Token": token})
         self.expect(204, "PUT", "/group/file", b"unlocked")
+
+    def test_refresh_explains_only_scope_or_token_mismatch(self):
+        for path in ("/one", "/two"):
+            self.expect(201, "PUT", path, b"saved")
+        token = self.lock("/one")
+        headers, body = self.expect(412, "LOCK", "/two", If=f"({token})")
+        self.assertEqual(headers["Content-Type"].split(";")[0], "application/xml")
+        self.assertIsNotNone(ET.fromstring(body).find(DAV + "lock-token-matches-request-uri"))
+        # A valid token and a false ETag must not be reported as a token mismatch.
+        _, body = self.expect(412, "LOCK", "/one", If=f'({token} ["old"])')
+        self.assertNotIn(b"lock-token-matches-request-uri", body)
+        self.expect(200, "LOCK", "/one", If=f"({token})")
+        self.expect(204, "UNLOCK", "/one", **{"Lock-Token": token})
+        _, body = self.expect(412, "LOCK", "/one", If=f"({token})")
+        self.assertIsNotNone(ET.fromstring(body).find(DAV + "lock-token-matches-request-uri"))
+        self.expect(204, "PUT", "/one", b"unlocked")
 
     def test_dav_if_opaque_etag(self):
         self.expect(201, "PUT", "/opaque", b"saved")
