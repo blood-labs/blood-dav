@@ -127,3 +127,58 @@ test "PROPPATCH still requires exactly one direct DAV prop per command" {
         assert text(find(s, [entry.clone()], ASK)).contains("<k:b>C</k:b>")
     }
 }
+
+test "allprop merges include by expanded name and reports missing values" {
+    let s = init()
+    let file = item("/f")
+    assert patch(mut s, file, SET).status == 207
+    let body = "<propfind xmlns='DAV:' xmlns:p='urn:doc' xmlns:q='urn:doc'><include>"
+    body.push("<p:title/><q:title/><getetag/><q:absent/><p:absent/></include><allprop/></propfind>")
+    let xml = text(find(s, [file.clone()], body))
+    assert xml.split("<k:title ").len() == 2
+    assert xml.split("<D:getetag>").len() == 2
+    assert xml.split("<P:absent ").len() == 2
+    assert xml.contains("404 Not Found")
+    for bad in ["<include/>", "<propname/><include/>", "<allprop/><include/><include/>",
+                "<allprop/><include>mixed<missing/></include>", "<prop><displayname>value</displayname></prop>"] {
+        assert find(s, [file.clone()], "<propfind xmlns='DAV:'>${bad}</propfind>").status == 400
+    }
+}
+
+test "HTTP representation metadata uses validated text on every input path" {
+    assert valid_header("getcontenttype", "text/plain; charset=utf-8")
+    assert valid_header("getcontenttype", "application/json; profile=\"a & b; c\"")
+    assert valid_header("getcontentlanguage", "en-US, zh-Hant")
+    for value in ["text", "text/", "/plain", "text/plain; x", "text/plain; a=\"unterminated", "text/plain\r\nOther: 1"] {
+        assert !valid_header("getcontenttype", value)
+    }
+    for value in ["", "en-", "en,", "123", "en GB", "fr\nother"] {
+        assert !valid_header("getcontentlanguage", value)
+    }
+    let s = init()
+    let file = item("/doc")
+    let body = "<propertyupdate xmlns='DAV:'><set><prop><getcontentlanguage>de</getcontentlanguage>"
+    body.push("<getcontenttype><![CDATA[text/plain; charset=utf-8]]></getcontenttype></prop></set></propertyupdate>")
+    assert text(patch(mut s, file, body)).contains("200 OK")
+    let fields = representation_headers(s, file.path)
+    assert fields == "Content-Type: text/plain; charset=utf-8\r\nContent-Language: de\r\n"
+    let .Some(raw) = encode_store(s) else { assert false; return }
+    let .Some(restored) = decode_store(raw) else { assert false; return }
+    assert representation_headers(restored, file.path) == fields
+    let bad = "<D:getcontentlanguage xmlns:D='DAV:'>en&#10;bad</D:getcontentlanguage>"
+    let bytes = std.bytes.Bytes.new()
+    bytes.push_str(MAGIC)
+    bytes.push_u64_le(4)
+    bytes.push_str("/doc")
+    bytes.push_u64_le(bad.len())
+    bytes.push_str(bad)
+    assert decode_store(bytes).is_none()
+}
+
+test "reject duplicate expanded attributes and reserved namespace bindings" {
+    assert parse("<v xmlns:a='urn:key' xmlns:b='urn:key' a:id='x' b:id='y'/>").is_none()
+    assert parse("<v xmlns:a='urn:key' xmlns:b='urn:other' a:id='x' b:id='y'/>").is_some()
+    assert parse("<v xmlns='urn:key' xmlns:a='urn:key' a:id='x' id='y'/>").is_some()
+    assert parse("<v xmlns:q='http://www.w3.org/XML/1998/namespace'/>").is_none()
+    assert parse("<v xmlns='http://www.w3.org/2000/xmlns/'/>").is_none()
+}

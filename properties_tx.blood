@@ -67,6 +67,8 @@ priv fn stage(before: Store, after: Store, root: str) -> bool
     needs { std.sys.Fs } fails { std.sys.IoError } {
     if root.is_empty() || (before.records.len() == 0 && after.records.len() == 0) { return true }
     let dir = std.path.join(root, ".blood-dav")
+    // The first typed PUT can create a new metadata store.
+    if before.records.len() == 0 && !ensure_directory(dir)? { return false }
     if !(std.sys.Fs.stat(dir)?.kind is .Dir) || journal_active(dir)? { return false }
     let .Some(old) = encode_store(before) else { return false }
     let .Some(next) = encode_store(after) else { return false }
