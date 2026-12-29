@@ -1,0 +1,31 @@
+namespace dav.storage
+
+// RFC 4918 §§9.8.3 and 9.9.2 apply the request headers to members of a
+// recursive COPY or MOVE. Enforce HTTP validators before preparing metadata
+// or publishing any part of the tree. DAV If and lock tokens are checked
+// separately according to their resource tags and lock scopes.
+pub fn check_members(s: Store, src: str, request: dav.Request) -> Option<TreeResult> needs { std.sys.Fs } {
+    if !request.headers.contains("if-none-match") && !request.headers.contains("if-unmodified-since") &&
+        !request.headers.contains("if-match") { return .None }
+    let todo = Vec.new<str>()
+    todo.push(src.clone())
+    while !todo.is_empty() {
+        let dir = todo.pop() ?? ""
+        let entries = match try list(s, dir) {
+            .Ok(children) => children,
+            .Err(err) => {
+                let path = if dir == src { "" } else { dav.paths.collection(dir) }
+                return .Some(TreeResult { code: status(err), member: path })
+            },
+        }
+        for entry in entries {
+            let code = dav.conditions.check(request, true, entry.etag, entry.modified)
+            if code != 0 {
+                let path = if entry.dir { dav.paths.collection(entry.path) } else { entry.path.clone() }
+                return .Some(TreeResult { code, member: path })
+            }
+            if entry.dir { todo.push(entry.path.clone()) }
+        }
+    }
+    .None
+}

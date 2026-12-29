@@ -372,10 +372,12 @@ pub struct TreeResult {
     pub uncertain: bool = false,
 }
 
-priv fn member(e: std.sys.IoError, physical: str, path: str) -> str {
+priv fn member(s: Store, e: std.sys.IoError, physical: str, path: str) -> str needs { std.sys.Fs } {
     if e.path == physical || !under(e.path, physical) { return "" }
     let suffix = e.path[physical.len()..]
-    "${path}${suffix}"
+    let child = "${path}${suffix}"
+    if kind(s, child) is .Some(.Dir) { return dav.paths.collection(child) }
+    child
 }
 
 pub fn remove(mut s: Store, path: str) -> TreeResult needs { std.sys.Fs } {
@@ -389,7 +391,7 @@ pub fn remove(mut s: Store, path: str) -> TreeResult needs { std.sys.Fs } {
     } else {
         let dir = local(s, path)
         if (try retire(s.root, dir)) is .Err(e) {
-            return TreeResult { code: status(e), member: member(e, dir, path) }
+            return TreeResult { code: status(e), member: member(s, e, dir, path) }
         }
     }
     s.names.stamp = .None
@@ -586,7 +588,7 @@ pub fn copy(mut s: Store, src: str, dst: str, is_move: bool, overwrite: bool, sh
         let result = TreeResult { code: 500 }
         if (try copy_disk(s.root, origin, target, is_move, replace, shallow, mut result)) is .Err(e) {
             result.code = status(e)
-            result.member = if under(e.path, origin) { member(e, origin, src) } else { member(e, target, dst) }
+            result.member = if under(e.path, origin) { member(s, e, origin, src) } else { member(s, e, target, dst) }
             return result
         }
     }
