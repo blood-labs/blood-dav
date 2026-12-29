@@ -26,3 +26,13 @@ Nearest-rank p50, p95 and p99 are computed only for complete, failure-free fixtu
 Before timing, each server gets one fresh process for conditional writes. Check duplicate creation, a deliberately unmatched If-Match, then a current and a stale ETag. Both the returned status and stored bytes matter. When a fresh file has a weak or missing ETag, the report explicitly skips the current/stale pair. Do not infer that these checks establish general WebDAV conformance.
 
 The validator object's `result` records whether the probe ran and cleaned up. Its separate `passed` flag records whether every condition held. Timing validity describes the common unconditional fixture. A server can complete that fixture while failing conditional writes. Compare its timings only for workloads that require those unconditional operations and include the validator outcome alongside them.
+
+## Hosted runs
+
+The [benchmark workflow](../.github/workflows/benchmarks.yml) runs on standard Ubuntu 24.04 x86-64 and Arm64 runners when a pull request into `integration` changes the measurement scripts or the workflow. It also supports manual dispatch once it is on the default branch. Each job verifies the pinned compiler, builds the release, extracts the distribution packages into a temporary directory and logs the package hashes. The driver records server versions, binary hashes, the runner image and the precise GitHub merge commit. Each architecture has its own job summary and JSON artifact.
+
+To check a table, use the [report script](ci_table.py) at the tested revision with one or more raw reports. It checks the driver digest, fixture counts, cleanup and percentile summaries before printing Markdown.
+
+```sh
+python3 benchmarks/ci_table.py build/ci.json
+```
