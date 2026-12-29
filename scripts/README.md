@@ -1,10 +1,12 @@
 # Local development snapshots
 
-On Apple Silicon, follow the [Linux build prerequisites](linux/README.md) with Python 3.12 or later. Keep the official Blood 0.0.26 archive's three notice files next to the compiler. Run these commands from the repository root using a trusted commit.
+On Apple Silicon, follow the [source build](../CONTRIBUTING.md#build-from-source) and [Linux build prerequisites](linux/README.md) with Python 3.12 or later and the OpenSSL CLI. Keep the official Blood 0.0.26 archive's three notice files next to the compiler. Run these commands from the repository root using a trusted commit.
 
 ```sh
 blood pkg fetch
-make check
+git diff --exit-code HEAD -- package.blood package.lock
+BLOOD_OFFLINE=1 make BLOOD='blood --frozen' check
+BLOOD_OFFLINE=1 make BLOOD='blood --frozen' check-release
 python3 scripts/package.py --ref HEAD
 cd "build/snapshots/$(git rev-parse HEAD)"
 shasum -a 256 -c SHA256SUMS
@@ -14,13 +16,17 @@ shasum -a 256 -c SHA256SUMS
 ./blood-dav --memory --port 0
 ```
 
-The script builds the selected commit from a Git archive, excluding local edits. It unpacks each snapshot and runs the HTTP suites against those executables. The macOS arm64 executable is ad hoc signed and links to the system libSystem library. Both static musl builds run in an isolated Linux VM, with QEMU user-mode translation for x86-64. The script publishes nothing.
+The script builds the selected commit from a Git archive, excluding local edits. It unpacks each snapshot and runs the HTTP and HTTPS suites against those executables. The macOS arm64 executable is ad hoc signed and links to the system libSystem library. Both static musl builds run in an isolated Linux VM, with QEMU user-mode translation for x86-64. The script publishes nothing.
 
-After all checks pass, `build/snapshots/<full-commit>/` contains one tar.gz per target and a SHA-256 manifest. Each archive includes its own checksums, usage notes and notices for Blood and Unicode. Linux also includes the musl and GCC runtime notices from the pinned Debian packages. These notices apply to the upstream components.
+After all checks pass, `build/snapshots/<full-commit>/` contains one tar.gz per target and a SHA-256 manifest. Each archive includes its own checksums, usage notes and notices for Blood and Unicode. Linux also includes the musl and GCC runtime notices from the pinned Debian packages. These notices apply to the upstream components. When the selected commit includes a project `LICENSE`, the script also copies that file to the archive root and includes it in the checksums.
 
 For a repeatability check, save the outer manifest, rerun the same command with the same commit and toolchain, and compare both manifests. The archive writer fixes the order, timestamps, owners and file modes. Other compiler, linker or compression versions can change the bytes.
 
-## Tested development snapshot
+## Snapshot evidence
+
+The [6a0db19 report](../docs/conformance.md#standalone-packages) records two matching builds and 112 HTTP and HTTPS checks per archive. Both that report and the earlier results below predate the project license file. Rebuild and verify the exact commit before distributing any snapshot.
+
+### Earlier snapshot
 
 The source at [8ef96ac](https://github.com/blood-labs/blood-dav/commit/8ef96ac) passed 46 Blood tests on the Mac. Each archive below passed all 56 external HTTP cases after unpacking. The Linux builds ran in an isolated Linux 6.12 ARM64 guest with no external network or host volumes. The guest used QEMU user emulation for x86-64. Separate [native GitHub runners](https://github.com/blood-labs/blood-dav/actions/runs/52607322762) built and tested this source on both Linux architectures.
 

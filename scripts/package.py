@@ -106,6 +106,10 @@ def main():
         sp.run(["blood", "--frozen", "build", "--offline", "--release", "-o", host],
                cwd=src, check=True)
         common, static = notices(tmp)
+        # Older snapshots predate the project's license. Only use the selected revision.
+        license_file = src / "LICENSE"
+        if license_file.is_file():
+            common["LICENSE"] = license_file.read_bytes()
         mac, exe = bundle(tmp, host, "macos-arm64", commit, common)
         check_host(exe, src, tmp)
         archives = [mac]
