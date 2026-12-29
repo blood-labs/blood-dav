@@ -48,6 +48,37 @@ class Contract:
         self.expect(204, "DELETE", "/dir")
         self.expect(404, "GET", name)
 
+    def test_empty_file_reads_ranges_and_replacement(self):
+        self.expect(201, "PUT", "/empty", b"")
+        headers, data = self.expect(200, "GET", "/empty")
+        self.assertEqual((headers["Content-Length"], data), ("0", b""))
+        head, body = self.expect(200, "HEAD", "/empty")
+        self.assertEqual((head["Content-Length"], head["ETag"], body), ("0", headers["ETag"], b""))
+        response, _ = self.expect(416, "GET", "/empty", Range="bytes=0-")
+        self.assertEqual(response["Content-Range"], "bytes */0")
+        self.expect(204, "PUT", "/empty", b"contents", **{"If-Match": headers["ETag"]})
+        self.expect(412, "DELETE", "/empty", **{"If-Match": headers["ETag"]})
+        self.assertEqual(self.expect(200, "GET", "/empty")[1], b"contents")
+
+    def test_overwrite_across_file_and_collection_types(self):
+        for method in ("COPY", "MOVE"):
+            with self.subTest(method=method):
+                self.expect(201, "MKCOL", "/folder")
+                self.expect(201, "PUT", "/folder/child", b"inside")
+                self.expect(201, "PUT", "/file", b"outside")
+                self.expect(412, method, "/folder", Destination="/file", Overwrite="F")
+                self.assertEqual(self.expect(200, "GET", "/file")[1], b"outside")
+                self.expect(204, method, "/folder", Destination="/file")
+                self.assertEqual(self.expect(200, "GET", "/file/child")[1], b"inside")
+                self.expect(201, "PUT", "/new", b"replacement")
+                self.expect(204, method, "/new", Destination="/file")
+                self.expect(404, "GET", "/file/child")
+                self.assertEqual(self.expect(200, "GET", "/file")[1], b"replacement")
+                code = 204 if method == "COPY" else 404
+                for path in ("/new", "/folder"):
+                    self.expect(code, "DELETE", path)
+                self.expect(204, "DELETE", "/file")
+
     def test_range_and_cache(self):
         self.expect(201, "PUT", "/bytes", b"0123456789")
         headers, body = self.expect(200, "HEAD", "/bytes")
