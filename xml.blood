@@ -40,6 +40,21 @@ priv fn named(node: Node, local: str) -> bool {
     node.name.ns == "DAV:" && node.name.local == local
 }
 
+// RFC 4918 section 17. Match only direct children allowed in this command.
+// Ignoring an extension also skips its subtree. Property values remain intact.
+priv fn one_dav_child(nodes: [Node], parent: u64, expected: [str]) -> Option<u64> {
+    let selected: Option<u64> = .None
+    for i in nodes[parent].children {
+        for local in expected {
+            if !named(nodes[i], local) { continue }
+            if selected.is_some() { return .None }
+            selected = .Some(i)
+            break
+        }
+    }
+    selected
+}
+
 // Reject unresolved entity references. The scanner never loads a DTD.
 priv fn valid_references(raw: [u8]) -> bool {
     let at: u64 = 0
@@ -172,23 +187,11 @@ priv fn standalone(node: Node, raw: [u8]) -> str {
 pub fn lock_info(body: [u8]) -> Option<bool> {
     let .Some(nodes) = parse(body) else { return .None }
     if !named(nodes[0], "lockinfo") { return .None }
-    let shared: Option<bool> = .None
-    let write = false
-    for i in nodes[0].children {
-        if named(nodes[i], "lockscope") {
-            if shared.is_some() || nodes[i].children.len() != 1 { return .None }
-            let scope = nodes[i].children[0]
-            if named(nodes[scope], "shared") { shared = .Some(true) }
-            else if named(nodes[scope], "exclusive") { shared = .Some(false) }
-            else { return .None }
-        } else if named(nodes[i], "locktype") {
-            if write || nodes[i].children.len() != 1 { return .None }
-            write = named(nodes[nodes[i].children[0]], "write")
-            if !write { return .None }
-        }
-    }
-    if !write { return .None }
-    shared
+    let .Some(scope) = one_dav_child(nodes, 0, ["lockscope"]) else { return .None }
+    let .Some(kind) = one_dav_child(nodes, 0, ["locktype"]) else { return .None }
+    let .Some(choice) = one_dav_child(nodes, scope, ["shared", "exclusive"]) else { return .None }
+    if one_dav_child(nodes, kind, ["write"]).is_none() { return .None }
+    .Some(named(nodes[choice], "shared"))
 }
 
 pub fn lock_owner(body: [u8]) -> str {
@@ -213,4 +216,23 @@ test "reject unresolved names, entities, DTD and mismatched elements" {
     assert parse("<!DOCTYPE x><x/>").is_none()
     assert parse("<x>&no;</x>").is_none()
     assert parse("<x>&amp;&#123;</x>").is_some()
+}
+
+test "LOCK ignores unexpected siblings and their complete subtrees" {
+    let lock = "<lockinfo xmlns='DAV:' xmlns:x='urn:extension'>"
+    lock.push("<lockscope><x:exclusive><exclusive/></x:exclusive><shared/><write/></lockscope>")
+    lock.push("<locktype><x:write/><write/><x:extra><write/></x:extra></locktype>")
+    lock.push("<owner><x:label>editor</x:label></owner></lockinfo>")
+    assert lock_info(lock) is .Some(shared) && shared
+    assert lock_owner(lock).contains("<x:label>editor</x:label>")
+}
+
+test "LOCK rejects missing and duplicate recognized scope or type children" {
+    for parts in ["<lockscope><shared/><x:hint/><exclusive/></lockscope><locktype><write/></locktype>",
+                  "<lockscope><x:hint><shared/></x:hint></lockscope><locktype><write/></locktype>",
+                  "<lockscope><exclusive/></lockscope><locktype><write/><x:hint/><write/></locktype>",
+                  "<lockscope><exclusive/></lockscope><locktype><x:write/></locktype>"] {
+        let lock = "<lockinfo xmlns='DAV:' xmlns:x='urn:extension'>${parts}</lockinfo>"
+        assert lock_info(lock).is_none()
+    }
 }
