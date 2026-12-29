@@ -16,7 +16,23 @@ make release
 ./build/blood-dav --version
 ```
 
-The compiler is pinned in `package.blood`. The current CLI recognizes `--help` and `--version`.
+The compiler is pinned in `package.blood`. The release binary itself uses no Blood toolchain.
+
+## Try the loopback prototype
+
+```sh
+./build/blood-dav --memory --port 0
+```
+
+The process prints its URL after the OS picks a free port. In a second terminal, substitute the printed URL below.
+
+```sh
+curl -i -X PROPFIND -H 'Depth: 0' http://127.0.0.1:PORT/
+```
+
+Expect `207 Multi-Status` with a DAV collection at `/`. Send Ctrl-C to stop. Omit `--port` to use 8080.
+
+This first exchange supports only `OPTIONS /` and a bodyless `PROPFIND /` for an empty in-memory root. It serves one connection at a time, closes after each response and limits request headers to 8 KiB. An idle client can block other clients. There is no file storage, authentication or DAV compliance claim yet. Use disposable local tests only.
 
 ## Roadmap
 

@@ -1,22 +1,30 @@
 namespace dav
 
 priv const VERSION: str = "blood-dav 0.1.0-dev\n"
-priv const USAGE: str = "Usage: blood-dav [--help | --version]\n"
+priv const USAGE: str = "Usage: blood-dav --memory [--port PORT] | --help | --version\n"
 
 @derive(Copy)
-priv enum Command { Help, Version, Invalid }
+priv enum Command { Help, Version, Serve { port: u16 }, Invalid }
 
 priv fn command(args: [str]) -> Command {
     if args.is_empty() { return .Help }
+    if args[0] == "--memory" {
+        if args.len() == 1 { return .Serve { port: 8080 } }
+        if args.len() != 3 || args[1] != "--port" { return .Invalid }
+        let port = std.num.parse_u64(args[2]) ?? 65536
+        if port > 65535 { return .Invalid }
+        return .Serve { port: port.to_u16() }
+    }
     if args.len() != 1 { return .Invalid }
     if args[0] == "--version" { return .Version }
     if args[0] == "--help" { return .Help }
     .Invalid
 }
 
-pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError } {
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Net } fails { std.sys.IoError } {
     let args = std.os.args()
     match command(args) {
+        .Serve { port } => dav.server.run(port)?,
         .Version => std.sys.Stdio.write_out(VERSION)?,
         .Help => std.sys.Stdio.write_out(USAGE)?,
         .Invalid => {
@@ -35,4 +43,11 @@ test "help and version are explicit commands" {
 test "reject ambiguous arguments" {
     assert command(["--help", "--version"]) is .Invalid
     assert command(["--other"]) is .Invalid
+}
+
+test "select an ephemeral or explicit port" {
+    assert command(["--memory"]) is .Serve { port } && port == 8080
+    assert command(["--memory", "--port", "0"]) is .Serve { port } && port == 0
+    assert command(["--memory", "--port", "65536"]) is .Invalid
+    assert command(["--memory", "--port", "abc"]) is .Invalid
 }
