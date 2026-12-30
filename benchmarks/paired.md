@@ -1,0 +1,24 @@
+# Compare blood-dav releases on one runner
+
+Use the [paired workflow](../.github/workflows/paired.yml) for a candidate PR into `integration`. Put `[perf]` in the PR title. Edits and new commits trigger the job. Branches under `bench/` also run it automatically, including when stacked on another benchmark branch. A manual run is available once the workflow reaches the default branch.
+
+Each Ubuntu 24.04 job builds [v0.5.0](https://github.com/blood-labs/blood-dav/commit/a1814c3052e0a24dae73284f373866b3a432be61), [v0.6.0](https://github.com/blood-labs/blood-dav/commit/d8f181db7f4ad34e1e6b1f465d7163e92e077556) and the PR merge commit with the same digest-checked Blood 0.0.26 and frozen package locks. Read each architecture separately. The artifacts retain the binaries’ identities, runner details, execution order, validation outcomes, raw timings and summaries for 14 days.
+
+## Local run
+
+Use an unprivileged account on Linux with pidfds or macOS. Build each revision separately [in release mode](../CONTRIBUTING.md#build-from-source). With Python 3.10 or newer, run this from the candidate checkout.
+
+```sh
+python3 -B benchmarks/paired.py --baseline ../v0.5.0/build/blood-dav \
+  --previous ../v0.6.0/build/blood-dav --candidate build/blood-dav \
+  --cycles 36 --output build/paired.json
+```
+
+Omit `--previous` for two builds. The tool checks release version strings and records SHA-256 hashes. Local paths alone cannot prove which source produced a binary. Use the exact linked commits for the reference builds. The candidate commit comes from `GITHUB_SHA` in CI.
+
+## Reading the measurements
+
+- Each build has a separate untimed conditional-write check. Then each cycle runs every build once. A seeded shuffle uses all six permutations before repeating, or both orders for two builds. Use complete blocks.
+- The disk run imports the [original fixture](ci.py) unchanged. It starts a fresh process and empty temporary root for every trial. The first validated Depth 0 PROPFIND ends readiness. Work includes ten untyped 4 KiB PUTs, a validated Depth 1 PROPFIND, then GET with a byte check, DELETE and GET 404 for each file. All 42 requests use separate anonymous loopback connections.
+- Full time includes setup, launch, work, shutdown, port rebind and cleanup. CPU is child user plus system time from wait4. Linux also samples RSS before and after work. macOS uses a process exit event from kqueue and omits Linux RSS. Request timers include the connection and response. Method percentiles pool individual requests by method and status. Compare the instrumented builds within this job. The [historical comparison](ci.md) uses its original driver without those timers.
+- Percentiles use nearest rank. With 36 trials the lifecycle p99 is the maximum. The paired deltas subtract each reference from the candidate within each cycle before taking percentiles. Negative values favor the candidate. Inspect tails and win counts alongside the median. Timings never fail a job. Incomplete samples, wrong bytes, failed validators or unclean exits invalidate the comparison and fail the command.
