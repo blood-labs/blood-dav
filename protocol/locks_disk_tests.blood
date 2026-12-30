@@ -30,10 +30,10 @@ test "a pending namespace change recovers only the unaffected locks" {
                 deep: true, shared: false, until: std.sys.Clock.now() + 60000000000 })
         }
         assert save(book, CURRENT)?
-        assert stage(book, "/first", "")?
+        assert stage(book, "/first")?
         assert finish(book, false)
         assert load(files, true, "anonymous", [])?.active.len() == 2
-        assert stage(book, "/first", "")?
+        assert stage(book, "/first")?
         assert dav.storage.remove(mut files, "/first").code == 204
         let recovered = load(files, true, "anonymous", [])?
         assert recovered.active.len() == 1 && recovered.active[0].path == "/second"

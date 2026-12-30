@@ -180,12 +180,12 @@ pub fn change(mut book: Book, mut files: dav.storage.Store, r: dav.Request, path
 
 // Before a namespace mutation, persist the surviving locks. On interruption
 // restart uses this snapshot even if the operation never reached storage.
-pub fn stage(book: Book, removed: str, replaced: str) -> bool
+pub fn stage(book: Book, path: str, other: Option<view str> = .None) -> bool
     needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
     if book.directory.is_empty() || book.active.is_empty() { return false }
     let next = book.clone()
-    if !removed.is_empty() { discard(mut next, removed) }
-    if !replaced.is_empty() { discard(mut next, replaced) }
+    discard(mut next, path)
+    if other is .Some(second) { discard(mut next, second) }
     if next.active.len() == book.active.len() { return false }
     if !save(next, PENDING)? { fail invalid_state() }
     true

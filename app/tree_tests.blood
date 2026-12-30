@@ -1,0 +1,30 @@
+namespace dav.app
+
+test "an uncertain tree change blocks serving and leaves evidence for recovery" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer { std.r#test.TempDir.close(move dir) ?? () }
+        let state = State {
+            files: dav.storage.open(dir.path())?, props: dav.properties.init(), read_only: false,
+            quota: .Some(dav.Quota { used: 3, limit: 8 }),
+        }
+        assert dav.storage.put(mut state.files, "/a", b"abc") == 201
+        dav.properties.created(mut state.props, "/a")
+        assert dav.properties.save(state.props, dir.path())
+        let planned = dav.Quota { used: 0, limit: 8 }
+        let .Some(journal) = stage_tree(mut state, dav.properties.init(), .Some(planned), "/a") else {
+            assert false
+            return
+        }
+        let outcome = dav.storage.TreeResult { code: 507, uncertain: true }
+        assert !settle_tree(mut state, move journal, outcome)
+        assert state.blocked && state.quota is .Some(q) && q.used == 3
+        let pending = dir.join(".blood-dav/properties.pending")?
+        assert std.sys.Fs.exists(pending)?
+        assert std.sys.Fs.exists(dir.join(".blood-dav/properties.before")?)?
+        // The tree was untouched. Only startup may verify and discard the journal.
+        let _ = dav.properties.load(dir.path())?
+        assert !std.sys.Fs.exists(pending)?
+        assert dav.storage.read(state.files, "/a")? == b"abc"
+    }
+}
