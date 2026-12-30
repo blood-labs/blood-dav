@@ -136,6 +136,8 @@ h2 {font-size:clamp(3.5rem,5.2vw,5rem);line-height:.95}
 .mode kbd {border-radius:3px;border:1px solid #39373c;padding:.035rem .27rem;font-size:.85rem;background:#1d1b20}
 .snippet {display:flex;align-items:flex-start;gap:.8rem;background:#060608;border:1px solid #2d2a31;border-radius:6px;padding:1rem;margin:1.2rem 0}
 .snippet code {flex:1;min-width:0;overflow-wrap:anywhere;user-select:all}
+#curl-mode .command {white-space:pre-wrap;min-width:0;max-height:18rem;overflow:auto}
+#curl-mode .command::before {content:none}
 .nowrap,.command span {white-space:nowrap}
 .command::before {content:"$";display:inline-block;margin-right:.7rem;color:var(--ruby);font-weight:600}
 .copy {display:inline-flex;align-items:center;justify-content:center;gap:.4rem;height:2.2rem;padding-inline:.63rem;line-height:1.4;color:#d2d0d6;border-radius:4px;font-weight:500;font-size:.875rem;border:1px solid #3e3941;background-color:#18161a;margin:-.32rem -.35rem -.32rem 0}
@@ -234,14 +236,18 @@ footer div a {font-size:.92rem;color:var(--secondary)}
   .setup-options {padding:0 1.1rem;gap:1.55rem}
   .setup-options button {font-size:.875rem;padding:.9rem 0}
   .snippet {padding:.9rem .9rem 1rem;flex-direction:column;align-items:stretch}
+  #curl-mode .snippet {flex-direction:column-reverse}
   .copy {align-self:flex-end;margin:.15rem 0 0;min-height:2.45rem}
   .mode {padding:1.35rem 1.1rem}
   .mode code {font-size:.89rem}
   footer {flex-wrap:wrap;justify-content:center;padding-block:2rem;row-gap:1rem}
   footer div {gap:1.25rem;flex-wrap:wrap;justify-content:center}
 }
+@media(max-width:32rem) {
+  .setup-options {display:grid;grid-template-columns:1fr 1fr;gap:0;padding:0}
+  .setup-options button {justify-content:center}
+}
 @media(max-width:27.5rem) {
-  .setup-options {justify-content:space-between;gap:.4rem;padding:0 .9rem}
   .setup-options .icon {display:none}
   .switch button {padding-inline:.6rem}
   .measure select {font-size:.875rem;padding-inline:.7rem 1.9rem}
@@ -254,7 +260,6 @@ footer div a {font-size:.92rem;color:var(--secondary)}
   .head-inner {gap:1rem}
   .actions {gap:.5rem}
   .actions .button {padding-inline:.65rem;font-size:.875rem}
-  .setup-options {padding:0 .7rem}
   .setup-options button {font-size:.8125rem}
   .measure select,.switch,.bars {font-size:.8125rem}
   .switch button {padding-inline:.46rem}
