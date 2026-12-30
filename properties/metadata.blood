@@ -164,6 +164,27 @@ pub fn put(mut files: dav.storage.Store, mut s: Store, path: str, r: dav.Request
     let new_file = !dav.storage.mapped(files, path, false)
     if !new_file && !update_type && !update_lang { return write_body(mut files, path, r, modified) }
 
+    // A plain disk create needs only the exact protected creation instant.
+    // Existing metadata, typed uploads and a full log keep snapshot semantics.
+    if new_file && !files.root.is_empty() && !update_type && !update_lang {
+        if s.records.contains(path) { return 507 }
+        let instant = std.time.format_rfc3339(std.sys.Clock.wall())
+        let frame = change_frame(CREATE_V1, path, instant)
+        let .Ok(change) = try start_change(mut s, files.root, frame) else {
+            blocked = true
+            return 507
+        }
+        if move change is .Some(tx) {
+            let code = write_body(mut files, path, r, modified)
+            if !resolve(move tx, code == 201) {
+                blocked = true
+                return 507
+            }
+            if code == 201 { stamp(mut s, path, instant) }
+            return code
+        }
+    }
+
     let next = if new_file { init() } else { s.clone() }
     if new_file { created(mut next, path) }
     if update_type { apply_header(mut next, path, "getcontenttype", media.to_owned()) }
