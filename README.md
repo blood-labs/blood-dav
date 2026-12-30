@@ -12,6 +12,10 @@
   <a href="CONTRIBUTING.md">Contributing</a>
 </p>
 
+<p align="center">
+  <a href="https://bloodpkg.org/pkg/blood-labs/blood-dav/"><img src="https://bloodpkg.org/badge/blood-labs/blood-dav.svg" alt="blood-dav on BloodPkg"></a>
+</p>
+
 > [!WARNING]
 > **Experimental developer preview.** Use disposable data on an isolated machine. With no arguments, blood-dav lets any local process read and write your current directory over anonymous HTTP. [TLS is experimental and unaudited.](SECURITY.md)
 >
