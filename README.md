@@ -1,6 +1,6 @@
 # blood-dav 🩸
 
-A WebDAV server for testing sync clients on macOS and Linux. Written in [Blood](https://github.com/anomalyco/blood), it ships as one native executable with no third-party runtime dependencies.
+A WebDAV server for testing sync clients on macOS and Linux. Written in [Blood](https://github.com/anomalyco/blood), it ships as one native executable.
 
 > [!WARNING]
 > **Developer preview.** Use disposable data on an isolated machine. With no arguments, blood-dav lets any local process read and write your current directory over anonymous HTTP. [TLS is experimental and unaudited.](SECURITY.md)
@@ -15,6 +15,7 @@ A WebDAV server for testing sync clients on macOS and Linux. Written in [Blood](
 - Give each account a [read-only or writable folder](docs/user-roots.md). Use [authenticated HTTPS](docs/authentication.md#choose-a-listener) for private network access.
 - Enable [HTML folder listings](docs/clients.md#browse-a-folder) and [CORS for trusted origins](docs/authentication.md#browser-access-with-cors).
 - In [source builds](CONTRIBUTING.md#build-from-source), test clients [without ETags](docs/clients.md#test-a-client-without-etags) or [log only the method and status](docs/request-logging.md#method-and-status-only).
+- **Coming later** — [persistent locks on disk](https://github.com/blood-labs/blood-dav/issues/133) and a [browser upload form](https://github.com/blood-labs/blood-dav/issues/134).
 
 [Compare seven WebDAV servers](docs/comparison.md)
 
@@ -28,6 +29,8 @@ The [Ubuntu benchmark](benchmarks/hosted/README.md) timed startup, 42 local HTTP
 | Arm64 | **16.86 ms** | 24.30 ms | 68.39 ms |
 
 ## Why blood-dav?
+
+Our sync tests depended on Apache and its WebDAV modules. We chose Blood to see how small and fast a WebDAV server could be without a garbage collector or a third-party runtime.
 
 With `--memory --port 0`, tests can run in parallel without sharing files or ports. Each server prints its URL on startup.
 
