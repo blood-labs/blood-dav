@@ -1,0 +1,111 @@
+name: Paired release benchmark
+
+'on':
+  workflow_dispatch:
+  pull_request:
+    types: [opened, synchronize, reopened, edited, ready_for_review]
+    branches: [integration, 'bench/**']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: paired-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  compare:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      contains(github.event.pull_request.title, '[perf]') ||
+      startsWith(github.head_ref, 'bench/')
+    name: Same-runner comparison on ${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: x86_64
+            sha256: 48d8559540831112ae35d5699db990eec5176566eee8e3ac29505fd34e62c1e6
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+            sha256: 5dfb7513c951b806aa32caf6c2bfedefd07e509571634624f5f27062ad219870
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: candidate
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: a1814c3052e0a24dae73284f373866b3a432be61
+          path: baseline
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: d8f181db7f4ad34e1e6b1f465d7163e92e077556
+          path: previous
+          persist-credentials: false
+      - name: Verify Blood 0.0.26
+        env:
+          ARCH: ${{ matrix.arch }}
+          SHA256: ${{ matrix.sha256 }}
+        run: |
+          cd "$RUNNER_TEMP"
+          archive="blood-0.0.26-linux-$ARCH.tar.gz"
+          curl --fail --silent --show-error --location --retry 3 \
+            "https://github.com/anomalyco/blood/releases/download/v0.0.26/$archive" -o "$archive"
+          printf '%s  %s\n' "$SHA256" "$archive" | sha256sum --check -
+          mkdir toolchain
+          tar -xzf "$archive" -C toolchain
+          echo "$RUNNER_TEMP/toolchain" >> "$GITHUB_PATH"
+      - name: Build all three revisions with the same frozen compiler
+        run: |
+          blood --version | grep '^blood 0\.0\.26 '
+          test "$(git -C candidate rev-parse HEAD)" = "$GITHUB_SHA"
+          for tree in baseline previous candidate; do
+            cmp baseline/benchmarks/ci.py "$tree/benchmarks/ci.py"
+            (
+              cd "$tree"
+              git rev-parse HEAD
+              blood pkg fetch
+              git diff --exit-code HEAD -- package.blood package.lock
+              BLOOD_OFFLINE=1 make BLOOD='blood --frozen' release
+              git diff --exit-code HEAD -- package.blood package.lock
+            )
+          done
+      - name: Check the comparison driver
+        run: python3 -B candidate/benchmarks/test_paired.py
+      - name: Run interleaved fixtures on this machine
+        run: |
+          mkdir reports
+          python3 -B candidate/benchmarks/runner.py "${{ matrix.runner }}" reports/runner.json >> "$GITHUB_STEP_SUMMARY"
+          run_comparison() {
+            local label="$1"
+            shift
+            python3 -B candidate/benchmarks/paired.py \
+              --baseline baseline/build/blood-dav --previous previous/build/blood-dav \
+              --candidate candidate/build/blood-dav --cycles 36 \
+              --output "reports/$label.json" "$@" >> "$GITHUB_STEP_SUMMARY"
+          }
+          status=0
+          run_comparison paired || status=1
+          run_comparison memory --storage memory || status=1
+          run_comparison typed-disk --typed || status=1
+          run_comparison typed-memory --storage memory --typed || status=1
+          exit "$status"
+      - name: Check a single file with zero and 1,000 neighbors
+        run: |
+          python3 -B candidate/benchmarks/large_roots.py \
+            --baseline baseline/build/blood-dav --previous previous/build/blood-dav \
+            --candidate candidate/build/blood-dav --cycles 36 \
+            --output reports/large-roots.json >> "$GITHUB_STEP_SUMMARY"
+      - name: Retain raw samples including failures
+        if: always() && hashFiles('reports/*.json') != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: paired-${{ matrix.arch }}
+          path: reports/*.json
+          if-no-files-found: error
+          retention-days: 14

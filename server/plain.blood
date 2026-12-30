@@ -1,0 +1,79 @@
+namespace dav.server
+
+// One fixed lifetime for a connection, including time between requests.
+priv fn remaining(opened: u64) -> u64 needs { std.sys.Clock } fails { std.sys.IoError } {
+    budget(opened, std.sys.Clock.now())?
+}
+
+priv fn budget(opened: u64, now: u64) -> u64 fails { std.sys.IoError } {
+    let elapsed = now - opened
+    if elapsed >= 30000000000 { fail std.sys.IoError { kind: .TimedOut, path: "" } }
+    30000000000 - elapsed
+}
+
+// A worker serves one plain socket at a time. Keep an empty queue between
+// waits so the kernel handle and event buffers are paid for only on demand.
+priv struct WaitQueue {
+    poller: Option<std.sys.Poller> = .None,
+    events: Vec<std.sys.PollEvent> = [],
+}
+
+priv fn close_queue(move queue: WaitQueue) needs { std.sys.Poll } {
+    if move queue.poller is .Some(p) { std.sys.Poll.close(mut p) ?? () }
+}
+
+priv fn wait_for(mut queue: WaitQueue, fd: std.os.Fd, flag: std.sys.InterestFlag, time: u64)
+    needs { std.sys.Poll } fails { std.sys.IoError } {
+    let poll = match std.Option.take(mut queue.poller) {
+        .Some(p) => move p,
+        .None => std.sys.Poll.open()?,
+    }
+    try {
+        std.sys.Poll.register_fd(mut poll, fd.borrow(), std.sys.Token { raw: 1 }, std.sys.Interest.of(flag))?
+        if std.sys.Poll.wait(mut poll, mut queue.events, .Some(time))? == 0 {
+            fail std.sys.IoError { kind: .TimedOut, path: "" }
+        }
+        std.sys.Poll.deregister_fd(mut poll, fd.borrow())?
+    } catch {
+        err => {
+            std.sys.Poll.close(mut poll) ?? ()
+            fail err
+        },
+    }
+    queue.poller = .Some(move poll)
+}
+
+priv fn receive_plain(mut queue: WaitQueue, fd: std.os.Fd, opened: u64, mut buf: std.bytes.Bytes, limit: u64) -> u64
+    needs { std.sys.Poll, std.sys.Net, std.sys.Clock } fails { std.sys.IoError } {
+    loop {
+        let budget = remaining(opened)?
+        match try std.sys.Net.recv_upto(fd, mut buf, limit) {
+            .Ok(count) => return count,
+            .Err(e) => {
+                if e.kind != .WouldBlock { fail e }
+                wait_for(mut queue, fd, .Readable, budget)?
+            },
+        }
+    }
+}
+
+// Send two slices without copying the body. A short write can end anywhere
+// in the header or the payload. Wait only when the socket cannot progress.
+priv fn send_plain(mut queue: WaitQueue, fd: std.os.Fd, opened: u64, head: [u8], body: [u8])
+    needs { std.sys.Poll, std.sys.Net, std.sys.Clock } fails { std.sys.IoError } {
+    let sent: u64 = 0
+    while sent < head.len + body.len {
+        let budget = remaining(opened)?
+        let first = std.num.min(sent, head.len)
+        match try std.sys.Net.send_vectored2(fd, head[first..], body[sent-first..]) {
+            .Ok(n) => {
+                if n == 0 { fail std.sys.IoError { kind: .BrokenPipe, path: "" } }
+                sent += n
+            },
+            .Err(e) => {
+                if e.kind != .WouldBlock { fail e }
+                wait_for(mut queue, fd, .Writable, budget)?
+            },
+        }
+    }
+}

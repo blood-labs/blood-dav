@@ -11,6 +11,8 @@ priv struct Property {
 
 pub struct Store {
     priv records: Map<str, Vec<Property>>,
+    priv history_bytes: u64 = 0,
+    priv checked_dir: Option<std.sys.Stat> = .None,
 }
 
 pub fn init() -> Store {
@@ -182,6 +184,16 @@ priv fn describe(entry: dav.Entry, dead: [Property], query: Selection, prefix: s
     } else { property_group(found, "200 OK") }
     let miss = property_group(missing, "404 Not Found")
     "<D:response>${href(entry, prefix)}${ok}${miss}</D:response>"
+}
+
+// Child validators require opening and hashing files. Do that only when
+// their values or names are part of this selection.
+pub fn needs_tags(query: Selection) -> bool {
+    if query.all || query.names { return true }
+    for name in query.requested {
+        if name.ns == "DAV:" && name.local == "getetag" { return true }
+    }
+    false
 }
 
 pub fn needs_listing(query: Selection) -> bool {

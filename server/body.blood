@@ -7,7 +7,7 @@ priv fn write_chunk(sink: std.os.Fd, bytes: [u8]) needs { std.sys.Fs } fails { d
 }
 
 priv fn collect(mut conn: Connection, mut buf: std.bytes.Bytes, mut body: std.bytes.Bytes, size: u64, sink: Option<std.os.Fd>, stop: std.tasks.CancelToken)
-    needs { std.sys.Poll, std.sys.Net, std.sys.Fs, std.tasks.Tasks } fails { std.sys.IoError, dav.protocol.Rejected } {
+    needs { std.sys.Poll, std.sys.Net, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { std.sys.IoError, dav.protocol.Rejected } {
     let buffered = std.num.min(size, buf.len())
     if sink is .Some(file) {
         write_chunk(file, buf.view_range(0, buffered))?
@@ -29,7 +29,7 @@ priv fn collect(mut conn: Connection, mut buf: std.bytes.Bytes, mut body: std.by
 }
 
 priv fn chunks(mut conn: Connection, mut buf: std.bytes.Bytes, mut body: std.bytes.Bytes, sink: Option<std.os.Fd>, budget: u64, stop: std.tasks.CancelToken)
-    needs { std.sys.Poll, std.sys.Net, std.sys.Fs, std.tasks.Tasks } fails { std.sys.IoError, dav.protocol.Rejected } {
+    needs { std.sys.Poll, std.sys.Net, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { std.sys.IoError, dav.protocol.Rejected } {
     let available = budget
     loop {
         let line = until(mut conn, mut buf, "\r\n", dav.protocol.MAX_LINE, 400, stop)?
@@ -72,7 +72,7 @@ priv fn copy_prefix(source: std.os.Fd, target: std.os.Fd, size: u64, stop: std.t
 
 priv fn body_of(mut conn: Connection, mut buf: std.bytes.Bytes, head: dav.protocol.Head, stop: std.tasks.CancelToken,
     prefix: Option<std.os.Fd>, offset: u64, stage: Option<str>)
-    -> Vec<u8> needs { std.sys.Poll, std.sys.Net, std.sys.Fs, std.tasks.Tasks } fails { std.sys.IoError, dav.protocol.Rejected } {
+    -> Vec<u8> needs { std.sys.Poll, std.sys.Net, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { std.sys.IoError, dav.protocol.Rejected } {
     let limit = if stage.is_none() { dav.protocol.MAX_BODY } else { dav.protocol.MAX_DISK }
     if offset > limit || head.length > limit - offset { fail dav.protocol.Rejected { status: 413 } }
     let sink: Option<std.os.Fd> = if stage is .Some(path) {

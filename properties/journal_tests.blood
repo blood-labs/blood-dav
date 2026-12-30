@@ -1,0 +1,146 @@
+namespace dav.properties
+
+priv fn dated_root(root: str) -> Store needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    let s = init()
+    std.sys.Fs.write_atomic(std.path.join(root, "a"), "content")?
+    created(mut s, "/a")
+    if !save(s, root) { fail invalid_addition(root) }
+    s
+}
+
+test "old snapshot plus a pending deletion must match its original file" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer { std.r#test.TempDir.close(move dir) ?? () }
+        let root = dir.path()
+        let s = dated_root(root)?
+        let .Some(tx) = begin_delete(mut s, root, "/a")? else { fail invalid_addition(root) }
+        leave_pending(move tx)
+        let recovered = load(root)?
+        assert plain(recovered, "/a") && recovered.history_bytes == 0
+        assert plain(load(root)?, "/a")
+        let .Some(second) = begin_delete(mut s, root, "/a")? else { fail invalid_addition(root) }
+        leave_pending(move second)
+        std.sys.Fs.remove(dir.join("a")?)?
+        assert (try load(root)).is_err()
+        std.sys.Fs.write_atomic(dir.join("a"), "replacement")?
+        assert (try load(root)).is_err()
+    }
+}
+
+test "rollback truncates the record and a committed deletion replays once" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer { std.r#test.TempDir.close(move dir) ?? () }
+        let root = dir.path()
+        let s = dated_root(root)?
+        let file = dir.join(".blood-dav/properties.v1")?
+        let snapshot = std.sys.Fs.read_regular_bounded_nofollow(file, MAX_STORE)?
+        let .Some(tx) = begin_delete(mut s, root, "/a")? else { fail invalid_addition(root) }
+        assert resolve(mut s, move tx, false)
+        assert snapshot.view_of().eq(std.sys.Fs.read_regular_bounded_nofollow(file, MAX_STORE)?)
+        let target = dir.join("a")?
+        let .Some(second) = begin_delete(mut s, root, "/a")? else { fail invalid_addition(root) }
+        if (try std.sys.Fs.remove(target)).is_err() {
+            leave_pending(move second)
+            fail invalid_addition(root)
+        }
+        assert resolve(mut s, move second, true)
+        assert load(root)?.records.len() == 0
+        assert load(root)?.records.len() == 0
+        let data = std.sys.Fs.read_regular_bounded_nofollow(file, MAX_STORE)?
+        for n in snapshot.len()+1..data.len() {
+            assert decode_store(data.view_of()[..n]).is_none()
+        }
+    }
+}
+
+test "compaction bounds repeated deletes and preserves the live snapshot" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer { std.r#test.TempDir.close(move dir) ?? () }
+        let root = dir.path()
+        let s = dated_root(root)?
+        for i in 0u64..240 {
+            let .Some(tx) = begin_delete(mut s, root, "/a")? else { fail invalid_addition(root) }
+            assert resolve(mut s, move tx, true)
+            let _ = s.records.remove("/a")
+            let next = init()
+            created(mut next, "/a")
+            assert prepare_addition(mut s, root, next)
+            assert finish_addition(mut s, root, move next, true)
+            if i % 40 == 0 { assert plain(load(root)?, "/a") }
+        }
+        assert std.sys.Fs.stat(dir.join(".blood-dav/properties.v1")?)?.len < 2 * MIN_WINDOW
+        assert plain(load(root)?, "/a")
+    }
+}
+
+test "pending create requires absence and a complete checksum" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer { std.r#test.TempDir.close(move dir) ?? () }
+        let root = dir.path()
+        let s = init()
+        let frame = change_frame(CREATE_V1, "/new", "2026-03-04T01:02:03Z")
+        let .Some(tx) = start_change(mut s, root, frame)? else { fail invalid_addition(root) }
+        leave_pending(move tx)
+        assert load(root)?.records.len() == 0
+        let .Some(second) = start_change(mut s, root, frame)? else { fail invalid_addition(root) }
+        leave_pending(move second)
+        std.sys.Fs.write_atomic(dir.join("new"), "uploaded")?
+        assert (try load(root)).is_err()
+        let data = std.bytes.Bytes.new()
+        data.push_str(MAGIC)
+        data.push_bytes(frame.view_of()[..frame.len() - 2])
+        data.push_str("!Y")
+        assert decode_store(data).is_none()
+    }
+}
+
+test "a checkpoint preserves the exact creation instant and fits its record" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer { std.r#test.TempDir.close(move dir) ?? () }
+        let root = dir.path()
+        let s = init()
+        let instant = "2026-03-04T01:02:03.123Z"
+        let frame = change_frame(CREATE_V1, "/new", instant)
+        let .Some(tx) = start_change(mut s, root, frame)? else { fail invalid_addition(root) }
+        assert resolve(mut s, move tx, true)
+        stamp(mut s, "/new", instant)
+        let .Some(before) = encode_store(s) else { fail invalid_addition(root) }
+        assert before.len() <= MAGIC.len() + frame.len()
+        let loaded = load(root)?
+        assert loaded.history_bytes == frame.len()
+        compact(mut loaded, root)?
+        let .Some(after) = encode_store(load(root)?) else { fail invalid_addition(root) }
+        assert before.view_of().eq(after)
+    }
+}
+
+test "checkpoint accounting counts committed frames only and notices marker files" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer { std.r#test.TempDir.close(move dir) ?? () }
+        let root = dir.path()
+        let s = dated_root(root)?
+        let .Some(tx) = begin_delete(mut s, root, "/a")? else { fail invalid_addition(root) }
+        assert resolve(mut s, move tx, false)
+        assert s.history_bytes == 0
+        s.history_bytes = MIN_WINDOW
+        assert patch_saved(mut s, item("/a"), SET, root).properties_saved
+        assert s.history_bytes == 0
+        let frame = change_frame(CREATE_V1, "/other", "2026-03-04T01:02:03Z")
+        let .Some(next) = start_change(mut s, root, frame)? else { fail invalid_addition(root) }
+        assert resolve(mut s, move next, false)
+        std.sys.Fs.write_atomic(dir.join(".blood-dav/properties.pending"), "incomplete")?
+        match try start_change(mut s, root, frame) {
+            .Err(_) => (),
+            .Ok(value) => {
+                if move value is .Some(extra) { leave_pending(move extra) }
+                assert false
+            },
+        }
+    }
+}

@@ -6,7 +6,7 @@ priv fn create_resource(mut state: State, request: dav.Request, path: str, exist
     if request.method == "MKCOL" && !request.buffered().is_empty() { return status(415) }
     let pending = dav.properties.init()
     dav.properties.created(mut pending, path)
-    if !dav.properties.prepare_addition(state.props, state.files.root, pending) { return status(507) }
+    if !dav.properties.prepare_addition(mut state.props, state.files.root, pending) { return status(507) }
     let reply = if request.method == "MKCOL" {
         status(dav.storage.mkdir(mut state.files, path))
     } else {
@@ -33,9 +33,9 @@ priv fn put_file(mut state: State, request: dav.Request, path: str, existing: Op
         }
         if !replace_bytes(mut planned, old, size) { return quota_exceeded() }
     }
-    let result = dav.properties.put(mut state.files, mut state.props, path, request, mut state.blocked, modified)
+    let result = dav.properties.put(mut state.files, mut state.props, path, request, mut state.blocked, modified, existing)
     if result < 300 { state.quota = planned }
-    if result < 300 && dav.storage.stat(state.files, path) is .Some(new_file) {
+    if result < 300 && dav.storage.published(state.files, path, request.body) is .Some(new_file) {
         let headers = validators(new_file, state.tags)
         if modified is .Some(t) && new_file.modified == t { headers.push("X-OC-Mtime: accepted\r\n") }
         return dav.Response { status: result, headers }

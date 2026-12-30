@@ -1,0 +1,9 @@
+namespace dav.server
+
+test "a worker formats the current HTTP second even after a clock step" {
+    let io = WorkerIO {}
+    for second in [0u64, 1, 1, 3600, 60, 0] {
+        set_date(mut io, second)
+        assert io.date == dav.dates.format(second)
+    }
+}

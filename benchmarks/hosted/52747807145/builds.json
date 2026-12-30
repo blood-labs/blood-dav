@@ -1,0 +1,62 @@
+{
+  "x86_64": {
+    "v0.5.0": {
+      "version": "blood-dav 0.5.0",
+      "bytes": 2236248,
+      "sha256": "fd914dd43ae2c6c7bcc1d7e3be4cbf06de0ccea046666236d57d3fb6789b2f93",
+      "commit": "a1814c3052e0a24dae73284f373866b3a432be61"
+    },
+    "v0.6.0": {
+      "version": "blood-dav 0.6.0",
+      "bytes": 2295000,
+      "sha256": "16e0386328a3404118898f8643f98a55a7a5d1393f54052ed9ec05629f8a6192",
+      "commit": "d8f181db7f4ad34e1e6b1f465d7163e92e077556"
+    },
+    "candidate": {
+      "version": "blood-dav 0.7.0",
+      "bytes": 2328288,
+      "sha256": "41362079b597bf446c1646345ead14e9a790bb99b5a8cc211d98480611457b8c",
+      "commit": "ab057495e97ae40974d0507f6d5955bbabb6d7d3"
+    }
+  },
+  "arm64": {
+    "v0.5.0": {
+      "version": "blood-dav 0.5.0",
+      "bytes": 1902928,
+      "sha256": "28533f6b965983817e2b5c3acc5ca44d6727de7f84230c8792434b91a2c69f6d",
+      "commit": "a1814c3052e0a24dae73284f373866b3a432be61"
+    },
+    "v0.6.0": {
+      "version": "blood-dav 0.6.0",
+      "bytes": 1971472,
+      "sha256": "608dd4d496b4181c6b61739c6d8e23398c6f3bf05b5e3b785e4651d72f0936a4",
+      "commit": "d8f181db7f4ad34e1e6b1f465d7163e92e077556"
+    },
+    "candidate": {
+      "version": "blood-dav 0.7.0",
+      "bytes": 1997848,
+      "sha256": "17ff38e18f58dcbbe09db9af24fd4dc0b513b0fd716549ff8ac239fa057fd202",
+      "commit": "ab057495e97ae40974d0507f6d5955bbabb6d7d3"
+    }
+  },
+  "M1": {
+    "v0.5.0": {
+      "version": "blood-dav 0.5.0",
+      "bytes": 2029238,
+      "sha256": "88cf4d279526b31fa3a884a87da96fb6f01c742cdba383a465488634d6a5b54b",
+      "commit": "a1814c3052e0a24dae73284f373866b3a432be61"
+    },
+    "v0.6.0": {
+      "version": "blood-dav 0.6.0",
+      "bytes": 2095974,
+      "sha256": "97342b333fb2753187f48b7602218b0fda5b3f431ba72aafd30e481ad716946e",
+      "commit": "d8f181db7f4ad34e1e6b1f465d7163e92e077556"
+    },
+    "candidate": {
+      "version": "blood-dav 0.7.0",
+      "bytes": 2129270,
+      "sha256": "2bc1ad5fdf54d4d93efa950949657c3ee53c7480ef113593294edce4933d1ccf",
+      "commit": null
+    }
+  }
+}

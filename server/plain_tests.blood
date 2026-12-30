@@ -1,0 +1,7 @@
+namespace dav.server
+
+test "plain HTTP shares one deadline across a persistent connection" {
+    assert budget(11, 11)? == 30000000000
+    assert budget(11, 30000000010)? == 1
+    assert (try budget(11, 30000000011)) is .Err(std.sys.IoError { kind: .TimedOut, .. })
+}

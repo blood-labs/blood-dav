@@ -31,3 +31,10 @@ test "chunk framing stays allocation and copy free" {
     assert measured_chunk("10000;source=client;name=upload")? == 65536
     assert measured_chunk("0")? == 0
 }
+
+test "borrowed header lines preserve combined fields and close semantics" {
+    let h = parse_head("HEAD /report HTTP/1.1\r\nHost: localhost\r\nConnection: keep-alive\r\nConnection:  Close \r\nAccept: a\r\nAccept: b")?
+    assert h.close && h.request.method == "HEAD" && h.request.target == "/report"
+    assert h.request.headers.get("accept")? == "a, b"
+    assert !parse_head("GET / HTTP/1.1\r\nHost: local\r\nConnection: keep-alive")?.close
+}

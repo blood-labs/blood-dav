@@ -155,21 +155,42 @@ pub fn valid_put_headers(r: dav.Request) -> bool {
     true
 }
 
-pub fn put(mut files: dav.storage.Store, mut s: Store, path: str, r: dav.Request, mut blocked: bool, modified: Option<u64>) -> u16
+pub fn put(mut files: dav.storage.Store, mut s: Store, path: str, r: dav.Request, mut blocked: bool, modified: Option<u64>, existing: Option<dav.Entry>) -> u16
     needs { std.sys.Fs, std.sys.Clock } {
     let media = r.headers.get_view("content-type") ?? ""
     let lang = r.headers.get_view("content-language") ?? ""
     let update_type = !media.is_empty() && media != (header(s, path, "getcontenttype") ?? DEFAULT_TYPE)
     let update_lang = !lang.is_empty() && lang != (header(s, path, "getcontentlanguage") ?? "")
-    let new_file = !dav.storage.mapped(files, path, false)
+    let new_file = existing.is_none()
     if !new_file && !update_type && !update_lang { return write_body(mut files, path, r, modified) }
+
+    // A plain disk create needs only the exact protected creation instant.
+    // Existing metadata, typed uploads and a full log keep snapshot semantics.
+    if new_file && !files.root.is_empty() && !update_type && !update_lang {
+        if s.records.contains(path) { return 507 }
+        let instant = std.time.format_rfc3339(std.sys.Clock.wall())
+        let frame = change_frame(CREATE_V1, path, instant)
+        let .Ok(change) = try start_change(mut s, files.root, frame) else {
+            blocked = true
+            return 507
+        }
+        if move change is .Some(tx) {
+            let code = write_body(mut files, path, r, modified)
+            if !resolve(mut s, move tx, code == 201) {
+                blocked = true
+                return 507
+            }
+            if code == 201 { stamp(mut s, path, instant) }
+            return code
+        }
+    }
 
     let next = if new_file { init() } else { s.clone() }
     if new_file { created(mut next, path) }
     if update_type { apply_header(mut next, path, "getcontenttype", media.to_owned()) }
     if update_lang { apply_header(mut next, path, "getcontentlanguage", lang.to_owned()) }
     if new_file {
-        if !prepare_addition(s, files.root, next) { return 507 }
+        if !prepare_addition(mut s, files.root, next) { return 507 }
         let code = write_body(mut files, path, r, modified)
         if !finish_addition(mut s, files.root, move next, code == 201) {
             blocked = true
@@ -177,12 +198,15 @@ pub fn put(mut files: dav.storage.Store, mut s: Store, path: str, r: dav.Request
         }
         return code
     }
-    if !prepare(s, next, files.root) { return 507 }
+    if !prepare(s, mut next, files.root) { return 507 }
     let code = write_body(mut files, path, r, modified)
     if !finish(files.root, code < 300) {
         blocked = true
         return 507
     }
-    if code < 300 { s = next }
+    if code < 300 {
+        next.history_bytes = 0
+        s = next
+    }
     code
 }

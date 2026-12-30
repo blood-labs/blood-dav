@@ -45,6 +45,8 @@ pub struct Response {
     pub properties_saved: bool = false,
     pub headers: str = "",
     pub body: ResponseBody = .Empty,
+    // A successful HEAD reports its GET representation size without a body.
+    pub head_length: Option<u64> = .None,
     // Internal snapshot from the first PATCH pass. Never sent on the wire.
     pub patch_base: Option<PatchBase> = .None,
 }
@@ -75,6 +77,7 @@ pub struct Entry {
     pub dir: bool,
     pub size: u64 = 0,
     pub etag: str = "",
+    pub content: Option<Vec<u8>> = .None,
     pub modified: u64 = 0,
     pub lock_xml: str = "",
     pub sync_token: str = "",

@@ -15,7 +15,7 @@
 > [!WARNING]
 > **Experimental developer preview.** Use disposable data on an isolated machine. With no arguments, blood-dav lets any local process read and write your current directory over anonymous HTTP. [TLS is experimental and unaudited.](SECURITY.md)
 >
-> **Upgrading from v0.5.0 or earlier?** Start with a fresh folder or [back up the entire disk root](docs/property-recovery.md#upgrading-a-prerelease-disk-root), including `.blood-dav`. Older releases can’t read snapshots containing creation dates.
+> **Upgrading a disk root?** Start fresh or [back up the whole folder](docs/property-recovery.md#upgrading-a-prerelease-disk-root), including `.blood-dav`. v0.5.0 can’t read creation dates. v0.6.0 can’t read the [incremental records](docs/property-recovery.md#incremental-file-changes-in-v070) written by v0.7.0.
 
 **Contents** · [Features](#features) · [Benchmark](#benchmark) · [Why blood-dav?](#why-blood-dav) · [Try it](#try-it)
 
@@ -34,16 +34,16 @@
 
 ## Benchmark
 
-How long does a full test take? Each run starts a server, makes 42 local HTTP requests against disk storage, then shuts down and cleans up.
+In this [GitHub Actions benchmark](https://github.com/blood-labs/blood-dav/actions/runs/52751184289), blood-dav used **30% less server CPU time than Apache** and took **76–79% less time than rclone**.
 
-| Ubuntu runner | blood-dav v0.6.0 | Apache | rclone |
+| Ubuntu runner | blood-dav v0.7.0 | Apache | rclone |
 | --- | ---: | ---: | ---: |
-| x86-64 | **21.85 ms** | 24.42 ms | 78.64 ms |
-| Arm64 | 28.18 ms | **26.95 ms** | 78.06 ms |
+| x86-64 | **17.05 ms** | 25.07 ms | 80.19 ms |
+| Arm64 | **16.31 ms** | 23.76 ms | 67.82 ms |
 
-These are median times from 36 runs per server on each architecture with native Ubuntu builds. In this workload, blood-dav used **19–25% less peak memory than Apache** and took **64–72% less time than rclone**. Apache used less server CPU time on both runners.
+Median of 36 runs per server on each architecture using native Ubuntu builds. Each run included startup, 42 local HTTP requests against disk storage, shutdown and cleanup.
 
-[Full results and methodology](benchmarks/hosted/README.md) · [Interactive charts](https://blood-labs.github.io/blood-dav/#benchmarks)
+[Full results and methodology](benchmarks/hosted/README.md) · [Compare with v0.5.0 and v0.6.0](benchmarks/hosted/52747807145/README.md) · [Interactive charts](https://blood-labs.github.io/blood-dav/#benchmarks)
 
 ## Why blood-dav?
 
@@ -66,7 +66,7 @@ Test what happens when [two editors](docs/clients.md#two-editors) save different
 
 ## Try it
 
-[Download v0.6.0](https://github.com/blood-labs/blood-dav/releases/tag/v0.6.0) for macOS 15+ on Apple Silicon or Linux on x86-64 or Arm64. Verify the archive against `SHA256SUMS`, extract it and run this from the extracted folder.
+[Download v0.7.0](https://github.com/blood-labs/blood-dav/releases/tag/v0.7.0) for macOS 15+ on Apple Silicon or Linux on x86-64 or Arm64. Verify the archive against `SHA256SUMS`, extract it and run this from the extracted folder.
 
 ```sh
 ./blood-dav --memory --browse --upload --port 0

@@ -22,13 +22,65 @@ priv fn encode_store(s: Store) -> Option<std.bytes.Bytes> {
     .Some(data)
 }
 
+// Common server-generated scalar elements have one exact envelope. Validate
+// the field as strictly as the general parser. Anything with markup, escaping
+// or additional attributes goes through the complete XML path below.
+priv fn scalar(value: str, start: str, end: str) -> Option<str> {
+    if value.len() <= start.len() + end.len() || !value.starts_with(start) || !value.ends_with(end) {
+        return .None
+    }
+    let text = value[start.len()..value.len() - end.len()]
+    if text.contains("&") || text.contains("<") || text.contains(">") { return .None }
+    .Some(text.clone())
+}
+
+priv fn valid_date(text: str) -> bool {
+    let .Ok(t) = try std.time.parse_rfc3339(text) else { return false }
+    text == std.time.format_rfc3339(t)
+}
+
+priv fn stored_property(value: [u8]) -> Option<Property> {
+    let .Ok(xml) = try std.text.from_utf8_slice(value) else { return .None }
+    if scalar(xml, "<D:creationdate xmlns:D=\"DAV:\">", "</D:creationdate>") is .Some(date) {
+        if !valid_date(date) { return .None }
+        return .Some(Property { name: dav_name("creationdate"), xml: move xml })
+    }
+    if scalar(xml, "<D:getcontenttype xmlns:D=\"DAV:\">", "</D:getcontenttype>") is .Some(media) {
+        if !valid_header("getcontenttype", media) { return .None }
+        let header = move media
+        return .Some(Property { name: dav_name("getcontenttype"), xml: move xml, header })
+    }
+    let .Some(nodes) = parse(value) else { return .None }
+    let name = nodes[0].name.clone()
+    if named(nodes[0], "creationdate") {
+        if !nodes[0].children.is_empty() || !valid_date(nodes[0].text) { return .None }
+    } else if !mutable_property(name) { return .None }
+    let header = ""
+    if representation(name) {
+        if !nodes[0].children.is_empty() || !valid_header(name.local, nodes[0].text) { return .None }
+        header = nodes[0].text.clone()
+    }
+    .Some(Property { name, xml: standalone(nodes[0], value), header })
+}
+
 priv fn decode_store(data: [u8]) -> Option<Store> {
+    let pending: Option<Interrupted> = .None
+    let result = decode_records(data, mut pending)
+    if pending.is_some() { return .None }
+    result
+}
+
+priv fn decode_records(data: [u8], mut pending: Option<Interrupted>) -> Option<Store> {
     let r = std.bytes.Reader.new(data)
     let .Some(magic) = r.take(MAGIC.len()) else { return .None }
     if !magic.eq(MAGIC) { return .None }
     let s = init()
     while r.remaining() != 0 {
         let .Some(n) = r.u64_le() else { return .None }
+        if n == 0 {
+            if !replay(mut s, mut r, mut pending) { return .None }
+            continue
+        }
         let .Some(path_bytes) = r.take(n) else { return .None }
         let path = std.text.from_utf8_slice(path_bytes) ?? ""
         if !path.starts_with("/") { return .None }
@@ -36,21 +88,10 @@ priv fn decode_store(data: [u8]) -> Option<Store> {
         if decoded != path { return .None }
         let .Some(m) = r.u64_le() else { return .None }
         let .Some(value) = r.take(m) else { return .None }
-        let .Some(nodes) = parse(value) else { return .None }
-        let name = nodes[0].name.clone()
-        if named(nodes[0], "creationdate") {
-            if !nodes[0].children.is_empty() { return .None }
-            let .Ok(t) = try std.time.parse_rfc3339(nodes[0].text) else { return .None }
-            if nodes[0].text != std.time.format_rfc3339(t) { return .None }
-        } else if !mutable_property(name) { return .None }
-        let header = ""
-        if representation(name) {
-            if !nodes[0].children.is_empty() || !valid_header(name.local, nodes[0].text) { return .None }
-            header = nodes[0].text.clone()
-        }
+        let .Some(property) = stored_property(value) else { return .None }
         let items = s.records.remove(path) ?? []
-        for item in items { if equal(item.name, name) { return .None } }
-        items.push(Property { name, xml: standalone(nodes[0], value), header })
+        for item in items { if equal(item.name, property.name) { return .None } }
+        items.push(move property)
         s.records.insert(path, items)
     }
     .Some(s)
@@ -63,7 +104,7 @@ pub fn load(root: str) -> Store needs { std.sys.Fs } fails { std.sys.IoError } {
     if !(std.sys.Fs.stat(dir)?.kind is .Dir) { fail std.sys.IoError { kind: .Invalid, path: dir } }
     recover_addition(root, dir)?
     recover(root, dir)?
-    read_current(dir)?
+    restore(root, dir)?
 }
 
 priv fn ensure_directory(dir: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {

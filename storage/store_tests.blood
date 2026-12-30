@@ -293,3 +293,47 @@ test "a small range borrows the memory file until the response takes its slice" 
         assert memory_bytes(s, "/absent").is_none()
     }
 }
+
+test "small downloads and buffered publishes use the same bytes as disk validators" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer { std.r#test.TempDir.close(move dir) ?? () }
+        let files = open(dir.path())?
+        for size in [0u64, 4096, 16384, 16385] {
+            let data = Vec.filled<u8>(size, 97)
+            let code = put(mut files, "/bytes", data)
+            assert code == 201 || code == 204
+            let .Some(saved) = published(files, "/bytes", .Buffered { bytes: data.clone() }) else { fail std.sys.IoError { kind: .Invalid, path: "/bytes" } }
+            let .Some(item) = stat(files, "/bytes", .Download) else { fail std.sys.IoError { kind: .Invalid, path: "/bytes" } }
+            assert saved.etag == item.etag && !saved.etag.is_empty()
+            assert stat(files, "/bytes") is .Some(read) && read.etag == saved.etag
+            assert stat(files, "/bytes", .Metadata) is .Some(bare) && bare.etag.is_empty()
+            if size <= 16384 {
+                assert item.content is .Some(bytes) && bytes.view_of().eq(data)
+            } else { assert item.content.is_none() }
+        }
+    }
+}
+
+test "request lookup keeps exact sibling identity through removal and recreation" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("dav-name-lookup-")?
+        defer { temp.close() ?? () }
+        let s = open(temp.path())?
+        assert mkdir(mut s, "/Folder") == 201
+        assert put(mut s, "/Folder/one", "first") == 201
+        assert put(mut s, "/Folder/two", "next") == 201
+        assert resolve(mut s, "/Folder/one", .Metadata) is .Some((a, first)) && a == "/Folder/one" && first.is_some()
+        assert remove(mut s, "/Folder/one").code == 204
+        assert resolve(mut s, "/Folder/one", .Validators) is .Some((_, gone)) && gone.is_none()
+        assert resolve(mut s, "/Folder/two", .Download) is .Some((_, second)) &&
+            second is .Some(item) && item.content is .Some(bytes) && bytes.view_of().eq("next")
+        assert resolve(mut s, "/Folder/two/missing", .Metadata) is .Some((_, child)) && child.is_none()
+        assert put(mut s, "/Folder/ONE", "new") == 201
+        if s.stored_names && std.sys.Fs.exists(temp.join("folder/one")?)? {
+            assert resolve(mut s, "/folder/one", .Download) is .Some((key, fresh)) && key == "/Folder/ONE" &&
+                fresh is .Some(new_item) && new_item.path == key && new_item.size == 3
+        }
+        assert resolve(mut s, "/.blood-dav", .Metadata).is_none()
+    }
+}
