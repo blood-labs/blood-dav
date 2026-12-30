@@ -11,8 +11,8 @@ priv fn item(path: str) -> dav.Entry {
 
 priv fn text(response: dav.Response) -> str {
     assert response.status == 207
-    assert parse(response.body).is_some()
-    std.text.from_utf8_slice(response.body) ?? ""
+    assert parse(response.buffered()).is_some()
+    std.text.from_utf8_slice(response.buffered()) ?? ""
 }
 
 priv const SET: str = "<p:propertyupdate xmlns:p='DAV:' xmlns:k='urn:doc'><p:set><p:prop><k:title xml:lang='en'>A &amp; B <k:b>C</k:b></k:title></p:prop></p:set></p:propertyupdate>"

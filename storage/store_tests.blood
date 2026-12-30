@@ -137,12 +137,12 @@ test "private upload stages are independent and published by rename" {
         let b = stage(s.root)?
         assert a != b
         assert list(s, "/")?.is_empty()
-        assert stream_path(s, "/.blood-dav") == ""
+        assert stream_path(s, "/.blood-dav").is_none()
         let fd = std.sys.Fs.open(a, .WriteOnlyNoFollow)?
         defer { std.sys.Fs.close_quiet(move fd) }
         std.sys.Fs.write_all(fd, "first")?
         assert commit(mut s, "/file", a) == 201
-        let published = stream_path(s, "/file")
+        let published = stream_path(s, "/file") ?? ""
         assert !published.is_empty()
         assert std.sys.Fs.read(published)? == std.bytes.of_str("first")
         assert !(std.sys.Fs.exists(a)?)
@@ -182,7 +182,7 @@ test "streamed files exceed the buffered cap and refresh their digest after same
         let before = stat(s, "/large")
         assert before is .Some(a) && a.size == size && !a.etag.is_empty()
         assert stat(s, "/large") is .Some(b) && before is .Some(a) && b.etag == a.etag
-        let fd = std.sys.Fs.open(stream_path(s, "/large"), .ReadNonBlockNoFollow)?
+        let fd = std.sys.Fs.open(stream_path(s, "/large") ?? "", .ReadNonBlockNoFollow)?
         defer { std.sys.Fs.close_quiet(move fd) }
         std.sys.Fs.write_at(writer, size-1, "B")?
         let after = stat(s, "/large")

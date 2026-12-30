@@ -11,17 +11,16 @@ priv fn prepare(mut state: dav.app.State, req: dav.Request)
     if reply.status >= 404 && reply.status < 500 && dav.properties.malformed_request_xml(req) {
         return (dav.Response { status: 400 }, .None)
     }
-    if reply.stream_path.is_empty() || req.method == "HEAD" {
-        return (reply, .None)
-    }
-    let .Ok(file) = try std.sys.Fs.open(reply.stream_path, .ReadNonBlockNoFollow) else {
+    let .File { path, offset, length } = reply.body else { return (reply, .None) }
+    if req.method == "HEAD" { return (reply, .None) }
+    let .Ok(file) = try std.sys.Fs.open(path, .ReadNonBlockNoFollow) else {
         return (dav.Response { status: 500 }, .None)
     }
     let .Ok(info) = try std.sys.Fs.stat_fd(file) else {
         std.sys.Fs.close_quiet(move file)
         return (dav.Response { status: 500 }, .None)
     }
-    if !(info.kind is .File) || reply.stream_offset > info.len || reply.stream_length > info.len - reply.stream_offset {
+    if !(info.kind is .File) || offset > info.len || length > info.len - offset {
         std.sys.Fs.close_quiet(move file)
         return (dav.Response { status: 500 }, .None)
     }
@@ -52,19 +51,19 @@ priv fn exchange(mut conn: Connection, mut buf: std.bytes.Bytes, app: std.sync.M
     let is_put = head.request.method == "PUT"
     let needs_stage = head.request.method == "PATCH" ||
         (is_put && (head.chunked || head.length > 1048576 || head.request.headers.contains("x-oc-mtime")))
-    let (early, root): (Option<dav.Response>, str) = app.with { mut state =>
+    let (early, root): (Option<dav.Response>, Option<str>) = app.with { mut state =>
         let code = dav.cors.evaluate(state.origins, state.read_only, head, mut target.cors)
         if code == 204 && !state.prefix.is_empty() &&
             (!dav.paths.route(mut head.request) || !dav.paths.matches(head.request.target, state.prefix)) {
             target.cors = dav.cors.VARY_OPTIONS.clone()
-            (.Some(dav.Response { status: 404 }), "")
+            (.Some(dav.Response { status: 404 }), .None)
         } else if code != 0 {
-            (.Some(dav.Response { status: code }), "")
+            (.Some(dav.Response { status: code }), .None)
         } else {
             let response = dav.app.authorize(mut state, mut head.request, mut target.selected)
-            let folder = if needs_stage && target.selected is .Some(i) {
-                state.roots[i].files.root.clone()
-            } else { "" }
+            let folder: Option<str> = if needs_stage && target.selected is .Some(i) && !state.roots[i].files.root.is_empty() {
+                .Some(state.roots[i].files.root.clone())
+            } else { .None }
             (response, folder)
         }
     }
@@ -86,33 +85,41 @@ priv fn exchange(mut conn: Connection, mut buf: std.bytes.Bytes, app: std.sync.M
             send(mut conn, snapshot, true, target, app)?
             return (true, snapshot.status)
         }
-        head.request.patch_base = snapshot.patch_base.clone()
-        (snapshot.stream_length, move source)
+        let .Some(base) = snapshot.patch_base else {
+            if move source is .Some(file) { std.sys.Fs.close_quiet(move file) }
+            fail dav.protocol.Rejected { status: 500 }
+        }
+        head.request.patch_base = .Some(base.clone())
+        (base.size, move source)
     } else { (0, .None) }
     let (offset, prefix) = move resumed
     defer { if move prefix is .Some(file) { std.sys.Fs.close_quiet(move file) } }
-    let path = if !root.is_empty() {
-        let .Ok(file) = try dav.storage.stage(root) else { fail dav.protocol.Rejected { status: 507 } }
-        file
-    } else { "" }
+    let path: Option<str> = if root is .Some(folder) {
+        let .Ok(file) = try dav.storage.stage(folder) else { fail dav.protocol.Rejected { status: 507 } }
+        .Some(move file)
+    } else { .None }
     // Finish stage cleanup before any final response, including rejected writes.
     let prepared: (dav.Response, Option<std.os.Fd>) = {
-        defer { if !path.is_empty() { std.sys.Fs.remove(path) ?? () } }
-        head.request.staged = path.clone()
-        head.request.body = body_of(mut conn, mut buf, head, stop, prefix, offset)?
+        defer { if path is .Some(file) { std.sys.Fs.remove(file) ?? () } }
+        let bytes = body_of(mut conn, mut buf, head, stop, prefix, offset, path)?
         check_stop(stop)?
-        if (try dav.protocol.prepare_body(mut head.request)) is .Err(dav.protocol.Rejected { status }) {
+        if (try dav.protocol.prepare_body(head.request, mut bytes)) is .Err(dav.protocol.Rejected { status }) {
             let headers = if status == 415 && dav.protocol.unsupported_coding(head.request) {
                 "Accept-Encoding: identity\r\n"
             } else { "" }
             (dav.Response { status, headers }, .None)
         } else {
+            head.request.body = if path is .Some(file) {
+                .Staged { path: file.clone() }
+            } else { .Buffered { bytes: move bytes } }
             app.with { mut state => prepare(mut state.roots[index], head.request) }
         }
     }
     let (reply, source) = move prepared
     defer { if move source is .Some(file) { std.sys.Fs.close_quiet(move file) } }
     send(mut conn, reply, close, target, app)?
-    if source is .Some(file) { stream(mut conn, file, reply.stream_offset, reply.stream_length, stop)? }
+    if source is .Some(file) && reply.body is .File { offset, length, .. } {
+        stream(mut conn, file, offset, length, stop)?
+    }
     (close, reply.status)
 }

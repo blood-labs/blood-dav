@@ -11,7 +11,7 @@ priv fn report(mut state: State, item: dav.Entry, r: dav.Request, now: u64) -> d
     needs { std.sys.Fs, std.sys.Random } {
     if (r.headers.get("depth") ?? "0") != "0" { return status(400) }
     if !item.dir { return dav.properties.sync_error(403, "supported-report") }
-    let query = match try dav.properties.sync_request(r.body) {
+    let query = match try dav.properties.sync_request(r.buffered()) {
         .Ok(request) => request,
         .Err(e) => {
             if e.status == 403 { return dav.properties.sync_error(403, "supported-report") }

@@ -18,7 +18,7 @@ test "byte ranges include their last byte and clamp suffixes" {
 
 test "date preconditions lose to entity tags" {
     provide { std.sys.Host } {
-        let r = dav.Request { method: "PUT", target: "/", headers: Map.new<str,str>(), body: [] }
+        let r = dav.Request { method: "PUT", target: "/", headers: Map.new<str,str>() }
         r.headers.insert("if-unmodified-since", dav.dates.format(200))
         assert check(r, true, "\"x\"", 201) == 412
         r.headers.insert("if-match", "\"x\"")

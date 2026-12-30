@@ -74,15 +74,15 @@ pub fn unsupported_coding(r: dav.Request) -> bool {
     !encoding.eq_ignore_ascii_case("identity")
 }
 
-pub fn prepare_body(mut r: dav.Request) fails { Rejected } {
+pub fn prepare_body(r: dav.Request, mut body: Vec<u8>) fails { Rejected } {
     let method = r.method
     // A disk PUT can have no buffered bytes because the payload is staged.
     // Returning encoded bytes later without their encoding would mislabel them.
-    if r.body.is_empty() && method != "PUT" { return }
+    if body.is_empty() && method != "PUT" { return }
     if unsupported_coding(r) { fail Rejected { status: 415 } }
     if method == "PUT" { return }
     if method == "REPORT" || method == "PROPFIND" || method == "PROPPATCH" || method == "LOCK" {
-        normalize_xml(mut r.body, r.headers.get("content-type") ?? "")?
+        normalize_xml(mut body, r.headers.get("content-type") ?? "")?
     } else if method == "OPTIONS" || method == "GET" || method == "HEAD" ||
         method == "MKCOL" || method == "DELETE" || method == "COPY" || method == "MOVE" || method == "UNLOCK" {
         // RFC 4918 section 8.4. Keep unsupported methods on the 405 path.
