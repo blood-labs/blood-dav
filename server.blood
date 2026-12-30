@@ -3,7 +3,7 @@ namespace dav.server
 @derive(Copy)
 pub struct Options {
     pub read_only: bool,
-    pub logging: bool,
+    pub logging: LogMode,
     pub index: dav.app.DirectoryIndex,
 }
 
@@ -91,8 +91,9 @@ priv enum Method { Unknown, Head, Options, Other }
 priv struct ReplyTo {
     method: Method = .Unknown,
     cors: str = "",
-    logging: bool,
-    label: str = "- -",
+    logging: LogMode,
+    verb: str = "-",
+    path: str = "-",
     selected: Option<u64> = .None,
 }
 
@@ -112,14 +113,14 @@ priv fn send(mut conn: Connection, reply: dav.Response, close: bool, target: Rep
 
 // Each worker owns a single connection. Only the application transaction is
 // serialized. Reading uploads and sending replies never hold the shared lock.
-priv fn serve(mut conn: Connection, app: std.sync.Mutex<dav.app.Server>, stop: std.tasks.CancelToken, logging: bool)
+priv fn serve(mut conn: Connection, app: std.sync.Mutex<dav.app.Server>, stop: std.tasks.CancelToken, logging: LogMode)
     needs { std.sys.Stdio, std.sys.Poll, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks } fails { std.sys.IoError } {
     let buf = std.bytes.Bytes.new()
     let count: u64 = 0
     while count < REQUESTS && !stop.is_cancelled() {
         if buf.is_empty() && receive(mut conn, mut buf, dav.protocol.MAX_HEAD)? == 0 { return }
         count += 1
-        let start = if logging { std.sys.Clock.now() } else { 0 }
+        let start = if logging is .Full { std.sys.Clock.now() } else { 0 }
         let target = ReplyTo { logging }
         let (close, status) = try { exchange(mut conn, mut buf, app, count == REQUESTS, stop, mut target)? } catch {
             dav.protocol.Rejected { status } => {
@@ -132,9 +133,11 @@ priv fn serve(mut conn: Connection, app: std.sync.Mutex<dav.app.Server>, stop: s
             },
             _ => ?,
         }
-        if logging {
+        if logging is .Full {
             let us = (std.sys.Clock.now() - start) / 1000
-            std.sys.Stdio.write_err_bytes("${status} ${target.label} ${us}us\n") ?? ()
+            std.sys.Stdio.write_err_bytes("${status} ${target.verb} ${target.path} ${us}us\n") ?? ()
+        } else if logging is .Compact {
+            std.sys.Stdio.write_err_bytes("${target.verb} ${status}\n") ?? ()
         }
         if close { return }
     }
@@ -153,7 +156,7 @@ priv fn close_listener(move listener: Listener) needs { std.sys.Net } {
 
 // With competing acceptors, the runtime checks cancellation in 20–250 ms
 // slices. Keep a single interruptible accept on the listener instead.
-priv fn worker(listener: std.sync.Mutex<Listener>, app: std.sync.Mutex<dav.app.Server>, stop: std.tasks.CancelToken, logging: bool)
+priv fn worker(listener: std.sync.Mutex<Listener>, app: std.sync.Mutex<dav.app.Server>, stop: std.tasks.CancelToken, logging: LogMode)
     needs { std.sys.Stdio, std.sys.Poll, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
     loop {
         let next: Option<Incoming> = listener.with { mut socket =>

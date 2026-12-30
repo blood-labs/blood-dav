@@ -40,11 +40,12 @@ class RequestLog(unittest.TestCase):
                     proc.wait()
                     raise
             self.assertEqual((proc.returncode, out), (0, b""))
-            self.lines = err.decode().splitlines()
+            self.stderr = err
 
     def check_lines(self, *expected):
-        self.assertEqual(len(self.lines), len(expected), self.lines)
-        for line, fields in zip(self.lines, expected):
+        lines = self.stderr.decode().splitlines()
+        self.assertEqual(len(lines), len(expected), lines)
+        for line, fields in zip(lines, expected):
             prefix, duration = line.rsplit(" ", 1)
             self.assertEqual(prefix, fields)
             self.assertRegex(duration, r"^[0-9]+us$")
@@ -83,9 +84,34 @@ class RequestLog(unittest.TestCase):
                     self.check_lines("201 PUT /a%20b", "200 GET /a%20b",
                                      "412 PUT /a%20b", "207 PROPFIND /")
 
-    def test_challenge_and_routed_uri(self):
+    def test_compact_conditional_writes(self):
+        path = "/distinctive%20filename.kdbx?query=hidden"
+        with tempfile.TemporaryDirectory() as directory:
+            for store in ["--memory", directory]:
+                with self.subTest(store=store):
+                    with self.running("--log-compact", store) as conn:
+                        conn.connect()
+                        first = conn.sock
+
+                        def put(data, status, headers):
+                            conn.request("PUT", path, data, {"X-Private": "hidden", **headers})
+                            with conn.getresponse() as r:
+                                self.assertEqual(r.status, status)
+                                r.read()
+                                self.assertIs(conn.sock, first)
+                                return r.getheader("ETag")
+
+                        create = {"If-None-Match": "*"}
+                        tag = put(b"saved", 201, {**create, "Expect": "100-continue"})
+                        self.assertIsNotNone(tag)
+                        put(b"duplicate", 412, create)
+                        put(b"edited", 204, {"If-Match": tag})
+                        put(b"stale", 412, {"If-Match": tag})
+                    self.assertEqual(self.stderr, b"PUT 201\nPUT 412\nPUT 204\nPUT 412\n")
+
+    def challenge_and_routed_uri(self, mode):
         account = "test:disposable"
-        with self.running("--memory", "--log", account=account) as conn:
+        with self.running("--memory", mode, account=account) as conn:
             conn.request("OPTIONS", "*")
             with conn.getresponse() as r:
                 self.assertEqual(r.status, 401)
@@ -96,10 +122,15 @@ class RequestLog(unittest.TestCase):
             with conn.getresponse() as r:
                 self.assertEqual(r.status, 201)
                 r.read()
-        self.check_lines("401 OPTIONS *", "201 PUT /file")
 
-    def test_early_failure_and_unparsed_input(self):
-        with self.running("--memory", "--log") as conn:
+    def test_challenge_and_routed_uri(self):
+        self.challenge_and_routed_uri("--log")
+        self.check_lines("401 OPTIONS *", "201 PUT /file")
+        self.challenge_and_routed_uri("--log-compact")
+        self.assertEqual(self.stderr, b"OPTIONS 401\nPUT 201\n")
+
+    def early_failure_and_unparsed_input(self, mode):
+        with self.running("--memory", mode) as conn:
             conn.request("HEAD", "/" + "x" * 500)
             with conn.getresponse() as r:
                 self.assertEqual(r.status, 404)
@@ -110,7 +141,12 @@ class RequestLog(unittest.TestCase):
                     r.begin()
                     self.assertEqual(r.status, 400)
                     r.read()
+
+    def test_early_failure_and_unparsed_input(self):
+        self.early_failure_and_unparsed_input("--log")
         self.check_lines("404 HEAD [long-path]", "400 - -")
+        self.early_failure_and_unparsed_input("--log-compact")
+        self.assertEqual(self.stderr, b"HEAD 404\n- 400\n")
 
 
 if __name__ == "__main__":
