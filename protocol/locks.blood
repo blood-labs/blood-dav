@@ -1,6 +1,6 @@
 namespace dav.locks
 
-/// Locks belong to one running server. Expiry uses a monotonic clock.
+/// Live locks use monotonic deadlines. Only disk snapshots carry wall time.
 priv struct Lock {
     path: str,
     token: str,
@@ -16,6 +16,8 @@ priv struct Lock {
 
 pub struct Book {
     active: Vec<Lock> = [],
+    directory: str = "",
+    binding: str = "",
 }
 
 priv fn covers(lock: Lock, path: str) -> bool {
@@ -155,7 +157,7 @@ pub fn failed_refresh(book: Book, path: str, mapped: bool, tokens: Vec<str>) -> 
     failure(412)
 }
 
-pub fn acquire(mut book: Book, mut files: dav.storage.Store, r: dav.Request, path: str, now: u64, tokens: Vec<str>) -> dav.Response
+priv fn acquire(mut book: Book, mut files: dav.storage.Store, r: dav.Request, path: str, now: u64, tokens: Vec<str>) -> dav.Response
     needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
     let expiry = now + timeout(r) * 1000000000
     if r.body.is_empty() {
@@ -204,7 +206,7 @@ pub fn acquire(mut book: Book, mut files: dav.storage.Store, r: dav.Request, pat
     response
 }
 
-pub fn unlock(mut book: Book, path: str, r: dav.Request, mapped: bool) -> dav.Response {
+priv fn unlock(mut book: Book, path: str, r: dav.Request, mapped: bool) -> dav.Response {
     let .Some(raw) = r.headers.get_view("lock-token") else { return failure(400) }
     if !raw.starts_with("<") || !raw.ends_with(">") || raw.len() < 3 { return failure(400) }
     let token = raw[1..raw.len()-1]

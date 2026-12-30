@@ -1,0 +1,198 @@
+namespace dav.locks
+
+// One bounded snapshot per disk root. Persistent locks keep the same
+// monotonic deadline as ordinary locks while the server is running.
+priv const MAGIC: str = "blood-dav locks 1\n"
+priv const CURRENT: str = "locks.v1"
+priv const PENDING: str = "locks.pending"
+priv const MAX_SNAPSHOT: u64 = 67108864
+priv const MAX_REMAINING: u64 = 3600000000000
+
+priv fn invalid_state() -> std.sys.IoError {
+    std.sys.IoError { kind: .Invalid, path: "lock state (check --persist-locks, root and account mapping)" }
+}
+
+priv fn field(mut data: std.bytes.Bytes, value: str) {
+    data.push_u64_le(value.len())
+    data.push_str(value)
+}
+
+priv fn read_field(mut r: std.bytes.Reader) -> Option<str> {
+    let .Some(n) = r.u64_le() else { return .None }
+    let .Some(raw) = r.take(n) else { return .None }
+    let .Ok(s) = try std.text.from_utf8_slice(raw) else { return .None }
+    .Some(s.clone())
+}
+
+priv fn snapshot(book: Book, now: u64, wall: u64) -> Option<std.bytes.Bytes> {
+    let data = std.bytes.Bytes.new()
+    data.push_str(MAGIC)
+    data.push_u64_le(wall)
+    field(mut data, book.binding)
+    for lock in book.active {
+        if lock.until <= now { continue }
+        if lock.until - now > MAX_REMAINING || !dav.properties.valid_lock_owner(lock.owner) { return .None }
+        if data.len() + 80 + lock.path.len() + lock.token.len() + lock.owner.len() + lock.creator.len() > MAX_SNAPSHOT {
+            return .None
+        }
+        let flags: u64 = 0
+        if lock.collection { flags += 1 }
+        if lock.deep { flags += 2 }
+        if lock.shared { flags += 4 }
+        data.push_u64_le(flags)
+        data.push_u64_le(lock.until - now)
+        field(mut data, lock.path)
+        field(mut data, lock.token)
+        field(mut data, lock.owner)
+        field(mut data, lock.creator)
+    }
+    let sum = std.crypto.sha256(data)
+    data.push_bytes(sum)
+    .Some(data)
+}
+
+priv fn restore(mut book: Book, files: dav.storage.Store, users: Vec<str>, bytes: [u8], now: u64, wall: u64)
+    -> bool needs { std.sys.Fs } {
+    if bytes.len < 32 { return false }
+    let end = bytes.len - 32
+    if !bytes[end..].eq(std.crypto.sha256(bytes[..end])) { return false }
+    let r = std.bytes.Reader.new(bytes[..end])
+    let .Some(magic) = r.take(MAGIC.len()) else { return false }
+    if !magic.eq(MAGIC) { return false }
+    let .Some(saved) = r.u64_le() else { return false }
+    let .Some(binding) = read_field(mut r) else { return false }
+    let seen = Map.new<str, bool>()
+    while r.remaining() != 0 {
+        let .Some(flags) = r.u64_le() else { return false }
+        let .Some(left) = r.u64_le() else { return false }
+        let .Some(path) = read_field(mut r) else { return false }
+        let .Some(token) = read_field(mut r) else { return false }
+        let .Some(owner) = read_field(mut r) else { return false }
+        let .Some(creator) = read_field(mut r) else { return false }
+        if flags > 7 || left == 0 || left > MAX_REMAINING || wall < saved { return false }
+        if wall - saved >= left { continue }
+        if binding != book.binding || (!users.is_empty() && !users.contains(creator)) ||
+            (users.is_empty() && !creator.is_empty()) { return false }
+        if !token.starts_with("urn:uuid:") || seen.contains(token) { return false }
+        let .Ok(uuid) = try std.Uuid.parse(token[9..]) else { return false }
+        if token != "urn:uuid:${uuid.text()}" || !dav.properties.valid_lock_owner(owner) { return false }
+        seen.insert(token.clone(), true)
+        let .Some(decoded) = dav.paths.decode(dav.paths.encode(path)) else { return false }
+        let collection = flags % 2 == 1
+        if path != decoded || !dav.storage.mapped(files, path, collection) ||
+            (!collection && dav.storage.mapped(files, path, true)) { return false }
+        let until = now + (left - (wall - saved))
+        book.active.push(Lock { path, token, owner, creator, collection, shared: flags >= 4, deep: flags % 4 >= 2, until })
+    }
+    true
+}
+
+priv fn present(path: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    match try std.sys.Fs.stat(path) {
+        .Ok(info) => {
+            if info.kind != .File || info.nlink > 1 { fail invalid_state() }
+            true
+        },
+        .Err(e) => {
+            if e.kind != .NotFound { fail e }
+            false
+        },
+    }
+}
+
+pub fn load(files: dav.storage.Store, enabled: bool, kind: str, users: Vec<str>) -> Book
+    needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    if files.root.is_empty() { return Book {} }
+    let directory = std.path.join(files.root, ".blood-dav")
+    let exists = std.sys.Fs.exists(directory)?
+    if !enabled && !exists { return Book {} }
+    let root = std.sys.Fs.stat(files.root)?
+    let binding = "${root.dev}/${root.inode_hi}/${root.inode}/${kind}"
+    let book = Book { directory: directory.clone(), binding }
+    if exists {
+        if std.sys.Fs.stat(directory)?.kind != .Dir { fail invalid_state() }
+        let current = std.path.join(directory, CURRENT)
+        let pending = std.path.join(directory, PENDING)
+        let has_current = present(current)?
+        let recovering = present(pending)?
+        if recovering || has_current {
+            let path = if recovering { pending.clone() } else { current.clone() }
+            let data = std.sys.Fs.read_regular_bounded_nofollow(path, MAX_SNAPSHOT)?
+            let wall = std.sys.Clock.wall().ns
+            if wall < 0 || !restore(mut book, files, users, data, std.sys.Clock.now(), wall.to_u64()) { fail invalid_state() }
+            if !enabled && !book.active.is_empty() { fail invalid_state() }
+            // An interrupted namespace operation may already have removed
+            // its resources. Never reattach their old locks to new bytes.
+            if recovering { std.sys.Fs.rename(pending, current)? }
+            if book.active.is_empty() { std.sys.Fs.remove(current)? }
+        }
+    }
+    if !enabled { return Book {} }
+    book
+}
+
+// A failure before rename leaves the previous snapshot intact. A false
+// result means the new file is visible but the directory flush failed.
+priv fn save(book: Book, name: str) -> bool needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    let dir = book.directory
+    if (try std.sys.Fs.create_dir_mode(dir, 448)) is .Err(e) && e.kind != .Exists { fail e }
+    if std.sys.Fs.stat(dir)?.kind != .Dir || present(std.path.join(dir, PENDING))? { fail invalid_state() }
+    let _ = present(std.path.join(dir, CURRENT))?
+    let wall = std.sys.Clock.wall().ns
+    if wall < 0 { fail invalid_state() }
+    let .Some(data) = snapshot(book, std.sys.Clock.now(), wall.to_u64()) else { fail invalid_state() }
+    let file = std.sys.AtomicFile.create(std.path.join(dir, name), 384)?
+    if (try file.write_all(data)) is .Err(e) {
+        std.sys.AtomicFile.abort(move file)
+        fail e
+    }
+    match try std.sys.AtomicFile.commit_durable_staged(move file, .Ordered) {
+        .Ok(_) => true,
+        .Err(.SyncDir { .. }) => false,
+        .Err(e) => fail std.sys.AtomicCommitError.into_io_error(move e),
+    }
+}
+
+// LOCK (including refresh) and UNLOCK publish the snapshot before the
+// application releases its mutex. A failed save cannot grant a new token.
+pub fn change(mut book: Book, mut files: dav.storage.Store, r: dav.Request, path: str, now: u64,
+    tokens: Vec<str>, existing: Option<dav.Entry>, mut blocked: bool) -> dav.Response
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    if book.directory.is_empty() {
+        if r.method == "UNLOCK" { return unlock(mut book, path, r, existing.is_some()) }
+        return acquire(mut book, mut files, r, path, now, tokens)
+    }
+    let next = book.clone()
+    let result = if r.method == "UNLOCK" { unlock(mut next, path, r, existing.is_some()) }
+        else { acquire(mut next, mut files, r, path, now, tokens) }
+    if result.status >= 300 { return result }
+    let .Ok(flushed) = try save(next, CURRENT) else {
+        if result.status == 201 && dav.storage.remove(mut files, path).code != 204 { blocked = true }
+        return failure(507)
+    }
+    book = next
+    if !flushed {
+        blocked = true
+        return failure(507)
+    }
+    result
+}
+
+// Before a namespace mutation, persist the surviving locks. On interruption
+// restart uses this snapshot even if the operation never reached storage.
+pub fn stage(book: Book, removed: str, replaced: str) -> bool
+    needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    if book.directory.is_empty() || book.active.is_empty() { return false }
+    let next = book.clone()
+    if !removed.is_empty() { discard(mut next, removed) }
+    if !replaced.is_empty() { discard(mut next, replaced) }
+    if next.active.len() == book.active.len() { return false }
+    if !save(next, PENDING)? { fail invalid_state() }
+    true
+}
+
+pub fn finish(book: Book, success: bool) -> bool needs { std.sys.Fs } {
+    let pending = std.path.join(book.directory, PENDING)
+    if !success { return (try std.sys.Fs.remove(pending)).is_ok() }
+    (try std.sys.Fs.rename(pending, std.path.join(book.directory, CURRENT))).is_ok()
+}
