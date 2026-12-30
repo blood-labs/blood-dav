@@ -28,6 +28,13 @@ pub struct Response {
     pub patch_base: str = "",
 }
 
+// Logical file bytes for one served root, shared by its collections.
+@derive(Copy)
+pub struct Quota {
+    pub used: u64,
+    pub limit: u64,
+}
+
 // Paths are decoded, absolute within the served collection, with no trailing
 // slash except for the root. ETags include their double quotes.
 pub struct Entry {
@@ -39,4 +46,5 @@ pub struct Entry {
     pub lock_xml: str = "",
     pub lockable: bool = true,
     pub listing_error: u16 = 0,
+    pub quota: Option<Quota> = .None,
 }

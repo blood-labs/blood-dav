@@ -1,0 +1,50 @@
+namespace dav.app
+
+// Check a tentative count under the application mutex. Install it only
+// after publication succeeds. An already overfull root may shrink in steps.
+priv fn replace_bytes(mut planned: Option<dav.Quota>, removed: u64, added: u64) -> bool {
+    let .Some(q) = planned else { return true }
+    if removed > q.used { return false }
+    let left = q.used - removed
+    if added > removed && (left > q.limit || added > q.limit - left) { return false }
+    planned = .Some(dav.Quota { used: left + added, limit: q.limit })
+    true
+}
+
+priv fn quota_exceeded() -> dav.Response {
+    dav.Response {
+        status: 507, headers: "Content-Type: application/xml; charset=utf-8\r\n",
+        body: std.bytes.of_str("<D:error xmlns:D=\"DAV:\"><D:quota-not-exceeded/></D:error>"),
+    }
+}
+
+// MOVE and DELETE only release destination bytes. A shallow collection
+// COPY creates no file bytes. Otherwise count the entire copied source.
+priv fn tree_quota(files: dav.storage.Store, dst: str, copied: str, mut planned: Option<dav.Quota>)
+    -> Option<dav.Response> needs { std.sys.Fs } {
+    if planned.is_none() { return .None }
+    let added: u64 = 0
+    let removed: u64 = 0
+    if !copied.is_empty() {
+        let .Ok(n) = try dav.storage.file_bytes(files, copied) else { return .Some(status(507)) }
+        added = n
+    }
+    if dav.storage.mapped(files, dst, false) {
+        let .Ok(n) = try dav.storage.file_bytes(files, dst) else { return .Some(status(507)) }
+        removed = n
+    }
+    if !replace_bytes(mut planned, removed, added) { return .Some(quota_exceeded()) }
+    .None
+}
+
+test "quota changes allow replacement, shrinkage and no unsigned wraparound" {
+    let q: Option<dav.Quota> = .Some(dav.Quota { used: 10, limit: 8 })
+    assert replace_bytes(mut q, 5, 4)
+    assert !replace_bytes(mut q, 1, 2)
+    assert replace_bytes(mut q, 1, 0)
+    assert replace_bytes(mut q, 8, 8)
+    assert !replace_bytes(mut q, 0, 1)
+    q = .Some(dav.Quota { used: 1, limit: 18446744073709551615u64 })
+    assert !replace_bytes(mut q, 0, 18446744073709551615u64)
+    assert replace_bytes(mut q, 1, 18446744073709551615u64)
+}

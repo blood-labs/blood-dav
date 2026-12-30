@@ -27,9 +27,9 @@ ROLLBACK = """<propertyupdate xmlns="DAV:" xmlns:n="urn:example"><set><prop>
 
 
 @contextmanager
-def serve(root):
+def serve(root, *options):
     binary = Path(sys.argv[1]).resolve()
-    with subprocess.Popen([binary, root, "--port", "0"], stdout=subprocess.PIPE,
+    with subprocess.Popen([binary, root, *options, "--port", "0"], stdout=subprocess.PIPE,
                           env={"PATH": "/usr/bin:/bin"}) as proc:
         try:
             if not select.select([proc.stdout], [], [], 5)[0]:

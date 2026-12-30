@@ -74,19 +74,25 @@ priv fn child_paths(root: str, mappings: Vec<Mapping>) -> Vec<str> needs { std.s
     result
 }
 
-priv fn open_root(root: str, read_only: bool, index: DirectoryIndex, tags: EntityTags, move access: Access) -> State
+priv fn open_root(root: str, read_only: bool, options: dav.server.Options, move access: Access) -> State
     needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
     let files = dav.storage.open(root)?
     let props = dav.properties.load(files.root)?
-    State { files, read_only, index, tags, props, access }
+    // Count after recovery and before accepting any requests.
+    let quota: Option<dav.Quota> = .None
+    if options.quota is .Some(limit) {
+        quota = .Some(dav.Quota { used: dav.storage.file_bytes(files, "/")?, limit })
+    }
+    State { files, read_only, index: options.index, tags: options.tags, props, access, quota }
 }
 
-pub fn init(root: str, read_only: bool, listing: DirectoryIndex, tags: EntityTags, move auth: dav.auth.Config, prefix: str) -> Server
+pub fn init(root: str, options: dav.server.Options, move auth: dav.auth.Config, prefix: str) -> Server
     needs { std.sys.Fs, std.sys.Clock, std.sys.Env } fails { std.sys.IoError } {
     let origins = dav.cors.config()?
     let advertise_classes = (std.sys.Env.var("BLOOD_DAV_EXPERIMENTAL_CLASSES") ?? "1") != "0"
     let roots = Vec.new<State>()
     let assignments = Map.new<str,u64>()
+    let read_only = options.read_only
     let all_read_only = read_only
     // Env.var would treat an invalid UTF-8 setting as absent. Only an
     // actually unset variable may select the shared parent.
@@ -100,11 +106,11 @@ pub fn init(root: str, read_only: bool, listing: DirectoryIndex, tags: EntityTag
             let limited = read_only || item.read_only
             if !limited { all_read_only = false }
             assignments.insert(item.user.clone(), index)
-            roots.push(open_root(paths[index], limited, listing, tags, .Dedicated { owner: item.user.clone() })?)
+            roots.push(open_root(paths[index], limited, options, .Dedicated { owner: item.user.clone() })?)
         }
     } else {
         let access: Access = if dav.auth.required(auth) { .Shared } else { .Anonymous }
-        roots.push(open_root(root, read_only, listing, tags, move access)?)
+        roots.push(open_root(root, read_only, options, move access)?)
     }
     Server { roots, prefix: prefix.clone(), read_only: all_read_only, origins, auth, assignments, advertise_classes }
 }

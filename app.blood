@@ -12,6 +12,7 @@ pub struct State {
     pub read_only: bool,
     index: DirectoryIndex = .Disabled,
     tags: EntityTags = .Send,
+    quota: Option<dav.Quota> = .None,
     access: Access = .Anonymous,
     blocked: bool = false,
     props: dav.properties.Store,
@@ -158,6 +159,7 @@ priv fn discover(state: State, item: dav.Entry, r: dav.Request, now: u64) -> dav
         let xml = dav.locks.discover(state.locks, entries[index].path, now, r.prefix)
         // Only the PROPFIND response entries are copies. Preserve stored tags.
         if state.tags is .Omit { entries[index].etag = "" }
+        if entries[index].dir { entries[index].quota = state.quota }
         entries[index].lock_xml = xml
         entries[index].lockable = !state.read_only
         index += 1
@@ -208,6 +210,11 @@ priv fn relocate(mut state: State, path: str, dir: bool, target: Relocation, r: 
     if dir && !target.shallow && dav.storage.check_members(state.files, path, r) is .Some(failure) {
         return dav.tree_response(failure.code, failure.member, "", r.prefix)
     }
+    let planned = state.quota
+    if planned.is_some() {
+        let copied = if is_move || target.shallow { "" } else { path.clone() }
+        if tree_quota(state.files, dst, copied, mut planned) is .Some(error) { return error }
+    }
     let pending = state.props.clone()
     dav.properties.copy(mut pending, path, dst, is_move, target.shallow)
     if !dav.properties.prepare(state.props, pending, state.files.root) { return status(507) }
@@ -218,6 +225,7 @@ priv fn relocate(mut state: State, path: str, dir: bool, target: Relocation, r: 
         return status(507)
     }
     if code < 300 {
+        state.quota = planned
         if is_move { dav.locks.discard(mut state.locks, path) }
         if code == 204 { dav.locks.discard(mut state.locks, dst) }
         state.props = pending
@@ -336,13 +344,26 @@ priv fn dispatch(mut state: State, request: dav.Request, path: str, existing: Op
         return dav.locks.denied(member, method == "MOVE", request.prefix)
     }
     if method == "PATCH" && existing is .Some(entry) {
-        return append_file(mut state.files, entry, request, state.tags)
+        return append_file(mut state.files, entry, request, state.tags, mut state.quota)
     }
-    if method == "PROPPATCH" && existing is .Some(entry) {
+    if method == "PROPPATCH" && existing is .Some(item) {
+        let entry = item.clone()
+        if entry.dir { entry.quota = state.quota }
         return dav.properties.patch_saved(mut state.props, entry, request.body, state.files.root, request.prefix)
     }
     if method == "PUT" {
+        let planned = state.quota
+        if planned.is_some() {
+            let old = if existing is .Some(item) { item.size } else { 0 }
+            let size = request.body.len()
+            if !request.staged.is_empty() {
+                let .Ok(info) = try std.sys.Fs.stat(request.staged) else { return status(507) }
+                size = info.len
+            }
+            if !replace_bytes(mut planned, old, size) { return quota_exceeded() }
+        }
         let result = dav.properties.put(mut state.files, mut state.props, path, request, mut state.blocked, modified)
+        if result < 300 { state.quota = planned }
         if result < 300 && dav.storage.stat(state.files, path) is .Some(new_file) {
             let headers = validators(new_file, state.tags)
             if modified is .Some(t) && new_file.modified == t { headers.push("X-OC-Mtime: accepted\r\n") }
@@ -358,6 +379,8 @@ priv fn dispatch(mut state: State, request: dav.Request, path: str, existing: Op
         if existing is .Some(dir) && dir.dir && dav.storage.check_members(state.files, path, request) is .Some(failure) {
             return dav.tree_response(failure.code, failure.member, "", request.prefix)
         }
+        let planned = state.quota
+        if tree_quota(state.files, path, "", mut planned) is .Some(error) { return error }
         let pending = state.props.clone()
         dav.properties.remove(mut pending, path)
         if !dav.properties.prepare(state.props, pending, state.files.root) { return status(507) }
@@ -368,6 +391,7 @@ priv fn dispatch(mut state: State, request: dav.Request, path: str, existing: Op
             return status(507)
         }
         if code < 300 {
+            state.quota = planned
             dav.locks.discard(mut state.locks, path)
             state.props = pending
         }

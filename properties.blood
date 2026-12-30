@@ -58,6 +58,13 @@ priv fn live_value(entry: dav.Entry, local: str) -> Option<str> {
     if local == "getlastmodified" {
         return .Some(dav.dates.format(entry.modified))
     }
+    if entry.dir && entry.quota is .Some(quota) {
+        if local == "quota-used-bytes" { return .Some("${quota.used}") }
+        if local == "quota-available-bytes" {
+            let free = quota.limit - std.num.min(quota.limit, quota.used)
+            return .Some("${free}")
+        }
+    }
     if local == "lockdiscovery" { return .Some(entry.lock_xml.clone()) }
     if local == "supportedlock" {
         if !entry.lockable { return .Some("") }
@@ -140,6 +147,11 @@ priv fn describe(entry: dav.Entry, dead: [Property], query: Selection, prefix: s
             if local == "getetag" && entry.etag.is_empty() { continue }
             if entry.dir && (local == "getcontenttype" || local == "getcontentlength") { continue }
             wanted.push(dav_name(local))
+        }
+        // RFC 4331 section 2 includes quota names in propname but skips allprop.
+        if query.names && entry.dir && entry.quota.is_some() {
+            wanted.push(dav_name("quota-used-bytes"))
+            wanted.push(dav_name("quota-available-bytes"))
         }
         for item in dead { append_once(mut wanted, item.name) }
     }
