@@ -117,8 +117,7 @@ priv fn browse(state: State, path: str, r: dav.Request) -> dav.Response
     headers.push("base-uri 'none'; form-action 'none'; frame-ancestors 'none'\r\n")
     headers.push("Referrer-Policy: no-referrer\r\n")
     if r.method == "HEAD" {
-        headers.push("Content-Length: ${page.len()}\r\n")
-        return dav.Response { status: 200, headers }
+        return dav.Response { status: 200, headers, head_length: .Some(page.len()) }
     }
     dav.Response { status: 200, headers, body: .Buffered { bytes: std.bytes.Bytes.into_vec(move page) } }
 }
