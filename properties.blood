@@ -29,8 +29,8 @@ priv fn property_group(content: str, status: str) -> str {
     "<D:propstat><D:prop>${content}</D:prop><D:status>HTTP/1.1 ${status}</D:status></D:propstat>"
 }
 
-priv fn href(entry: dav.Entry) -> str {
-    let path = dav.paths.encode(entry.path)
+priv fn href(entry: dav.Entry, prefix: str) -> str {
+    let path = dav.paths.encode(entry.path, prefix)
     if entry.dir && !path.ends_with("/") { path.push("/") }
     "<D:href>${escaped(path)}</D:href>"
 }
@@ -57,6 +57,13 @@ priv fn live_value(entry: dav.Entry, local: str) -> Option<str> {
     if local == "getetag" && !entry.etag.is_empty() { return .Some(escaped(entry.etag)) }
     if local == "getlastmodified" {
         return .Some(dav.dates.format(entry.modified))
+    }
+    if entry.dir && entry.quota is .Some(quota) {
+        if local == "quota-used-bytes" { return .Some("${quota.used}") }
+        if local == "quota-available-bytes" {
+            let free = quota.limit - std.num.min(quota.limit, quota.used)
+            return .Some("${free}")
+        }
     }
     if local == "lockdiscovery" { return .Some(entry.lock_xml.clone()) }
     if local == "supportedlock" {
@@ -128,10 +135,10 @@ priv fn append_once(mut list: Vec<Name>, name: Name) {
     list.push(name.clone())
 }
 
-priv fn describe(entry: dav.Entry, dead: [Property], query: Selection) -> str {
+priv fn describe(entry: dav.Entry, dead: [Property], query: Selection, prefix: str) -> str {
     if entry.listing_error != 0 {
         let code = entry.listing_error
-        return "<D:response>${href(entry)}<D:status>HTTP/1.1 ${code} ${dav.server.reason(code)}</D:status></D:response>"
+        return "<D:response>${href(entry, prefix)}<D:status>HTTP/1.1 ${code} ${dav.server.reason(code)}</D:status></D:response>"
     }
     let wanted = Vec.new<Name>()
     if query.all || query.names {
@@ -140,6 +147,11 @@ priv fn describe(entry: dav.Entry, dead: [Property], query: Selection) -> str {
             if local == "getetag" && entry.etag.is_empty() { continue }
             if entry.dir && (local == "getcontenttype" || local == "getcontentlength") { continue }
             wanted.push(dav_name(local))
+        }
+        // RFC 4331 section 2 includes quota names in propname but skips allprop.
+        if query.names && entry.dir && entry.quota.is_some() {
+            wanted.push(dav_name("quota-used-bytes"))
+            wanted.push(dav_name("quota-available-bytes"))
         }
         for item in dead { append_once(mut wanted, item.name) }
     }
@@ -157,15 +169,15 @@ priv fn describe(entry: dav.Entry, dead: [Property], query: Selection) -> str {
         "<D:propstat><D:prop/><D:status>HTTP/1.1 200 OK</D:status></D:propstat>"
     } else { property_group(found, "200 OK") }
     let miss = property_group(missing, "404 Not Found")
-    "<D:response>${href(entry)}${ok}${miss}</D:response>"
+    "<D:response>${href(entry, prefix)}${ok}${miss}</D:response>"
 }
 
-pub fn find(s: Store, entries: [dav.Entry], body: [u8]) -> dav.Response {
+pub fn find(s: Store, entries: [dav.Entry], body: [u8], prefix: str = "") -> dav.Response {
     let .Some(query) = selection(body) else { return dav.Response { status: 400 } }
     let out = BEGIN
     for entry in entries {
         let dead = s.records.lookup(entry.path) ?? []
-        out.push(describe(entry, dead, query))
+        out.push(describe(entry, dead, query, prefix))
     }
     result(out)
 }

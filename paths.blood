@@ -1,10 +1,36 @@
 namespace dav.paths
 
+// Store the mount path once, without a trailing slash. Restrict it to
+// unreserved ASCII so the same bytes work in request targets, XML and HTML.
+pub fn parse_prefix(raw: str) -> Option<str> {
+    if raw == "/" { return .Some("") }
+    if !raw.starts_with("/") || raw.contains("//") || raw.len() > 1024 { return .None }
+    let end = if raw.ends_with("/") { raw.len() - 1 } else { raw.len() }
+    let value = raw[1..end].clone()
+    for part in value.split("/") {
+        if part == "." || part == ".." || part.eq_ignore_ascii_case(".blood-dav") { return .None }
+        let i: u64 = 0
+        while i < part.len() {
+            let c = part.byte(i)
+            i += 1
+            if !std.text.is_ascii_alnum(c) && c != 45 && c != 46 && c != 95 && c != 126 { return .None }
+        }
+    }
+    .Some(raw[..end].clone())
+}
+
+pub fn matches(target: str, prefix: str) -> bool {
+    if prefix.is_empty() { return true }
+    if !target.starts_with(prefix) { return false }
+    target.len() == prefix.len() || target.byte(prefix.len()) == 47 || target.byte(prefix.len()) == 63
+}
+
 /// Decode segments independently. A resource name never introduces a separator.
-pub fn decode(target: str) -> Option<str> {
+pub fn decode(target: str, prefix: str = "") -> Option<str> {
     if !target.starts_with("/") || target.contains("#") || target.contains(" ") { return .None }
+    if !matches(target, prefix) { return .None }
     let end = target.find("?") ?? target.len()
-    let raw = target[..end].clone()
+    let raw = target[prefix.len()..end].clone()
     let out = ""
     for part in raw.split("/") {
         if part.is_empty() { continue }
@@ -22,8 +48,8 @@ pub fn decode(target: str) -> Option<str> {
     .Some(move out)
 }
 
-pub fn encode(path: str) -> str {
-    let out = ""
+pub fn encode(path: str, prefix: str = "") -> str {
+    let out = prefix.clone()
     let first = true
     for part in path.split("/") {
         if !first { out.push("/") }
@@ -103,6 +129,7 @@ pub fn route(mut r: dav.Request) -> bool {
 
 pub enum Destination {
     Here { path: str },
+    Outside,
     Foreign,
     Invalid,
 }
@@ -154,7 +181,7 @@ pub fn simple_ref(uri: str) -> bool {
 
 // RFC 4918 §§8.3 and 10.3, erratum 1519. A Destination can be outside
 // the source collection, but this server does not relay requests elsewhere.
-pub fn destination(uri: str, host: str, secure: bool) -> Destination {
+pub fn destination(uri: str, host: str, secure: bool, prefix: str = "") -> Destination {
     if !simple_ref(uri) { return .Invalid }
     let target = uri.clone()
     if !uri.starts_with("/") {
@@ -169,12 +196,13 @@ pub fn destination(uri: str, host: str, secure: bool) -> Destination {
         if tls != secure || to != here { return .Foreign }
         target = if end == rest.len() || rest.byte(end) == 63 { "/" } else { rest[end..].clone() }
     }
-    let .Some(path) = decode(target) else { return .Invalid }
+    if !matches(target, prefix) { return .Outside }
+    let .Some(path) = decode(target, prefix) else { return .Invalid }
     .Here { path }
 }
 
-pub fn local(uri: str, host: str, secure: bool = false) -> Option<str> {
-    if destination(uri, host, secure) is .Here { path } { return .Some(path) }
+pub fn local(uri: str, host: str, secure: bool = false, prefix: str = "") -> Option<str> {
+    if destination(uri, host, secure, prefix) is .Here { path } { return .Some(path) }
     .None
 }
 
@@ -189,6 +217,18 @@ test "round-trip a DAV resource name" {
     assert local("http://localhost:8000/file%20name", "localhost:8000", false) is .Some(p) && p == "/file name"
     assert local("http://other/item", "localhost:8000", false).is_none()
     assert within("/a/b", "/a") && !within("/ab", "/a")
+}
+
+test "a configured prefix ends at a segment boundary and keeps internal names hidden" {
+    let base = "/dav/files"
+    assert decode("/dav/files?query", base) is .Some(path) && path == "/"
+    assert decode("/dav/files/a%20b", base) is .Some(path) && path == "/a b"
+    assert encode("/a b", base) == "/dav/files/a%20b"
+    assert local("http://host/dav/files/a", "host", false, base) is .Some(path) && path == "/a"
+    for bad in ["/", "/dav/files2", "/DAV/files", "/dav/files%2Fa", "/dav/files/%2Eblood-dav/data"] {
+        assert decode(bad, base).is_none()
+        assert local(bad, "host", false, base).is_none()
+    }
 }
 
 test "resource paths share a single root" {

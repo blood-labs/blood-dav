@@ -27,6 +27,7 @@ check-http:
 	python3 tests/transport.py ./build/blood-dav
 	python3 tests/bodies.py ./build/blood-dav
 	python3 tests/files.py ./build/blood-dav
+	python3 tests/quota.py ./build/blood-dav
 	python3 tests/partial_uploads.py ./build/blood-dav
 	python3 tests/auth.py ./build/blood-dav
 	python3 tests/user_roots.py ./build/blood-dav

@@ -4,7 +4,7 @@ Request logging is off by default. Choose either `--log` or `--log-compact` once
 
 ## Method and status only
 
-Use `--log-compact` to check outcomes without recording filenames. Run these examples from the extracted [v0.3.0 preview](https://github.com/blood-labs/blood-dav/releases/tag/v0.3.0) folder.
+Use `--log-compact` to check outcomes without recording filenames. Run these examples from the extracted [v0.4.0 preview](https://github.com/blood-labs/blood-dav/releases/tag/v0.4.0) folder.
 
 ```sh
 ./blood-dav --memory --port 0 --log-compact 2>requests.log

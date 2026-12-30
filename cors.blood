@@ -61,8 +61,8 @@ pub fn config() -> Vec<str> needs { std.sys.Env } fails { std.sys.IoError } {
     origins
 }
 
-priv const ALLOWED: str = "accept, accept-language, authorization, cache-control, content-language, content-type, depth, destination, if, if-match, if-modified-since, if-none-match, if-range, if-unmodified-since, lock-token, overwrite, pragma, prefer, range, timeout, x-requested-with, x-update-range"
-priv const EXPOSED: str = "Accept-Patch, Accept-Ranges, Allow, Content-Location, Content-Range, DAV, ETag, Last-Modified, Location, Lock-Token, Time-Out, Timeout, WWW-Authenticate"
+priv const ALLOWED: str = "accept, accept-language, authorization, cache-control, content-language, content-type, depth, destination, if, if-match, if-modified-since, if-none-match, if-range, if-unmodified-since, lock-token, overwrite, pragma, prefer, range, timeout, x-oc-mtime, x-requested-with, x-update-range"
+priv const EXPOSED: str = "Accept-Patch, Accept-Ranges, Allow, Content-Location, Content-Range, DAV, ETag, Last-Modified, Location, Lock-Token, Time-Out, Timeout, WWW-Authenticate, X-OC-Mtime"
 
 priv fn permitted(method: str, read_only: bool) -> bool {
     if method == "GET" || method == "HEAD" || method == "OPTIONS" || method == "PROPFIND" { return true }
@@ -79,12 +79,14 @@ priv fn allowed_names(raw: str) -> bool {
     true
 }
 
+pub const VARY_OPTIONS: str = "Vary: Origin, Access-Control-Request-Method, Access-Control-Request-Headers\r\n"
+
 // Only a preflight gets a final status here. Zero continues to normal
 // authentication and dispatch, whether or not the browser may read the reply.
 pub fn evaluate(origins: Vec<str>, read_only: bool, head: dav.protocol.Head, mut headers: str) -> u16 {
     if origins.is_empty() { return 0 }
     let options = head.request.method == "OPTIONS"
-    headers = if options { "Vary: Origin, Access-Control-Request-Method, Access-Control-Request-Headers\r\n" }
+    headers = if options { VARY_OPTIONS.clone() }
         else { "Vary: Origin\r\n" }
     let .Some(origin) = head.request.headers.get_view("origin") else { return 0 }
     let allowed = origins.contains(origin)

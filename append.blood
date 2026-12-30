@@ -37,7 +37,8 @@ priv fn check_patch(r: dav.Request) -> Option<dav.Response> {
 // Dispatch runs twice for PATCH, once before accepting the body and once
 // immediately before publication. Both passes validate permissions, the
 // DAV If header, locks and HTTP validators. The transport owns the stage.
-priv fn append_file(mut files: dav.storage.Store, item: dav.Entry, r: dav.Request, tags: EntityTags) -> dav.Response
+priv fn append_file(mut files: dav.storage.Store, item: dav.Entry, r: dav.Request, tags: EntityTags,
+    mut quota: Option<dav.Quota>) -> dav.Response
     needs { std.sys.Fs, std.sys.Clock } {
     if item.etag.is_empty() { return status(500) }
     if r.patch_base.is_empty() {
@@ -50,6 +51,7 @@ priv fn append_file(mut files: dav.storage.Store, item: dav.Entry, r: dav.Reques
         }
     }
     if r.patch_base != item.etag { return status(409) }
+    let planned = quota
     // Patch media type and language describe the suffix, not the file.
     // Keep existing representation headers and all DAV properties intact.
     let result = if files.root.is_empty() {
@@ -57,6 +59,7 @@ priv fn append_file(mut files: dav.storage.Store, item: dav.Entry, r: dav.Reques
             return status(413)
         }
         if r.body.is_empty() { return status(400) }
+        if !replace_bytes(mut planned, 0, r.body.len()) { return quota_exceeded() }
         let .Ok(prefix) = try dav.storage.read(files, item.path) else { return status(500) }
         let data = std.bytes.Bytes.from_vec(move prefix)
         data.push_bytes(r.body)
@@ -65,8 +68,10 @@ priv fn append_file(mut files: dav.storage.Store, item: dav.Entry, r: dav.Reques
         let .Ok(staged) = try std.sys.Fs.stat(r.staged) else { return status(507) }
         if staged.len <= item.size { return status(400) }
         if staged.len > dav.protocol.MAX_DISK { return status(413) }
+        if !replace_bytes(mut planned, item.size, staged.len) { return quota_exceeded() }
         dav.storage.commit(mut files, item.path, r.staged)
     }
+    if result == 204 { quota = planned }
     if result == 204 && dav.storage.stat(files, item.path) is .Some(current) {
         return dav.Response { status: result, headers: validators(current, tags) }
     }

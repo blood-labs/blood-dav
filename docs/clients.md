@@ -6,6 +6,28 @@ By default all callers share an anonymous identity. For local tests, set `BLOOD_
 
 The root reserves `.blood-dav` for stages and properties. Keep other processes from changing the served tree. The filesystem backend uses paths and assumes an exclusive writer, stable directory components and unambiguous names. The server uses macOS volume lookup for case and Unicode spellings. Use a case-sensitive Linux filesystem. Locks are in memory for the life of the server. A disk restart preserves published files and dead properties. See [recovery](property-recovery.md) before intervening after an interrupted operation.
 
+## Preserve upload times
+
+Send [`X-OC-Mtime`](https://docs.nextcloud.com/server/latest/developer_manual/client_apis/WebDAV/basic.html#special-headers) with a PUT on either store. Use whole Unix seconds from 0 through the current second. Invalid or future values return 400. A successful response with `X-OC-Mtime: accepted` confirms that `Last-Modified` and `DAV:getlastmodified` use the supplied time.
+
+For a replacement, supply a time later than the current file date. Otherwise the write uses server time and omits the acknowledgement to [keep dates advancing](https://www.rfc-editor.org/rfc/rfc4918.html#section-8.8). COPY and MOVE still refresh destination dates. Use ETags for conflict checks.
+
+With rclone 1.76.1, set `--webdav-vendor rclone` for this extension. In a local sync test, the second run skipped an unchanged file and a same-size edit with a later timestamp transferred once.
+
+## Serve under a URL prefix
+
+Run `./blood-dav --memory --port 0 --prefix /dav/files` and give the client the printed URL, including the trailing slash. The default is `/`. The same option works on disk and with per-user roots. The prefix changes the URL only. For example, a PUT to `/dav/files/note.txt` creates `note.txt` directly in the selected root.
+
+Use a case-sensitive absolute path up to 1,024 bytes with letters A–Z or a–z, digits, `-`, `.`, `_` or `~` in each segment. A final slash is optional. Empty segments, `.`, `..`, `.blood-dav` and percent escapes are invalid. Include the literal prefix in requests, Destination and tagged If URLs. An authenticated request outside it returns 404 and an outside destination on the same origin returns 403.
+
+## Test a storage quota
+
+Run `./blood-dav --memory --port 0 --quota 1048576` for a 1 MiB limit. Omit `--quota` for unlimited storage or set it to `0` to allow only empty files. Each root has its own allowance. Accounts sharing a root share its limit.
+
+Every collection reports the root’s [RFC 4331](https://www.rfc-editor.org/rfc/rfc4331.html) properties `DAV:quota-used-bytes` and `DAV:quota-available-bytes` on explicit PROPFIND or `include`. The names appear in `propname` and the values are omitted from plain `allprop`. A write that exceeds the limit returns 507 with `DAV:quota-not-exceeded` and leaves the previous data intact.
+
+The limit counts published file lengths, including each copy. Temporary uploads, metadata and filesystem overhead consume extra space. Large requests can still be staged before the quota check. Keep the disk root exclusive to one server. Startup recounts existing files. If you lower the limit below current usage, clients can still read, delete and replace files without increasing usage.
+
 ## Browse a folder
 
 Add `--browse` to show an HTML index when you open a collection URL. For example, start a disposable directory in read-only mode and open the URL printed by the server.
@@ -81,7 +103,7 @@ python3 tests/files.py build/blood-dav
 
 ## Test a client without ETags
 
-Run this example from the extracted [v0.3.0 preview](https://github.com/blood-labs/blood-dav/releases/tag/v0.3.0) folder to test how a client reopens a saved file when the server returns no ETag. Replace `--memory` with a temporary folder for the disk backend.
+Run this example from the extracted [v0.4.0 preview](https://github.com/blood-labs/blood-dav/releases/tag/v0.4.0) folder to test how a client reopens a saved file when the server returns no ETag. Replace `--memory` with a temporary folder for the disk backend.
 
 ```sh
 ./blood-dav --memory --port 0 --omit-etags --log-compact

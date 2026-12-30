@@ -111,7 +111,7 @@ class Protected(Server):
     environment = {**CORS, "BLOOD_DAV_AUTH": "writer:temporary"}
 
     def test_authentication_and_conditionals(self):
-        names = "AUTHORIZATION, Content-Type, Depth, If, If-Match, Lock-Token, Range"
+        names = "AUTHORIZATION, Content-Type, Depth, If, If-Match, Lock-Token, Range, X-OC-Mtime"
         h, _ = self.expect(204, "OPTIONS", "/new", **preflight("PUT", names))
         self.assertNotIn("WWW-Authenticate", h)
         self.assertNotIn("Allow", h)
@@ -129,7 +129,9 @@ class Protected(Server):
         auth = Digest(h["WWW-Authenticate"], "writer:temporary")
         kw = {"Origin": LOCAL, "Authorization": auth}
         data = bytes(range(256)) * 513
-        h, _ = self.expect(201, "PUT", "/new", data, **kw, **{"If-None-Match": "*"})
+        h, _ = self.expect(201, "PUT", "/new", data, **kw, **{"If-None-Match": "*", "X-OC-Mtime": "1"})
+        self.assertIn("x-oc-mtime", fields(h, "Access-Control-Expose-Headers"))
+        self.assertEqual(h["X-OC-Mtime"], "accepted")
         self.assertEqual(h["Access-Control-Allow-Origin"], LOCAL)
         tag = h["ETag"]
         for status, method, headers in [(412, "PUT", {"If-Match": '"stale"'}),

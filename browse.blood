@@ -33,7 +33,7 @@ priv fn browse(state: State, path: str, r: dav.Request) -> dav.Response
         else if a.dir { .Less } else { .Greater }
     }
     let css = style()
-    let title = html(dav.paths.collection(path))
+    let title = html("${r.prefix}${dav.paths.collection(path)}")
     let page = std.bytes.Bytes.new()
     page.push_str("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">")
     page.push_str("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">")
@@ -41,7 +41,7 @@ priv fn browse(state: State, path: str, r: dav.Request) -> dav.Response
     page.push_str("<h1>Index of <bdi>${title}</bdi></h1>")
     if path != "/" {
         let parent = dav.paths.collection(std.path.parent(path) ?? "/")
-        page.push_str("<a rel=\"up\" href=\"${dav.paths.encode(parent)}\">Parent folder</a>")
+        page.push_str("<a rel=\"up\" href=\"${dav.paths.encode(parent, r.prefix)}\">Parent folder</a>")
     }
     if children.is_empty() {
         page.push_str("<p>This folder is empty.</p>")
@@ -49,7 +49,7 @@ priv fn browse(state: State, path: str, r: dav.Request) -> dav.Response
         page.push_str("<table><thead><tr><th scope=\"col\">Name</th><th scope=\"col\">Size</th></tr></thead><tbody>")
         for child in children {
             let name = html(std.path.file_name(child.path) ?? "")
-            let href = dav.paths.encode(child.path)
+            let href = dav.paths.encode(child.path, r.prefix)
             let slash = if child.dir { "/" } else { "" }
             let size = if child.dir { "Folder" } else if child.size == 1 { "1 byte" } else { "${child.size} bytes" }
             page.push_str("<tr><td><a href=\"${href}${slash}\"><bdi>${name}${slash}</bdi></a></td><td>${size}</td></tr>")
