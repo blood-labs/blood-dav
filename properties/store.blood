@@ -200,18 +200,18 @@ pub fn remove(mut s: Store, path: str) {
     }
 }
 
-pub fn copy(mut s: Store, src: str, dst: str, is_move: bool, shallow: bool) {
+pub fn transfer(mut s: Store, src: str, dst: str, operation: dav.Transfer) {
     if src == dst { return }
     remove(mut s, dst)
     let keys = Vec.new<str>()
     for key in s.records.keys_view() {
-        if key == src || (!shallow && dav.paths.within(key, src)) {
+        if key == src || (!(operation is .ShallowCopy) && dav.paths.within(key, src)) {
             keys.push(key.clone())
         }
     }
     for key in keys {
         let name = "${dst}${key[src.len()..]}"
-        let value = if is_move { s.records.remove(key) } else { s.records.lookup(key) }
+        let value = if operation is .Move { s.records.remove(key) } else { s.records.lookup(key) }
         if value is .Some(props) { s.records.insert(name, props) }
     }
 }

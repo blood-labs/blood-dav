@@ -43,7 +43,7 @@ test "a failed storage call or interruption before mutation leaves metadata unch
         defer { std.r#test.TempDir.close(move dir) ?? () }
         let s = seed(dir.path())?
         let pending = s.clone()
-        copy(mut pending, "/a", "/b", true, false)
+        transfer(mut pending, "/a", "/b", .Move)
         assert prepare(s, pending, dir.path())
         assert finish(dir.path(), false)
         assert prepare(s, pending, dir.path())
@@ -60,7 +60,7 @@ test "interrupted COPY before the success marker refuses a changed tree" {
         defer { std.r#test.TempDir.close(move dir) ?? () }
         let s = seed(dir.path())?
         let next = s.clone()
-        copy(mut next, "/a", "/b", false, false)
+        transfer(mut next, "/a", "/b", .Copy)
         assert prepare(s, next, dir.path())
         let _ = std.sys.Fs.copy_file(dir.join("a"), dir.join("b"))?
         assert !finish(dir.path(), false)
@@ -76,7 +76,7 @@ test "committed MOVE replays both property paths on restart" {
         defer { std.r#test.TempDir.close(move dir) ?? () }
         let s = seed(dir.path())?
         let next = s.clone()
-        copy(mut next, "/a", "/b", true, false)
+        transfer(mut next, "/a", "/b", .Move)
         assert prepare(s, next, dir.path())
         std.sys.Fs.rename(dir.join("a"), dir.join("b"))?
         std.sys.Fs.rename(dir.join(".blood-dav/properties.pending"), dir.join(".blood-dav/properties.committed"))?
@@ -104,7 +104,7 @@ test "a normal COPY publishes the staged snapshot and leaves no active marker" {
         defer { std.r#test.TempDir.close(move dir) ?? () }
         let s = seed(dir.path())?
         let next = s.clone()
-        copy(mut next, "/a", "/b", false, false)
+        transfer(mut next, "/a", "/b", .Copy)
         assert prepare(s, next, dir.path())
         let _ = std.sys.Fs.copy_file(dir.join("a"), dir.join("b"))?
         assert finish(dir.path(), true)

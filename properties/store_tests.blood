@@ -48,8 +48,8 @@ test "PROPPATCH preserves namespaces, embedded XML and text across moves" {
     assert stored.contains("<k:b>C</k:b>")
     assert stored.contains("xml:lang=\"en\"")
     assert stored.contains("A &amp; B")
-    copy(mut s, "/a", "/b", false, false)
-    copy(mut s, "/a", "/c", true, false)
+    transfer(mut s, "/a", "/b", .Copy)
+    transfer(mut s, "/a", "/c", .Move)
     assert text(find(s, [item("/b/file")], ASK)).contains("200 OK")
     assert text(find(s, [item("/c/file")], ASK)).contains("200 OK")
     assert text(find(s, [entry], ASK)).contains("404 Not Found")
@@ -186,4 +186,18 @@ test "reject duplicate expanded attributes and reserved namespace bindings" {
     assert parse("<v xmlns='urn:key' xmlns:a='urn:key' a:id='x' id='y'/>").is_some()
     assert parse("<v xmlns:q='http://www.w3.org/XML/1998/namespace'/>").is_none()
     assert parse("<v xmlns='http://www.w3.org/2000/xmlns/'/>").is_none()
+}
+
+test "a shallow copy replaces destination properties without copying descendants" {
+    let s = init()
+    let src = dav.Entry { path: "/a", dir: true }
+    let dst = dav.Entry { path: "/b", dir: true }
+    assert text(patch(mut s, src, SET)).contains("200 OK")
+    assert text(patch(mut s, item("/a/file"), SET)).contains("200 OK")
+    assert text(patch(mut s, item("/b/old"), SET)).contains("200 OK")
+    transfer(mut s, "/a", "/b", .ShallowCopy)
+    assert text(find(s, [dst], ASK)).contains("200 OK")
+    assert text(find(s, [item("/b/file")], ASK)).contains("404 Not Found")
+    assert text(find(s, [item("/b/old")], ASK)).contains("404 Not Found")
+    assert text(find(s, [item("/a/file")], ASK)).contains("200 OK")
 }
