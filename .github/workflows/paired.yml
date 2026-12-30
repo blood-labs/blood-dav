@@ -81,10 +81,20 @@ jobs:
         run: |
           mkdir reports
           python3 -B candidate/benchmarks/runner.py "${{ matrix.runner }}" reports/runner.json >> "$GITHUB_STEP_SUMMARY"
-          python3 -B candidate/benchmarks/paired.py \
-            --baseline baseline/build/blood-dav --previous previous/build/blood-dav \
-            --candidate candidate/build/blood-dav --cycles 36 \
-            --output reports/paired.json >> "$GITHUB_STEP_SUMMARY"
+          run_comparison() {
+            local label="$1"
+            shift
+            python3 -B candidate/benchmarks/paired.py \
+              --baseline baseline/build/blood-dav --previous previous/build/blood-dav \
+              --candidate candidate/build/blood-dav --cycles 36 \
+              --output "reports/$label.json" "$@" >> "$GITHUB_STEP_SUMMARY"
+          }
+          status=0
+          run_comparison paired || status=1
+          run_comparison memory --storage memory || status=1
+          run_comparison typed-disk --typed || status=1
+          run_comparison typed-memory --storage memory --typed || status=1
+          exit "$status"
       - name: Retain raw samples including failures
         if: always() && hashFiles('reports/*.json') != ''
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

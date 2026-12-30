@@ -1,6 +1,7 @@
 """Self-contained checks for the release comparison and report calculations."""
 import itertools
 import unittest
+from unittest.mock import patch
 
 import paired
 
@@ -13,6 +14,19 @@ def sample(value):
 
 
 class Comparison(unittest.TestCase):
+    def test_only_typed_puts_add_a_content_type(self):
+        client = paired.Client(0)
+        with patch.object(paired.ci.Client, "request") as request:
+            client.request("PUT", "/name", b"body")
+            request.assert_called_with("PUT", "/name", b"body")
+            client.typed = True
+            client.request("PUT", "/name", b"body")
+            request.assert_called_with("PUT", "/name", b"body", **{"Content-Type": "text/plain"})
+            client.request("GET", "/name")
+            request.assert_called_with("GET", "/name")
+            client.request("PROPFIND", "/", **{"Content-Type": "application/xml"})
+            request.assert_called_with("PROPFIND", "/", **{"Content-Type": "application/xml"})
+
     def test_order_balances_every_position(self):
         names = ["v0.5.0", "v0.6.0", "candidate"]
         order = list(paired.orders(names, 36))

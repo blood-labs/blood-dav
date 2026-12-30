@@ -16,6 +16,19 @@ python3 -B benchmarks/paired.py --baseline ../v0.5.0/build/blood-dav \
 
 Omit `--previous` for two builds. The tool checks release version strings and records SHA-256 hashes. Local paths alone cannot prove which source produced a binary. Use the exact linked commits for the reference builds. The candidate commit comes from `GITHUB_SHA` in CI.
 
+## Storage and upload controls
+
+The job runs the command above four times in separate batches. Each batch has its own temporary roots, validation, 36 trials per build and report. Append these options to reproduce one batch, choosing a different output file each time.
+
+| Report | Additional options | PUT Content-Type |
+|---|---|---|
+| `paired.json` | none | omitted |
+| `memory.json` | `--storage memory` | omitted |
+| `typed-disk.json` | `--typed` | `text/plain` |
+| `typed-memory.json` | `--storage memory --typed` | `text/plain` |
+
+All four use the same file bytes and request sequence. The typed control adds just the PUT header that causes v0.5.0 to persist representation metadata on disk. Memory mode starts the server with `--memory` and checks the unused disk root stays empty. Compare revisions within a batch. Keep the original plain disk result separate when reporting changes.
+
 ## Reading the measurements
 
 - Each build has a separate untimed conditional-write check. Then each cycle runs every build once. A seeded shuffle uses all six permutations before repeating, or both orders for two builds. Use complete blocks.
