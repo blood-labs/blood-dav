@@ -1,8 +1,7 @@
 namespace dav.properties
 
 // GET, HEAD and PROPFIND share the same validated representation fields.
-// New PUTs without metadata need no sidecar. An overwrite without a field
-// leaves its old value intact (RFC 4918 sections 9.7.1 and 15.3–15.5).
+// An omitted field retains its old value (RFC 4918 §§9.7.1 and 15.3–15.5).
 priv const DEFAULT_TYPE: str = "application/octet-stream"
 
 priv fn representation(name: Name) -> bool {
@@ -160,11 +159,22 @@ pub fn put(mut files: dav.storage.Store, mut s: Store, path: str, r: dav.Request
     let lang = r.headers.get("content-language") ?? ""
     let update_type = !media.is_empty() && media != header(s, path, "getcontenttype")
     let update_lang = !lang.is_empty() && lang != header(s, path, "getcontentlanguage")
-    if !update_type && !update_lang { return write_body(mut files, path, r, modified) }
+    let new_file = !dav.storage.mapped(files, path, false)
+    if !new_file && !update_type && !update_lang { return write_body(mut files, path, r, modified) }
 
-    let next = s.clone()
+    let next = if new_file { init() } else { s.clone() }
+    if new_file { created(mut next, path) }
     if update_type { apply_header(mut next, path, "getcontenttype", media) }
     if update_lang { apply_header(mut next, path, "getcontentlanguage", lang) }
+    if new_file {
+        if !prepare_addition(s, files.root, next) { return 507 }
+        let code = write_body(mut files, path, r, modified)
+        if !finish_addition(mut s, files.root, move next, code == 201) {
+            blocked = true
+            return 507
+        }
+        return code
+    }
     if !prepare(s, next, files.root) { return 507 }
     let code = write_body(mut files, path, r, modified)
     if !finish(files.root, code < 300) {

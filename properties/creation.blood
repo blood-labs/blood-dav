@@ -1,0 +1,32 @@
+namespace dav.properties
+
+// RFC 4918 §15.1. The disk API does not supply birth time. Record it at
+// creation, never infer it from a client timestamp or a later metadata edit.
+priv fn stamp(mut s: Store, path: str, instant: str) {
+    let name = dav_name("creationdate")
+    let props = without(s.records.remove(path) ?? [], name)
+    let xml = "<D:creationdate xmlns:D=\"DAV:\">${instant}</D:creationdate>"
+    props.push(Property { name, xml })
+    s.records.insert(path.clone(), props)
+}
+
+pub fn created(mut s: Store, path: str) needs { std.sys.Clock } {
+    stamp(mut s, path, std.time.format_rfc3339(std.sys.Clock.wall()))
+}
+
+// Include copied members even if they predate this server. Only the storage
+// operation can commit this proposed snapshot. MOVE already carries records.
+pub fn copied(mut s: Store, files: dav.storage.Store, src: str, dst: str, recursive: bool)
+    needs { std.sys.Clock, std.sys.Fs } fails { std.sys.IoError } {
+    let instant = std.time.format_rfc3339(std.sys.Clock.wall())
+    stamp(mut s, dst, instant)
+    if !recursive { return }
+    let dirs = [src.clone()].to_vec()
+    while (try dirs.pop()) is .Ok(dir) {
+        for item in dav.storage.list(files, dir, false)? {
+            let suffix = item.path[src.len()..]
+            stamp(mut s, "${dst}${suffix}", instant)
+            if item.dir { dirs.push(item.path.clone()) }
+        }
+    }
+}
