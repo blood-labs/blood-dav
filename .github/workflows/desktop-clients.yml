@@ -1,0 +1,110 @@
+name: Desktop clients
+
+'on':
+  workflow_dispatch:
+  pull_request:
+    branches: [integration, main]
+    paths:
+      - .github/workflows/desktop-clients.yml
+      - tests/desktop_clients.py
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    name: Linux desktop clients
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build the locked server
+        run: |
+          archive=blood-0.0.26-linux-x86_64.tar.gz
+          curl -fsSL --retry 3 "https://github.com/anomalyco/blood/releases/download/v0.0.26/$archive" -o "$RUNNER_TEMP/$archive"
+          echo "48d8559540831112ae35d5699db990eec5176566eee8e3ac29505fd34e62c1e6  $RUNNER_TEMP/$archive" | sha256sum --check
+          mkdir "$RUNNER_TEMP/blood"
+          tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP/blood"
+          export PATH="$RUNNER_TEMP/blood:$PATH"
+          blood pkg fetch
+          git diff --exit-code HEAD -- package.lock package.blood
+          BLOOD_OFFLINE=1 make BLOOD='blood --frozen' release
+      - name: Prepare clients on the disposable hosted VM
+        run: |
+          sudo -n apt-get -qq update
+          sudo -n env DEBIAN_FRONTEND=noninteractive apt-get install -qy --no-install-recommends davfs2 gvfs-backends dbus-daemon libglib2.0-bin
+          dpkg-query -W davfs2 gvfs-backends libglib2.0-bin
+          uname -r
+      - name: Exercise both stores in a loopback-only namespace
+        run: |
+          sudo -n unshare --net --mount --fork -- bash -eu -c '
+            ip link set lo up
+            # Only this private mount namespace sees the test configuration.
+            # davfs2 1.7.0 needs a larger FUSE buffer on recent kernels.
+            conf=$(mktemp)
+            trap "rm -f $conf" EXIT
+            printf "buf_size 64\nask_auth 0\ndelay_upload 0\n" > "$conf"
+            mount --bind "$conf" /etc/davfs2/davfs2.conf
+            rm -f "$conf"
+            exec sudo -n -u "$1" -- dbus-run-session -- bash -s
+          ' runner "$(id -un)" <<'CLIENTS'
+          set -eu
+          result=0
+          for client in gvfs davfs2; do
+            python3 -B tests/desktop_clients.py build/blood-dav "$client" --disposable || result=1
+            if python3 -B tests/desktop_clients.py build/blood-dav "$client" --disposable --read-only; then
+              echo "Read-only workflow completed"
+            elif [ "$?" = 78 ]; then
+              echo "::warning::$client refused read-only discovery. No read-only mount verified."
+            else
+              result=1
+            fi
+          done
+          exit "$result"
+          CLIENTS
+
+  windows:
+    name: Redirector on ${{ matrix.runner }}
+    strategy:
+      matrix:
+        runner: [windows-2022, windows-2025]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    steps:
+      - name: Check for an existing WebDAV redirector
+        id: redirector
+        shell: pwsh
+        run: |
+          Get-CimInstance Win32_OperatingSystem | Select-Object Caption, Version, BuildNumber
+          $service = Get-Service -Name WebClient -ErrorAction SilentlyContinue
+          if (!$service -or $service.StartType -eq 'Disabled') {
+            Write-Output '::notice::UNAVAILABLE Windows WebClient. No redirector tests executed.'
+            exit 0
+          }
+          'available=yes' >> $env:GITHUB_OUTPUT
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.redirector.outputs.available == 'yes'
+        with:
+          persist-credentials: false
+      - name: Build and test the existing Windows client
+        if: steps.redirector.outputs.available == 'yes'
+        shell: pwsh
+        run: |
+          $file = Join-Path $env:RUNNER_TEMP 'blood.zip'
+          Invoke-WebRequest 'https://github.com/anomalyco/blood/releases/download/v0.0.26/blood-0.0.26-windows-x86_64.zip' -OutFile $file
+          if ((Get-FileHash $file -Algorithm SHA256).Hash -ne '99ce754484151e748bb0a02d67c5e2889c25ba56f1b1a805a28bc4d96d3f3cbb') { throw 'Archive digest mismatch' }
+          $tools = Join-Path $env:RUNNER_TEMP 'blood'
+          Expand-Archive $file -DestinationPath $tools
+          $compiler = (Get-ChildItem $tools -Filter blood.exe -Recurse | Select-Object -First 1).FullName
+          & $compiler pkg fetch
+          if ($LASTEXITCODE) { throw 'Package fetch failed' }
+          git diff --exit-code HEAD -- package.lock package.blood
+          if ($LASTEXITCODE) { throw 'Package drift' }
+          $env:BLOOD_OFFLINE = '1'
+          & $compiler --frozen build --release -o blood-dav.exe
+          if ($LASTEXITCODE) { throw 'Build failed' }
+          python -B tests/desktop_clients.py blood-dav.exe windows --disposable
+          if ($LASTEXITCODE) { throw 'Write test failed' }
+          python -B tests/desktop_clients.py blood-dav.exe windows --disposable --read-only

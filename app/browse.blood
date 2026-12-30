@@ -20,22 +20,34 @@ priv fn style() -> str {
 
 // Use only canonical DAV paths. Absolute path links work even if the
 // collection was requested without its trailing slash or with a query.
-priv fn browse(state: State, path: str, r: dav.Request) -> dav.Response
-    needs { std.sys.Fs, std.sys.Clock } {
+pub const HTML_TYPE: str = "text/html; charset=utf-8"
+
+priv struct Listing {
+    page: std.bytes.Bytes,
+    css: str,
+    tag: str,
+}
+
+priv fn view_mode(state: State) -> DirectoryIndex {
+    if state.read_only && state.index is .Upload { .Html } else { state.index }
+}
+
+priv fn render(files: dav.storage.Store, path: str, prefix: str, mode: DirectoryIndex) -> Listing
+    needs { std.sys.Fs } fails { dav.protocol.Rejected } {
     // Listing names and sizes should never hash the contents of child files.
-    let children = match try dav.storage.list(state.files, path, false) {
+    let children = match try dav.storage.list(files, path, false) {
         .Ok(items) => items,
-        .Err(err) => return status(dav.storage.status(err)),
+        .Err(err) => fail dav.protocol.Rejected { status: dav.storage.status(err) },
     }
-    if children.len() >= 50000 { return status(507) }
+    if children.len() >= 50000 { fail dav.protocol.Rejected { status: 507 } }
     children.sort_by { a, b =>
         if a.dir == b.dir { std.text.cmp(a.path, b.path) }
         else if a.dir { .Less } else { .Greater }
     }
-    let upload = state.index is .Upload && !state.read_only
+    let upload = mode is .Upload
     let css = style()
     if upload { css.push(UPLOAD_STYLE) }
-    let title = html("${r.prefix}${dav.paths.collection(path)}")
+    let title = html("${prefix}${dav.paths.collection(path)}")
     let page = std.bytes.Bytes.new()
     page.push_str("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">")
     page.push_str("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">")
@@ -43,34 +55,62 @@ priv fn browse(state: State, path: str, r: dav.Request) -> dav.Response
     page.push_str("<h1>Index of <bdi>${title}</bdi></h1>")
     if path != "/" {
         let parent = dav.paths.collection(std.path.parent(path) ?? "/")
-        page.push_str("<a rel=\"up\" href=\"${dav.paths.encode(parent, r.prefix)}\">Parent folder</a>")
+        page.push_str("<a rel=\"up\" href=\"${dav.paths.encode(parent, prefix)}\">Parent folder</a>")
     }
-    if upload { upload_form(mut page, dav.paths.encode(dav.paths.collection(path), r.prefix)) }
+    if upload { upload_form(mut page, dav.paths.encode(dav.paths.collection(path), prefix)) }
     if children.is_empty() {
         page.push_str(if upload { "<p id=\"empty\">This folder is empty.</p>" } else { "<p>This folder is empty.</p>" })
     } else {
         page.push_str("<table><thead><tr><th scope=\"col\">Name</th><th scope=\"col\">Size</th></tr></thead><tbody>")
         for child in children {
             let name = html(std.path.file_name(child.path) ?? "")
-            let href = dav.paths.encode(child.path, r.prefix)
+            let href = dav.paths.encode(child.path, prefix)
             let slash = if child.dir { "/" } else { "" }
             let size = if child.dir { "Folder" } else if child.size == 1 { "1 byte" } else { "${child.size} bytes" }
             page.push_str("<tr><td><a href=\"${href}${slash}\"><bdi>${name}${slash}</bdi></a></td><td>${size}</td></tr>")
-            if page.len() > dav.protocol.MAX_BODY { return status(507) }
+            if page.len() > dav.protocol.MAX_BODY { fail dav.protocol.Rejected { status: 507 } }
         }
         page.push_str("</tbody></table>")
     }
     page.push_str("</main></body></html>")
-    if page.len() > dav.protocol.MAX_BODY { return status(507) }
+    if page.len() > dav.protocol.MAX_BODY { fail dav.protocol.Rejected { status: 507 } }
     let tag = "\"${std.enc.base64_str(std.crypto.sha256(page), .UrlNoPad)}\""
+    Listing { page, css, tag }
+}
+
+// Use the exact same rendering under the request mutex for every validator.
+pub fn listing_metadata(files: dav.storage.Store, mut entry: dav.Entry, prefix: str, mode: DirectoryIndex)
+    -> u16 needs { std.sys.Fs } {
+    if !entry.dir || mode is .Disabled || entry.html { return 0 }
+    match try render(files, entry.path, prefix, mode) {
+        .Ok(listing) => {
+            entry.html = true
+            entry.size = listing.page.len()
+            entry.etag = listing.tag.clone()
+            0
+        },
+        .Err(e) => e.status,
+    }
+}
+
+priv fn browse(state: State, path: str, r: dav.Request) -> dav.Response
+    needs { std.sys.Fs, std.sys.Clock } {
+    let mode = view_mode(state)
+    let listing = match try render(state.files, path, r.prefix, mode) {
+        .Ok(value) => value,
+        .Err(e) => return status(e.status),
+    }
+    let tag = listing.tag
+    let page = listing.page
+    let css = listing.css
     let headers = "Cache-Control: private, no-store\r\n"
     if state.tags is .Send { headers.push("ETag: ${tag}\r\n") }
     let code = dav.conditions.check_generated(r, tag)
     if code != 0 { return dav.Response { status: code, headers } }
     let hash = std.enc.base64_str(std.crypto.sha256(std.bytes.of_str(css)), .Standard)
-    headers.push("Content-Type: text/html; charset=utf-8\r\nX-Content-Type-Options: nosniff\r\n")
+    headers.push("Content-Type: ${HTML_TYPE}\r\nX-Content-Type-Options: nosniff\r\n")
     headers.push("Content-Security-Policy: default-src 'none'; style-src 'sha256-${hash}'; ")
-    if upload {
+    if mode is .Upload {
         let script = std.enc.base64_str(std.crypto.sha256(std.bytes.of_str(UPLOAD_SCRIPT)), .Standard)
         headers.push("script-src 'sha256-${script}'; connect-src 'self'; ")
     }
@@ -80,5 +120,5 @@ priv fn browse(state: State, path: str, r: dav.Request) -> dav.Response
         headers.push("Content-Length: ${page.len()}\r\n")
         return dav.Response { status: 200, headers }
     }
-    dav.Response { status: 200, headers, body: std.bytes.Bytes.into_vec(move page) }
+    dav.Response { status: 200, headers, body: .Buffered { bytes: std.bytes.Bytes.into_vec(move page) } }
 }

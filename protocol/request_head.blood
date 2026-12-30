@@ -1,0 +1,129 @@
+namespace dav.protocol
+
+// Keep extension method tokens intact. Blood 0.0.26's http.Method excludes DAV.
+pub const MAX_TARGET: u64 = 8192
+pub const MAX_HEAD: u64 = 16384
+pub const MAX_BODY: u64 = 16777216
+pub const MAX_DISK: u64 = 8589934592
+pub const MAX_LINE: u64 = 1024
+
+@derive(Copy)
+pub struct Rejected { pub status: u16 }
+
+pub struct Head {
+    pub request: dav.Request,
+    pub length: u64 = 0,
+    pub chunked: bool = false,
+    pub expect_continue: bool = false,
+    pub close: bool = false,
+}
+
+priv fn token(s: str) -> bool {
+    if s.is_empty() { return false }
+    for c in s.chars() {
+        if c >= 48 && c <= 57 || c >= 65 && c <= 90 || c >= 97 && c <= 122 { continue }
+        if c == 33 || c >= 35 && c <= 39 || c == 42 || c == 43 || c == 45 || c == 46
+            || c == 94 || c == 95 || c == 96 || c == 124 || c == 126 { continue }
+        return false
+    }
+    true
+}
+
+priv fn valid_value(s: str) -> bool {
+    for c in s.chars() {
+        if (c < 32 && c != 9) || c == 127 { return false }
+    }
+    true
+}
+
+priv fn length_of(value: str) -> u64 fails { Rejected } {
+    if value.is_empty() { fail Rejected { status: 400 } }
+    for c in value.chars() {
+        if c < 48 || c > 57 { fail Rejected { status: 400 } }
+    }
+    let n = std.num.parse_u64(value) ?? (MAX_DISK + 1)
+    if n > MAX_DISK { fail Rejected { status: 413 } }
+    n
+}
+
+priv fn wants_close(value: str) -> bool {
+    for part in value.split(",") {
+        if part.trim().eq_ignore_ascii_case("close") { return true }
+    }
+    false
+}
+
+// Combine comma-list fields in wire order (RFC 9110 §5.2). Keep
+// singleton, authentication and framing fields on the strict path.
+priv fn list_field(name: str) -> bool {
+    name == "if-match" || name == "if-none-match" || name == "timeout" ||
+    name == "accept" || name == "accept-encoding" || name == "accept-language" ||
+    name == "content-language" || name == "content-encoding" || name == "connection" ||
+    name == "cache-control" || name == "pragma" || name == "via" || name == "prefer" ||
+    name == "te" || name == "trailer"
+}
+
+// The caller removes the final CRLF CRLF. No bytes from a later exchange are
+// consumed here. Reject conflicting framing before invoking the application.
+pub fn parse_head(raw: [u8]) -> Head fails { Rejected } {
+    if raw.len > MAX_HEAD { fail Rejected { status: 431 } }
+    let lines = (std.text.from_utf8_slice(raw) ?? "").split("\r\n")
+    if lines.len() > 101 { fail Rejected { status: 431 } }
+    if lines.is_empty() { fail Rejected { status: 400 } }
+    let line = lines[0].split(" ")
+    if line.len() != 3 || !token(line[0]) || !valid_value(line[1]) || line[2] != "HTTP/1.1" {
+        fail Rejected { status: 400 }
+    }
+    if line[1].len() > MAX_TARGET { fail Rejected { status: 414 } }
+    if line[1].contains("\t") || line[1].contains("#") { fail Rejected { status: 400 } }
+    if !line[1].starts_with("/") && !(line[1] == "*" && line[0] == "OPTIONS") &&
+        !line[1].contains("://") { fail Rejected { status: 400 } }
+    let headers = Map.new<str, str>()
+    let i: u64 = 1
+    while i < lines.len() {
+        let field = lines[i]
+        let colon = field.find(":") ?? 0
+        if colon == 0 || !token(field[..colon]) || !valid_value(field[colon+1..]) { fail Rejected { status: 400 } }
+        let name = field[..colon].lower()
+        let value = field[colon+1..].trim()
+        if headers.get_view(name) is .Some(prior) {
+            if !list_field(name) { fail Rejected { status: 400 } }
+            value = "${prior}, ${value}"
+        }
+        headers.insert(name, value)
+        i += 1
+    }
+    if !dav.paths.valid_host(headers.get("host") ?? "") { fail Rejected { status: 400 } }
+    let chunked = headers.contains("transfer-encoding")
+    if chunked && headers.contains("content-length") { fail Rejected { status: 400 } }
+    if chunked && !(headers.get("transfer-encoding") ?? "").eq_ignore_ascii_case("chunked") {
+        fail Rejected { status: 501 }
+    }
+    let length = length_of(headers.get("content-length") ?? "0")?
+    let expect_continue = headers.contains("expect")
+    if expect_continue && !(headers.get("expect") ?? "").eq_ignore_ascii_case("100-continue") {
+        fail Rejected { status: 417 }
+    }
+    let close = wants_close(headers.get("connection") ?? "")
+    let request = dav.Request { method: line[0].clone(), target: line[1].clone(), headers }
+    Head { request, length, chunked, expect_continue, close }
+}
+
+pub fn chunk_size(line: [u8], available: u64) -> u64 fails { Rejected } {
+    let size: u64 = 0
+    let digits = std.bytes.find_byte(line, 0, line.len, 59u8)
+    if digits == 0 { fail Rejected { status: 400 } }
+    let i: u64 = 0
+    while i < digits {
+        let c = line[i].to_u64()
+        let digit = if c >= 48 && c <= 57 { c - 48 }
+            else if c >= 65 && c <= 70 { c - 55 }
+            else if c >= 97 && c <= 102 { c - 87 }
+            else { fail Rejected { status: 400 } }
+        if size > available / 16 { fail Rejected { status: 413 } }
+        size = 16 * size + digit
+        if size > available { fail Rejected { status: 413 } }
+        i += 1
+    }
+    size
+}

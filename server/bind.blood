@@ -1,0 +1,37 @@
+namespace dav.server
+
+priv fn loopback(ip: std.sys.Ipv4Addr) -> bool {
+    ip.octets()[0] == 127
+}
+
+// RFC 1918 private addresses and RFC 6598 shared space (also used by
+// Tailscale). An address alone says nothing about the identity of a peer.
+priv fn development(ip: std.sys.Ipv4Addr) -> bool {
+    let bytes = ip.octets()
+    bytes[0] == 10 ||
+        (bytes[0] == 172 && bytes[1] >= 16 && bytes[1] <= 31) ||
+        (bytes[0] == 192 && bytes[1] == 168) ||
+        (bytes[0] == 100 && bytes[1] >= 64 && bytes[1] <= 127)
+}
+
+pub fn parse_bind(raw: str) -> Option<std.sys.Ipv4Addr> {
+    let .Ok(ip) = try std.sys.Ipv4Addr.parse(raw) else { return .None }
+    if ip.text() != raw || (!loopback(ip) && !development(ip)) { return .None }
+    .Some(ip)
+}
+
+// The caller derives auth.secure from the successfully loaded TLS server.
+// Require an exact active interface address even on hosts that permit
+// binding nonlocal addresses. Never guess an interface or fall back.
+priv fn endpoint(ip: std.sys.Ipv4Addr, port: u16, auth: dav.auth.Config, active: Vec<std.sys.Ipv4Addr>)
+    -> std.sys.SocketAddr fails { std.sys.IoError } {
+    if !loopback(ip) {
+        if !development(ip) || !auth.secure || !dav.auth.required(auth) {
+            fail std.sys.IoError { kind: .Invalid, path: "--bind requires a private address, TLS and BLOOD_DAV_AUTH" }
+        }
+        if !active.contains(ip) {
+            fail std.sys.IoError { kind: .Invalid, path: "--bind address is not assigned to an active interface" }
+        }
+    }
+    std.sys.SocketAddr.v4(ip, port)
+}

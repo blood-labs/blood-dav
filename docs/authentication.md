@@ -1,6 +1,16 @@
 # Authentication and transport
 
-blood-dav listens on 127.0.0.1 by default. Use synthetic data and temporary credentials. The [Blood TLS implementation](https://github.com/anomalyco/blood/blob/v0.0.26/pkg/README.md) is pre-alpha and unaudited. No third-party library is required at runtime. Neither the TLS option nor passing a compatibility suite qualifies this server for public or production use.
+blood-dav listens on 127.0.0.1 by default. Use synthetic data and temporary credentials on an isolated development machine or CI worker. No third-party library is required at runtime.
+
+## When to reassess experimental HTTPS
+
+**Upstream TLS.** The [pinned Blood packages](../package.lock) provide TLS 1.3. Blood describes [its implementation](https://github.com/anomalyco/blood/blob/v0.0.26/pkg/tls/README.md) as pre-alpha and unaudited. Blood publishes an [audit guide](https://github.com/anomalyco/blood/blob/v0.0.26/pkg/tls/tls-audit-onboarding.md) but lists no [production milestone](https://github.com/anomalyco/blood/milestones) for TLS.
+
+**Server integration.** blood-dav [loads one server identity at startup](../server/tls.blood) and serves HTTP/1.1. [All 24 HTTPS workflows passed on macOS in v0.6.0](clients.md#what-worked-on-macos). Those results establish compatibility for the clients and settings tested. [Public, proxied and production deployments remain unsupported](../SECURITY.md).
+
+**When to revisit.** Look for updated [upstream guidance](https://github.com/anomalyco/blood/tree/dev/pkg/tls) and an independent review covering the version we would ship. Review blood-dav’s certificate loading, authentication and connection handling separately, then rerun the [HTTPS tests](../tests/tls.py) and client matrix before changing the support policy.
+
+The [32-client benchmark issue](https://github.com/blood-labs/blood-dav/issues/153) involved Digest over plain HTTP. The [fix](https://github.com/blood-labs/blood-dav/pull/166) changed the benchmark driver. Those requests never negotiated TLS.
 
 ## Choose a listener
 
@@ -16,7 +26,7 @@ Omit `--bind` to keep the default. The following command explicitly selects loop
 
 Before binding off loopback, configure **all three** of `BLOOD_DAV_AUTH`, `BLOOD_DAV_TLS_CERT` and `BLOOD_DAV_TLS_KEY` as described below. Use a certificate valid for the address or hostname that clients use. Startup fails if authentication or TLS cannot be initialized. Read-only mode and [CORS](#browser-access-with-cors) leave these requirements in place.
 
-The [policy tests](../transport/bind.blood) use synthetic addresses and simulated settings. The [HTTP](../tests/bind.py) and [HTTPS](../tests/tls.py) fixtures open sockets only on loopback. The [isolated Linux guest](../scripts/linux/README.md#toolchain-and-guest) also exercises private and shared addresses assigned to guest loopback. The [isolated Ethernet test](../CONTRIBUTING.md#test-a-private-listener-on-disposable-linux) sends requests between separate Linux network namespaces. These fixtures do not test a real LAN, VPN or another device.
+The [policy tests](../server/bind_tests.blood) use synthetic addresses and simulated settings. The [HTTP](../tests/bind.py) and [HTTPS](../tests/tls.py) fixtures open sockets only on loopback. The [isolated Linux guest](../scripts/linux/README.md#toolchain-and-guest) also exercises private and shared addresses assigned to guest loopback. The [isolated Ethernet test](../CONTRIBUTING.md#test-a-private-listener-on-disposable-linux) sends requests between separate Linux network namespaces. These fixtures do not test a real LAN, VPN or another device.
 
 ## Choose a local mode
 
@@ -76,13 +86,13 @@ An allowed page can read responses with credentials, including authentication ch
 
 - A bodyless OPTIONS with `Origin` and `Access-Control-Request-Method` checks only the configured origin, method and optional `Access-Control-Request-Headers`. Success returns 204 before authentication without looking up a path. A disallowed combination returns 403 without a grant. Ordinary OPTIONS keeps its existing authentication and resource discovery.
 - Read-only servers allow preflight for OPTIONS, GET, HEAD and PROPFIND. If any account can write, preflight also allows PUT, [PATCH](partial-uploads.md), MKCOL, DELETE, COPY, MOVE, PROPPATCH, LOCK and UNLOCK. The actual request still checks the authenticated user’s folder and permissions.
-- The [header lists](../protocol/cors.blood) include Authorization, Content-Type, Depth, Destination, Overwrite, If, Lock-Token, Timeout, Range, X-Update-Range and HTTP validators. Actual responses expose ETag, Lock-Token, Accept-Patch, DAV, Allow, WWW-Authenticate and range metadata even on challenges or conditional failures. The server varies responses by Origin and OPTIONS by both preflight request fields as well.
+- The [header lists](../cors/policy.blood) include Authorization, Content-Type, Depth, Destination, Overwrite, If, Lock-Token, Timeout, Range, X-Update-Range and HTTP validators. Actual responses expose ETag, Lock-Token, Accept-Patch, DAV, Allow, WWW-Authenticate and range metadata even on challenges or conditional failures. The server varies responses by Origin and OPTIONS by both preflight request fields as well.
 
 Run `make check` for [HTTP exchanges](../tests/cors.py) and `make check-tls` for [verified HTTPS](../tests/tls.py). These fixtures send browser-shaped requests on loopback and check the wire responses. They do not exercise a browser engine.
 
 ## Protocol decisions
 
-- [RFC 4918 §20.1](https://www.rfc-editor.org/rfc/rfc4918.html#section-20.1) requires Digest and protects Basic credentials in transit. The [verifier](../auth.blood) implements [RFC 7616](https://www.rfc-editor.org/rfc/rfc7616.html#section-3) using Blood's SHA-256, constant-time comparison and system randomness. It accepts `qop=auth`, with the exact method and request target. It supports hashed usernames. It does not negotiate MD5, auth-int or session algorithms.
+- [RFC 4918 §20.1](https://www.rfc-editor.org/rfc/rfc4918.html#section-20.1) requires Digest and protects Basic credentials in transit. The [verifier](../auth/challenges.blood) implements [RFC 7616](https://www.rfc-editor.org/rfc/rfc7616.html#section-3) using Blood's SHA-256, constant-time comparison and system randomness. It accepts `qop=auth`, with the exact method and request target. It supports hashed usernames. It does not negotiate MD5, auth-int or session algorithms.
 - Each challenge has a random nonce, a five-minute lifetime and a 64-count window for concurrent requests. The process holds at most 512 challenges. A valid response to an expired or evicted challenge receives a fresh challenge with `stale=true`. Restart invalidates the entire store. Authentication runs once per actual request, before a 100 response, PUT staging or access to the target.
 - [RFC 4918 §6.4](https://www.rfc-editor.org/rfc/rfc4918.html#section-6.4) binds write privileges to the authenticated creator **and** the lock token. Client-supplied owner XML is descriptive. Independent shared lock holders must use their own tokens. Anonymous callers share one identity and cannot be distinguished by account. Locks end on restart unless you enable [disk persistence](persistent-locks.md).
 - TLS termination runs inside the server with the official [tls](https://github.com/anomalyco/blood/tree/v0.0.26/pkg/tls) and [tls.io](https://github.com/anomalyco/blood/tree/v0.0.26/pkg/tls/io) packages locked in [package.lock](../package.lock). The direct HTTP path does not initiate a TLS handshake.

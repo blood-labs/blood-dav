@@ -1,0 +1,11 @@
+namespace dav.properties
+
+test "Prefer respects parameters, quoted commas, case and first occurrences" {
+    let both = parse_preferences("other; note=\"a, return=other\", RETURN = \"min\\imal\";x, Depth-NoRoot=\"\"")
+    assert both.minimal && both.no_root
+    let neither = parse_preferences("return=representation,return=minimal,depth-noroot=yes,depth-noroot")
+    assert !neither.minimal && !neither.no_root
+    assert !parse_preferences("return=MINIMAL").minimal
+    assert !parse_preferences("opt=\"ignore, return=minimal").minimal
+    assert !parse_preferences("x=\"foo, depth-noroot\"").no_root
+}

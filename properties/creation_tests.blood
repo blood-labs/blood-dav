@@ -1,0 +1,39 @@
+namespace dav.properties
+
+test "creation dates accept only canonical UTC instants in saved properties" {
+    let s = init()
+    stamp(mut s, "/a", "2026-01-02T03:04:05.006Z")
+    let data = encode_store(s) ?? std.bytes.Bytes.new()
+    assert decode_store(data).is_some()
+    for bad in ["", "2026-02-30T03:04:05Z", "2026-01-01T00:00:00+01:00", "<D:prop/>"] {
+        stamp(mut s, "/a", bad)
+        let invalid = encode_store(s) ?? std.bytes.Bytes.new()
+        assert decode_store(invalid).is_none()
+    }
+}
+
+test "interrupted creation refuses an uncertain result and replays a partial committed append once" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer { std.r#test.TempDir.close(move dir) ?? () }
+        let s = seed(dir.path())?
+        let fields = init()
+        created(mut fields, "/new")
+        assert prepare_addition(s, dir.path(), fields)
+        assert load(dir.path())?.records.len() == 1
+        assert prepare_addition(s, dir.path(), fields)
+        std.sys.Fs.write_atomic(dir.join("new"), "file")?
+        assert (try load(dir.path())).is_err()
+
+        let journal = dir.join(".blood-dav/create.committed")?
+        std.sys.Fs.rename(dir.join(".blood-dav/create.pending"), journal)?
+        let file = dir.join(".blood-dav/properties.v1")?
+        let before = std.sys.Fs.stat(file)?.len
+        let data = std.sys.Fs.read_regular_bounded_nofollow(journal, MAX_STORE)?
+        let first = 8 + MAGIC.len()
+        append_record(file, before, data.view_of()[first..first + 3])?
+        assert load(dir.path())?.records.len() == 2
+        assert !std.sys.Fs.exists(journal)?
+        assert load(dir.path())?.records.len() == 2
+    }
+}

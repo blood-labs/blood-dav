@@ -19,6 +19,12 @@ BLOOD_OFFLINE=1 make BLOOD='blood --frozen' release
 
 The last command prints an ephemeral loopback URL. Use disposable data and stop with Ctrl-C. For routine builds, `make release` can fetch packages automatically.
 
+## Find the code
+
+Start at [main.blood](main.blood) for the CLI. Follow a request from the [listener](server/listener.blood) through the [HTTP exchange](server/stream.blood) to [DAV dispatch](app/dispatch.blood). The [request and response types](model.blood) live at the package root.
+
+The folders follow our Blood namespaces. For example, `dav.locks` lives in [locks/](locks/) and `dav.properties` in [properties/](properties/). Keep each native test beside its implementation with the same stem and the `_tests.blood` suffix. Use `blood --frozen map --outline app/dispatch.blood` to inspect a file and `blood --frozen test --list` to check test discovery.
+
 ## Reproduce the Linux checks
 
 Use Python 3 with TLS 1.3 support and the OpenSSL CLI for the temporary certificates. Run the two Make targets in order after fetching dependencies. They both write to the same executable path.
@@ -31,7 +37,13 @@ git diff --exit-code HEAD -- package.blood package.lock
 
 `make check` runs type checks, lint, native tests, CLI checks and the HTTP suites. `make check-release` builds the optimized executable, runs the HTTPS suite and repeats the native, CLI and HTTP checks in release mode. Both check that the executable version matches [package.blood](package.blood).
 
+Run `make lint` for a quick check. Both `make check` and Linux CI run this target. The [project rules](blood-lint.json) enable Blood’s extended naming checks. The [check script](scripts/check_blood.py) rejects advisories, unused definitions and native tests outside sibling `*_tests.blood` files. It uses the compiler’s test list, so examples in comments and strings do not count.
+
 The [Linux workflow](.github/workflows/linux.yml) tests pull requests into both `integration` and `main`, including drafts and retargeted PRs. It also checks that the Ubuntu release builds require only `libc.so.6` as a direct shared library. The [static Linux snapshots](scripts/README.md), [Litmus matrix](docs/conformance.md) and [client checks](docs/clients.md) have separate procedures.
+
+## Reproduce generated cases
+
+Native tests check path round trips and equivalent byte ranges across a bounded set of inputs. Run `python3 -B tests/generated.py ./build/blood-dav` to replay a deterministic sequence of file operations on both backends. Each step checks the collection listing and all file bytes against a Python dictionary. Failures include the seed and operation index. Run with the same Python version to replay a sequence.
 
 ## Test a private listener on disposable Linux
 

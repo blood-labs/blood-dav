@@ -1,0 +1,21 @@
+namespace dav.server
+
+@derive(Copy)
+pub enum LogMode { Off, Full, Compact }
+
+priv fn log_method(method: str) -> str {
+    if method.len() <= 32 { method.clone() } else { "-" }
+}
+
+// Use the routed, still-encoded path. An early refusal can leave an
+// absolute URI unparsed. Never print its authority or the query string.
+priv fn log_path(target: str) -> str {
+    let end = target.find("?") ?? target.len()
+    let path = target[..end]
+    if path != "*" && !path.starts_with("/") { return "-" }
+    if end > 400 { return "[long-path]" }
+    for c in path.chars() {
+        if c < 33 || c > 126 { return "-" }
+    }
+    path.clone()
+}

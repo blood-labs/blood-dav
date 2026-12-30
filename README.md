@@ -3,15 +3,19 @@
 A WebDAV server for testing sync clients on macOS and Linux. Written in [Blood](https://github.com/anomalyco/blood), it ships as one native executable.
 
 > [!WARNING]
-> **Developer preview.** Use disposable data on an isolated machine. With no arguments, blood-dav lets any local process read and write your current directory over anonymous HTTP. [TLS is experimental and unaudited.](SECURITY.md)
+> **Experimental developer preview.** Use disposable data on an isolated machine. With no arguments, blood-dav lets any local process read and write your current directory over anonymous HTTP. [TLS is experimental and unaudited.](SECURITY.md)
+>
+> **Upgrading from v0.5.0 or earlier?** Start with a fresh folder or [back up the entire disk root](docs/property-recovery.md#upgrading-a-prerelease-disk-root), including `.blood-dav`. Older releases can’t read snapshots containing creation dates.
 
 **Contents** · [Features](#features) · [Benchmark](#benchmark) · [Why blood-dav?](#why-blood-dav) · [Try it](#try-it)
 
 ## Features
 
 - Serve files from disk or memory at `/` or a [custom URL prefix](docs/clients.md#serve-under-a-url-prefix).
-- [Browse folders](docs/clients.md#browse-a-folder) with `--browse`. Add [`--upload`](docs/clients.md#upload-from-the-browser) to upload new files from a browser without overwriting existing ones.
-- Stream files, read byte ranges, [resume uploads](docs/partial-uploads.md) and [preserve file timestamps](docs/clients.md#preserve-upload-times).
+- [Sync only what changed](docs/clients.md#sync-a-collection) in a folder or its entire tree. Use a sync token to fetch additions, edits and deletions since the last report.
+- [Request compact responses](docs/clients.md#compact-responses) with `Prefer` to skip missing properties or omit the parent folder from a listing.
+- Stream files, read byte ranges, [resume uploads](docs/partial-uploads.md) and [preserve modification times](docs/clients.md#preserve-upload-times). [Creation dates](docs/clients.md#creation-dates) survive edits and moves.
+- [Browse folders](docs/clients.md#browse-a-folder) with `--browse`. WebDAV clients see the same ETag, content type and size as the browser. Add [`--upload`](docs/clients.md#upload-from-the-browser) to create files without overwriting existing ones.
 - Protect edits with strong ETags and shared or exclusive locks. On disk, [`--persist-locks`](docs/persistent-locks.md) keeps unexpired locks across restarts.
 - Save custom WebDAV properties and give each account a [read-only or writable folder](docs/user-roots.md).
 - Use [authenticated HTTPS](docs/authentication.md#choose-a-listener) on private networks and enable [CORS for trusted origins](docs/authentication.md#browser-access-with-cors).
@@ -21,14 +25,14 @@ A WebDAV server for testing sync clients on macOS and Linux. Written in [Blood](
 
 ## Benchmark
 
-In this [GitHub Actions benchmark](benchmarks/hosted/README.md), blood-dav took **31–33% less time than Apache** and **78–85% less than rclone**. Each run included startup, 42 local HTTP requests against disk storage, shutdown and cleanup.
+In this [GitHub Actions benchmark](benchmarks/hosted/README.md), blood-dav used **19–25% less peak memory than Apache** and finished in **64–72% less time than rclone**. Apache used less server CPU time on both runners and finished first on Arm64.
 
-| Ubuntu runner | blood-dav v0.5.0 | Apache | rclone |
+| Ubuntu runner | blood-dav v0.6.0 | Apache | rclone |
 | --- | ---: | ---: | ---: |
-| x86-64 | **13.79 ms** | 20.43 ms | 63.33 ms |
-| Arm64 | **7.01 ms** | 10.14 ms | 48.30 ms |
+| x86-64 | **21.85 ms** | 24.42 ms | 78.64 ms |
+| Arm64 | **28.18 ms** | 26.95 ms | 78.06 ms |
 
-Median of 36 runs per server and architecture, using native Ubuntu builds.
+Median of 36 runs per server on each architecture. Each run included startup, 42 local HTTP requests against disk storage, shutdown and cleanup. The benchmark used native Ubuntu builds.
 
 ## Why blood-dav?
 
@@ -40,7 +44,7 @@ When [two clients](docs/clients.md#two-editors) save different edits with the sa
 
 ## Try it
 
-[Download v0.5.0](https://github.com/blood-labs/blood-dav/releases/tag/v0.5.0) for macOS 15+ (Apple Silicon) or Linux (x86-64 or Arm64). Verify the archive against `SHA256SUMS`, then run this from the extracted folder.
+[Download v0.6.0](https://github.com/blood-labs/blood-dav/releases/tag/v0.6.0) for macOS 15+ (Apple Silicon) or Linux (x86-64 or Arm64). Verify the archive against `SHA256SUMS`, then run this from the extracted folder.
 
 ```sh
 ./blood-dav --memory --browse --upload --port 0

@@ -38,7 +38,11 @@ priv fn decode_store(data: [u8]) -> Option<Store> {
         let .Some(value) = r.take(m) else { return .None }
         let .Some(nodes) = parse(value) else { return .None }
         let name = nodes[0].name.clone()
-        if !mutable_property(name) { return .None }
+        if named(nodes[0], "creationdate") {
+            if !nodes[0].children.is_empty() { return .None }
+            let .Ok(t) = try std.time.parse_rfc3339(nodes[0].text) else { return .None }
+            if nodes[0].text != std.time.format_rfc3339(t) { return .None }
+        } else if !mutable_property(name) { return .None }
         let header = ""
         if representation(name) {
             if !nodes[0].children.is_empty() || !valid_header(name.local, nodes[0].text) { return .None }
@@ -57,6 +61,7 @@ pub fn load(root: str) -> Store needs { std.sys.Fs } fails { std.sys.IoError } {
     let dir = std.path.join(root, ".blood-dav")
     if !std.sys.Fs.exists(dir)? { return init() }
     if !(std.sys.Fs.stat(dir)?.kind is .Dir) { fail std.sys.IoError { kind: .Invalid, path: dir } }
+    recover_addition(root, dir)?
     recover(root, dir)?
     read_current(dir)?
 }

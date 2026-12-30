@@ -1,0 +1,10 @@
+namespace dav.server
+
+test "log methods are bounded and full log paths exclude queries and authorities" {
+    assert log_method("PROPFIND") == "PROPFIND"
+    assert log_method("01234567890123456789012345678901") == "01234567890123456789012345678901"
+    assert log_method("012345678901234567890123456789012") == "-"
+    assert log_path("/my%20file?key=hidden") == "/my%20file"
+    assert log_path("http://localhost/file?key=hidden") == "-"
+    assert log_path("*") == "*"
+}

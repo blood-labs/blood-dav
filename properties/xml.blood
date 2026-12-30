@@ -273,9 +273,9 @@ priv fn parse(body: [u8]) -> Option<Vec<Node>> {
 // Only these methods interpret a nonempty request body as a DAV XML
 // document. PUT data stays opaque even when its media type is XML.
 pub fn malformed_request_xml(req: dav.Request) -> bool {
-    if req.body.is_empty() { return false }
+    if req.buffered().is_empty() { return false }
     if req.method != "PROPFIND" && req.method != "PROPPATCH" && req.method != "LOCK" { return false }
-    parse(req.body).is_none()
+    parse(req.buffered()).is_none()
 }
 
 // A stored property may use namespaces inherited from propertyupdate or prop.
@@ -331,39 +331,4 @@ pub fn lock_owner(body: [u8]) -> str {
         if named(nodes[i], "owner") { return standalone(nodes[i], body) }
     }
     ""
-}
-
-test "accept lock requests with default and scoped namespaces" {
-    let lock = "<lockinfo xmlns='DAV:'><lockscope><shared/></lockscope><locktype><write/></locktype><owner><href>http://local/</href></owner></lockinfo>"
-    assert lock_info(lock) is .Some(shared) && shared
-    assert lock_owner(lock) == "<owner xmlns=\"DAV:\"><href>http://local/</href></owner>"
-    assert lock_info("<D:lockinfo xmlns:D='other'><D:lockscope/></D:lockinfo>").is_none()
-}
-
-test "reject unresolved names, entities, DTD and mismatched elements" {
-    assert parse("<one/><two/>").is_none()
-    assert parse("<A:prop/>").is_none()
-    assert parse("<root><child></root>").is_none()
-    assert parse("<!DOCTYPE x><x/>").is_none()
-    assert parse("<x>&no;</x>").is_none()
-    assert parse("<x>&amp;&#123;</x>").is_some()
-}
-
-test "LOCK ignores unexpected siblings and their complete subtrees" {
-    let lock = "<lockinfo xmlns='DAV:' xmlns:x='urn:extension'>"
-    lock.push("<lockscope><x:exclusive><exclusive/></x:exclusive><shared/><write/></lockscope>")
-    lock.push("<locktype><x:write/><write/><x:extra><write/></x:extra></locktype>")
-    lock.push("<owner><x:label>editor</x:label></owner></lockinfo>")
-    assert lock_info(lock) is .Some(shared) && shared
-    assert lock_owner(lock).contains("<x:label>editor</x:label>")
-}
-
-test "LOCK rejects missing and duplicate recognized scope or type children" {
-    for parts in ["<lockscope><shared/><x:hint/><exclusive/></lockscope><locktype><write/></locktype>",
-                  "<lockscope><x:hint><shared/></x:hint></lockscope><locktype><write/></locktype>",
-                  "<lockscope><exclusive/></lockscope><locktype><write/><x:hint/><write/></locktype>",
-                  "<lockscope><exclusive/></lockscope><locktype><x:write/></locktype>"] {
-        let lock = "<lockinfo xmlns='DAV:' xmlns:x='urn:extension'>${parts}</lockinfo>"
-        assert lock_info(lock).is_none()
-    }
 }

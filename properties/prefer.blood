@@ -1,0 +1,83 @@
+namespace dav.properties
+
+@derive(Copy)
+pub struct Preferences {
+    pub minimal: bool = false,
+    pub no_root: bool = false,
+}
+
+// RFC 7240 §2. Commas and semicolons within a quoted value are data.
+// Names are case insensitive, values are case sensitive, first occurrence wins.
+priv fn word(value: str) -> Option<str> {
+    if !value.starts_with("\"") {
+        if value.len() != token_end(value, 0) { return .None }
+        return .Some(value.clone())
+    }
+    let out = ""
+    let start: u64 = 1
+    let i = start
+    while i < value.len() {
+        if value.byte(i) == 34 {
+            if i + 1 != value.len() { return .None }
+            out.push(value[start..i])
+            return .Some(out)
+        }
+        if value.byte(i) == 92 {
+            out.push(value[start..i])
+            i += 1
+            start = i
+        }
+        i += 1
+    }
+    .None
+}
+
+priv fn parse_preferences(raw: str) -> Preferences {
+    let prefs = Preferences {}
+    let seen_return = false
+    let seen_root = false
+    let i: u64 = 0
+    while i < raw.len() {
+        let start = i
+        let quoted = false
+        let end = raw.len()
+        while i < raw.len() {
+            let c = raw.byte(i)
+            if quoted && c == 92 && i + 1 < raw.len() { i += 1 }
+            else if c == 34 { quoted = !quoted }
+            else if !quoted && c == 44 { break }
+            else if !quoted && c == 59 && end == raw.len() { end = i }
+            i += 1
+        }
+        if quoted { break }
+        let field = raw[start..std.num.min(end, i)].trim()
+        i += 1
+        let equal = field.find("=") ?? field.len()
+        let key = field[..equal].trim()
+        let raw_value = if equal < field.len() { field[equal + 1..].trim() } else { "" }
+        let .Some(value) = word(raw_value) else { continue }
+        if !seen_return && key.eq_ignore_ascii_case("return") {
+            seen_return = true
+            prefs.minimal = value == "minimal"
+        }
+        if !seen_root && key.eq_ignore_ascii_case("depth-noroot") {
+            seen_root = true
+            prefs.no_root = value.is_empty()
+        }
+    }
+    prefs
+}
+
+pub fn preferences(r: dav.Request) -> Preferences {
+    let .Some(value) = r.headers.get_view("prefer") else { return Preferences {} }
+    let prefs = parse_preferences(value)
+    if r.method != "PROPFIND" || r.headers.get_view("depth") is .Some("0") { prefs.no_root = false }
+    prefs
+}
+
+priv fn applied(prefs: Preferences) -> str {
+    if prefs.minimal && prefs.no_root { return "Preference-Applied: return=minimal, depth-noroot\r\n" }
+    if prefs.minimal { return "Preference-Applied: return=minimal\r\n" }
+    if prefs.no_root { return "Preference-Applied: depth-noroot\r\n" }
+    ""
+}

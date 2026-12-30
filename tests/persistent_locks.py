@@ -12,7 +12,7 @@ from digest_client import Digest
 from files import Server
 from locks import EXCLUSIVE
 from loopback import DAV, TIMEOUT
-from prop_client import serve
+from prop_client import CUSTOM, QUERY, SET, serve
 
 
 AUTH = {"BLOOD_DAV_AUTH": "one:temporary-a\ntwo:temporary-b"}
@@ -168,6 +168,39 @@ class Persistent(Server):
                 self.assertFalse(self.discover(path))
                 self.expect(204, "PUT", path, b"fresh")
             self.assertEqual(set(self.discover("/stay")), {retained[1:-1]})
+
+    def test_lock_staging_failure_rolls_back_properties_before_restart(self):
+        for method in ("DELETE", "MOVE", "COPY"):
+            with self.subTest(method=method):
+                path = "/" + method.lower()
+                with self.running():
+                    self.expect(201, "PUT", path, b"original")
+                    self.expect(207, "PROPPATCH", path, SET.encode())
+                    token = self.lock(path, code=200)
+                    headers = {"If": f"({token})"}
+                    if method != "DELETE":
+                        self.expect(201, "PUT", "/source", b"replacement")
+                        headers = {"Destination": path, "If": f"<{path}> ({token})"}
+                    # The lock journal cannot be staged after the property
+                    # journal has been written. No file may have moved yet.
+                    pending = self.state.with_name("locks.pending")
+                    pending.mkdir()
+                    self.expect(507, method, path if method == "DELETE" else "/source", **headers)
+                    self.expect(503, "GET", path)
+                    for name in ("properties.pending", "properties.before", "properties.committed"):
+                        self.assertFalse(self.state.with_name(name).exists())
+                self.refused()
+                pending.rmdir()
+                with self.running():
+                    self.assertEqual(self.expect(200, "GET", path)[1], b"original")
+                    xml = self.expect(207, "PROPFIND", path, QUERY.encode(), Depth="0")[1]
+                    self.assertEqual(ET.fromstring(xml).find(".//" + CUSTOM).text, "A & B ")
+                    self.assertEqual(set(self.discover(path)), {token[1:-1]})
+                    self.expect(423, "PUT", path, b"blocked")
+                    self.expect(204, "DELETE", path, If=f"({token})")
+                    if method != "DELETE":
+                        self.assertEqual(self.expect(200, "GET", "/source")[1], b"replacement")
+                        self.expect(204, "DELETE", "/source")
 
     def test_unreadable_or_wrong_state_and_failed_save(self):
         with self.running():

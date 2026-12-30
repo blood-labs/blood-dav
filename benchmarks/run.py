@@ -106,6 +106,12 @@ class Client:
         self.port, self.auth, self.sample = port, auth, sample
         self.pid = pid
         self.lock = threading.Lock()
+        self.peers = []
+
+    def worker(self, index):
+        if index == 0 or not isinstance(self.auth, Digest):
+            return self
+        return self.peers[index - 1]
 
     def request(self, method, path, expected, *, label=None, body=None, headers=None,
                 verify=None, authenticated=True, realm=None, observe=None):
@@ -173,7 +179,7 @@ def read_port(stream, log_mode):
 
 
 @contextlib.contextmanager
-def server(args, mode, sample):
+def server(args, mode, sample, clients=1):
     with tempfile.TemporaryDirectory(prefix="blood-dav-bench-") as tmp:
         root = Path(tmp) / "files"
         root.mkdir()
@@ -210,6 +216,16 @@ def server(args, mode, sample):
                     client.auth = Digest(client.challenge, pair)
                 sample["auth"] = "Digest SHA-256" if isinstance(client.auth, Digest) else "Basic"
                 client.request("HEAD", "/missing", (404,))
+                if isinstance(client.auth, Digest):
+                    # Give each independent client its own server challenge. A slow
+                    # worker must not fall behind other workers on a shared counter.
+                    for _ in range(1, clients):
+                        peer = Client(port, None, sample, proc.pid)
+                        peer.lock = client.lock
+                        peer.request("HEAD", "/missing", (401,), authenticated=False)
+                        peer.auth = Digest(peer.challenge, pair)
+                        peer.request("HEAD", "/missing", (404,))
+                        client.peers.append(peer)
                 sample["ready_ms"] = elapsed(started)
                 yield client
             finally:
@@ -315,13 +331,14 @@ def mixed(c, spec):
     gate = threading.Barrier(spec["clients"], timeout=15)
 
     def worker(index):
+        client = c.worker(index)
         name = f"/client-{index}"
         gate.wait()
         for i in range(spec["rounds"]):
             data = payload(index * spec["rounds"] + i)
-            c.put(name, data, replace=i > 0, label="write")
+            client.put(name, data, replace=i > 0, label="write")
             for _ in range(3):
-                c.get(name, data, label="read")
+                client.get(name, data, label="read")
 
     with concurrent.futures.ThreadPoolExecutor(spec["clients"]) as pool:
         list(pool.map(worker, range(spec["clients"])))
@@ -331,7 +348,8 @@ def trial(args, mode, spec, fn):
     sample = {"latencies_ms": {}}
     begin = CLOCK()
     try:
-        with server(args, mode, sample) as client:
+        clients = spec["clients"] if fn == mixed else 1
+        with server(args, mode, sample, clients) as client:
             if fn != lifecycle:
                 sample["idle_rss_bytes"] = idle_bytes(client.pid)
             start = CLOCK()

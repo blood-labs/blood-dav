@@ -1,0 +1,76 @@
+namespace dav.properties
+
+pub struct SyncRequest {
+    pub token: str = "",
+    pub deep: bool = false,
+    pub limit: u64 = 50000,
+    pub query: Selection = Selection {},
+}
+
+pub fn sync_error(code: u16, condition: str) -> dav.Response {
+    let xml = "<D:error xmlns:D=\"DAV:\"><D:${condition}/></D:error>"
+    dav.Response { status: code, headers: CONTENT_TYPE, body: .Buffered { bytes: std.bytes.of_str(xml) } }
+}
+
+priv fn result_limit(nodes: [Node], index: u64) -> Option<u64> {
+    if !nodes[index].text.trim().is_empty() { return .None }
+    let count: Option<u64> = .None
+    for i in nodes[index].children {
+        if !named(nodes[i], "nresults") { continue }
+        if count.is_some() || !nodes[i].children.is_empty() { return .None }
+        let raw = nodes[i].text.trim()
+        for c in raw.chars() { if c < 48 || c > 57 { return .None } }
+        let n = std.num.parse_u64(raw) ?? 0
+        if n == 0 { return .None }
+        count = .Some(std.num.min(n, 50000u64))
+    }
+    count
+}
+
+// RFC 6578 §§3.2 and 6.1. Element order is immaterial. Only direct
+// children with the correct expanded name satisfy a required field.
+pub fn sync_request(body: [u8]) -> SyncRequest fails { dav.protocol.Rejected } {
+    let bad = dav.protocol.Rejected { status: 400 }
+    let .Some(nodes) = parse(body) else { fail bad }
+    if !named(nodes[0], "sync-collection") { fail dav.protocol.Rejected { status: 403 } }
+    if !nodes[0].text.trim().is_empty() { fail bad }
+    let request = SyncRequest {}
+    let token = false
+    let level = false
+    let prop = false
+    let limit = false
+    for i in nodes[0].children {
+        if named(nodes[i], "sync-token") {
+            if token || !nodes[i].children.is_empty() { fail bad }
+            token = true
+            request.token = nodes[i].text.clone()
+        } else if named(nodes[i], "sync-level") {
+            if level || !nodes[i].children.is_empty() { fail bad }
+            level = true
+            let value = nodes[i].text.trim()
+            if value != "1" && value != "infinite" { fail bad }
+            request.deep = value == "infinite"
+        } else if named(nodes[i], "limit") {
+            if limit { fail bad }
+            limit = true
+            let .Some(n) = result_limit(nodes, i) else { fail bad }
+            request.limit = n
+        } else if named(nodes[i], "prop") {
+            if prop || !nodes[i].text.trim().is_empty() { fail bad }
+            prop = true
+            for j in nodes[i].children {
+                if !nodes[j].children.is_empty() || !nodes[j].text.is_empty() { fail bad }
+                append_once(mut request.query.requested, nodes[j].name)
+            }
+        }
+    }
+    if !token || !level || !prop { fail bad }
+    request
+}
+
+pub fn needs_token(query: Selection) -> bool {
+    for name in query.requested {
+        if name.ns == "DAV:" && name.local == "sync-token" { return true }
+    }
+    false
+}

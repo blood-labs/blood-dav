@@ -40,7 +40,7 @@ test "PROPFIND distinguishes an unreadable directory from an empty one" {
                 files: dav.storage.open("/root")?, props: dav.properties.init(),
                 read_only: true,
             }
-            let r = dav.Request { method: "PROPFIND", target: "/denied", body: [], headers: Map.new<str,str>() }
+            let r = dav.Request { method: "PROPFIND", target: "/denied", headers: Map.new<str,str>() }
             r.headers.insert("depth", "0")
             assert handle(mut state, r).status == 207
             r.headers.insert("depth", "1")
@@ -55,7 +55,7 @@ test "PROPFIND distinguishes an unreadable directory from an empty one" {
             r.headers.insert("depth", "infinity")
             let reply = handle(mut state, r)
             assert reply.status == 207
-            let xml = std.text.from_utf8_slice(reply.body) ?? ""
+            let xml = std.text.from_utf8_slice(reply.buffered()) ?? ""
             assert xml.contains("<D:href>/denied/</D:href><D:status>HTTP/1.1 403 Forbidden</D:status>")
             assert xml.contains("<D:href>/empty/</D:href><D:propstat>")
         }
@@ -69,7 +69,7 @@ test "browse preserves directory listing errors and never substitutes an empty i
                 files: dav.storage.open("/root")?, props: dav.properties.init(),
                 read_only: true, index: .Html,
             }
-            let r = dav.Request { method: "GET", target: "/denied", body: [], headers: Map.new<str,str>() }
+            let r = dav.Request { method: "GET", target: "/denied", headers: Map.new<str,str>() }
             assert handle(mut state, r).status == 403
             r.target = "/opaque"
             assert handle(mut state, r).status == 403
@@ -77,6 +77,14 @@ test "browse preserves directory listing errors and never substitutes an empty i
             assert handle(mut state, r).status == 404
             r.target = "/empty"
             assert handle(mut state, r).status == 200
+            r.method = "PROPFIND"
+            r.target = "/denied"
+            r.headers.insert("depth", "0")
+            let xml = std.text.from_utf8_slice(handle(mut state, r).buffered()) ?? ""
+            assert xml.contains("403 Forbidden")
+            r.body = .Buffered { bytes: std.bytes.of_str("<propfind xmlns='DAV:'><prop><resourcetype/></prop></propfind>") }
+            let selected = std.text.from_utf8_slice(handle(mut state, r).buffered()) ?? ""
+            assert selected.contains("<D:collection/>")
         }
     }
 }

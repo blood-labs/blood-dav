@@ -36,6 +36,12 @@ Large transfers require a server that accepts 1 GiB requests and enough local ca
 
 All requests use one connection per operation. Current blood-dav runs use Digest SHA-256. The reference adapters and the historical M1 run at bbb60b8 use Basic. New cross-server timings using different authentication methods include that difference. Each new sample records its method. The driver measures a protocol round trip including the local client and may limit throughput. The mixed test measures independent client progress. Use the synchronization tests to assess conflicting writers.
 
+### Independent clients in the mixed test
+
+Each Digest worker obtains a separate challenge and verifies a HEAD before the timed workload. All workers share the same disposable account and latency recorder. Readiness and total time include that setup. Earlier driver revisions shared one challenge, so a delayed request could fall outside the server’s 64-count window while other workers continued. The driver never retries a rejected operation.
+
+For [#153](https://github.com/blood-labs/blood-dav/issues/153), the quick mixed workload ran 100 times per worker count and backend on an M4 against the same v0.5.0 binary. At 32 clients the original driver saw unexpected 401 responses in 3 disk runs and 1 memory run. The revised driver saw none. All runs at 1 and 8 clients passed with both drivers. These are correctness checks only. Keep the two driver revisions separate in timing comparisons.
+
 ## Reference servers
 
 Use the **same driver revision**, hardware, power settings, mode and workload. Pin the server version and record the exact invocation and configuration with the JSON. Run one server at a time. The driver does not install anything.
@@ -80,3 +86,22 @@ Adapters are trusted test code. The runner passes `BINARY ROOT --port 0` with ab
 See [M1 Pro full workloads and CI examples](m1/README.md) for measurements, raw samples, workload boundaries and reproducible invocations.
 
 See the [Apple M4 comparison](m4/README.md) for an anonymous seven-server run and the randomized shutdown retest. Keep absolute timings separate from the authenticated M1 run.
+
+## Native performance budgets
+
+Run these checks in both compiler modes from the repository root.
+
+```sh
+blood --frozen test -k 'allocation and copy free'
+blood --frozen test --release -k 'allocation and copy free'
+```
+
+The ordinary Make and Linux checks include these tests. Private test helpers use Blood’s `@budget` to enforce zero heap allocations and zero buffer copies while scanning a multi-value ETag header, parsing a chunk size and checking a subtree boundary. Inputs are prepared outside the measured calls. The limits cover those operations only. Time, socket I/O and the complete request have separate costs.
+
+To check a regression, substitute the owned `trim()` for the borrowed `trim_view()` in the ETag scanner in a disposable checkout. The long tag should exceed the heap limit. Restore the borrowed version before measuring again. If a new operation legitimately needs a different budget, measure it in both modes, isolate the work in a test helper and record the reason and before/after counts in the PR.
+
+## Measure file and property copies
+
+Run `python3 -B benchmarks/ownership.py /path/to/before /path/to/after` with two frozen release builds. The script alternates launch order over four pairs of disposable memory servers on loopback. It reports median client time through response read in milliseconds. It checks statuses, bytes and listing contents outside the timed interval. One warm-up per operation and process is excluded.
+
+Each server holds an 8 MiB file and 1,000 siblings with representation metadata in a collection. The driver reads a 4 KiB range, copies one child, moves and deletes the copy, and requests all child ETags with Depth 1 PROPFIND. The memory store borrows a file until the response owns its requested slice. A copied subtree needs independent properties. MOVE and DELETE can wait until storage succeeds before changing memory metadata. Disk recovery still needs complete before and after snapshots, so these measurements apply only to memory.

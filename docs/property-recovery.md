@@ -8,11 +8,17 @@ Earlier builds could save malformed property XML, including names like `<p:1name
 
 Stop the old server and back up the entire root, including `.blood-dav`. Test the new build on a separate, isolated copy. Startup can replay the journal even with `--read-only`. If a snapshot fails validation, keep the original and backup intact. Restore a consistent backup on a separate copy or rebuild a fresh root from known-good files and property values. Verify file contents with GET and properties with PROPFIND before switching.
 
+New resources now include protected creation dates. Earlier builds cannot read snapshots with these records. Retain a separate backup before upgrading. The full property store, including creation dates, has a 64 MiB limit.
+
+## New resources
+
+A new PUT, MKCOL or LOCK stages only the new resource’s records and the original snapshot length in `create.pending`. This avoids a full rewrite on each upload. On success the server renames the marker to `create.committed`, appends the records to `properties.v1` and removes the marker. Restart can finish an interrupted append when the original snapshot is valid and any appended bytes agree. A pending marker with an existing target, conflicting journals or inconsistent data requires manual review as below. Never restore a snapshot separately from its files.
+
 ## How publication works
 
 The application holds its request mutex across the following steps.
 
-1. Compute the complete next property snapshot for COPY, MOVE or DELETE. When the snapshot changes, write evidence of the original property-bearing paths and the two snapshots to `.blood-dav/properties.before`, then stage the complete next snapshot as `properties.pending`. Abort before touching storage if staging fails. An empty memory backend or an unchanged property set needs no journal.
+1. Compute the complete next property snapshot for COPY, MOVE, DELETE or an edit to a file’s representation fields. When the snapshot changes, write evidence of the original property-bearing paths and the two snapshots to `.blood-dav/properties.before`, then stage the complete next snapshot as `properties.pending`. Abort before touching storage if staging fails. An empty memory backend or an unchanged property set needs no journal.
 2. Run the storage operation. If storage rejects it, remove the staged snapshot only when the evidence still matches. This includes identity and change information for current and prospective property paths, plus their ancestors below the root. A failed recursive operation can have changed some of those paths.
 3. Once storage reports success, rename `properties.pending` to `properties.committed`. This records the successful transition. Atomically rename that file over `properties.v1`, then switch in-memory state. A leftover `properties.before` has no effect by itself.
 4. An unresolved publication error blocks further requests until restart. A client receiving an error should refresh the affected paths before deciding whether to retry.

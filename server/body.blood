@@ -1,0 +1,102 @@
+namespace dav.server
+
+priv const BUFFER: u64 = 65536
+
+priv fn write_chunk(sink: std.os.Fd, bytes: [u8]) needs { std.sys.Fs } fails { dav.protocol.Rejected } {
+    if (try std.sys.Fs.write_all(sink, bytes)) is .Err(_) { fail dav.protocol.Rejected { status: 507 } }
+}
+
+priv fn collect(mut conn: Connection, mut buf: std.bytes.Bytes, mut body: std.bytes.Bytes, size: u64, sink: Option<std.os.Fd>, stop: std.tasks.CancelToken)
+    needs { std.sys.Poll, std.sys.Net, std.sys.Fs, std.tasks.Tasks } fails { std.sys.IoError, dav.protocol.Rejected } {
+    let buffered = std.num.min(size, buf.len())
+    if sink is .Some(file) {
+        write_chunk(file, buf.view_range(0, buffered))?
+    } else {
+        body.push_bytes(buf.view_range(0, buffered))
+    }
+    buf.consume(buffered)
+    let left = size - buffered
+    while left > 0 {
+        check_stop(stop)?
+        let n = receive(mut conn, mut body, std.num.min(left, BUFFER))?
+        if n == 0 { fail dav.protocol.Rejected { status: 400 } }
+        if sink is .Some(file) {
+            write_chunk(file, body)?
+            body.clear()
+        }
+        left -= n
+    }
+}
+
+priv fn chunks(mut conn: Connection, mut buf: std.bytes.Bytes, mut body: std.bytes.Bytes, sink: Option<std.os.Fd>, budget: u64, stop: std.tasks.CancelToken)
+    needs { std.sys.Poll, std.sys.Net, std.sys.Fs, std.tasks.Tasks } fails { std.sys.IoError, dav.protocol.Rejected } {
+    let available = budget
+    loop {
+        let line = until(mut conn, mut buf, "\r\n", dav.protocol.MAX_LINE, 400, stop)?
+        check_stop(stop)?
+        let size = dav.protocol.chunk_size(buf.view_range(0, line), available)?
+        buf.consume(line + 2)
+        if size == 0 { break }
+        collect(mut conn, mut buf, mut body, size, sink, stop)?
+        available -= size
+        if until(mut conn, mut buf, "\r\n", 2, 400, stop)? != 0 { fail dav.protocol.Rejected { status: 400 } }
+        buf.consume(2)
+    }
+    // Trailers are consumed for framing only. They cannot modify conditions or headers.
+    let remaining = dav.protocol.MAX_HEAD
+    loop {
+        let n = until(mut conn, mut buf, "\r\n", remaining, 431, stop)?
+        buf.consume(n + 2)
+        if n == 0 { return }
+        remaining -= n + 2
+    }
+}
+
+// The source was opened under the application mutex. A concurrent
+// replacement leaves that descriptor pointing to the original bytes.
+priv fn copy_prefix(source: std.os.Fd, target: std.os.Fd, size: u64, stop: std.tasks.CancelToken)
+    needs { std.sys.Fs, std.tasks.Tasks } fails { std.sys.IoError, dav.protocol.Rejected } {
+    let buf = std.bytes.Bytes.with_capacity(BUFFER)
+    let copied: u64 = 0
+    while copied < size {
+        check_stop(stop)?
+        buf.clear()
+        let .Ok(n) = try std.sys.Fs.read_at(source, copied, std.num.min(size - copied, BUFFER), mut buf) else {
+            fail dav.protocol.Rejected { status: 500 }
+        }
+        if n == 0 { fail dav.protocol.Rejected { status: 500 } }
+        write_chunk(target, buf)?
+        copied += n
+    }
+}
+
+priv fn body_of(mut conn: Connection, mut buf: std.bytes.Bytes, head: dav.protocol.Head, stop: std.tasks.CancelToken,
+    prefix: Option<std.os.Fd>, offset: u64, stage: Option<str>)
+    -> Vec<u8> needs { std.sys.Poll, std.sys.Net, std.sys.Fs, std.tasks.Tasks } fails { std.sys.IoError, dav.protocol.Rejected } {
+    let limit = if stage.is_none() { dav.protocol.MAX_BODY } else { dav.protocol.MAX_DISK }
+    if offset > limit || head.length > limit - offset { fail dav.protocol.Rejected { status: 413 } }
+    let sink: Option<std.os.Fd> = if stage is .Some(path) {
+        let .Ok(file) = try std.sys.Fs.open(path, .WriteOnlyNoFollow) else {
+            fail dav.protocol.Rejected { status: 507 }
+        }
+        .Some(move file)
+    } else { .None }
+    defer { if move sink is .Some(file) { std.sys.Fs.close_quiet(move file) } }
+    if prefix is .Some(file) && sink is .Some(dest) {
+        if !head.chunked && head.length == 0 { fail dav.protocol.Rejected { status: 400 } }
+        copy_prefix(file, dest, offset, stop)?
+    }
+    if head.expect_continue && (head.length > 0 || head.chunked) {
+        write_bytes(mut conn, "HTTP/1.1 100 Continue\r\n\r\n")?
+    }
+    let body = std.bytes.Bytes.new()
+    if head.chunked {
+        chunks(mut conn, mut buf, mut body, sink, limit - offset, stop)?
+    } else if head.length > 0 {
+        collect(mut conn, mut buf, mut body, head.length, sink, stop)?
+    }
+    if sink is .Some(file) {
+        if (try std.sys.Fs.sync(file, .Ordered)) is .Err(_) { fail dav.protocol.Rejected { status: 507 } }
+    }
+    std.bytes.Bytes.into_vec(move body)
+}

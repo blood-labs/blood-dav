@@ -6,6 +6,27 @@ By default all callers share an anonymous identity. For local tests, set `BLOOD_
 
 The root reserves `.blood-dav` for staging, properties and optional lock state. Keep other processes from changing the served tree. The filesystem backend uses paths and assumes an exclusive writer, stable directory components and unambiguous names. The server uses macOS volume lookup for case and Unicode spellings. Use a case-sensitive Linux filesystem. By default locks end on restart. Use [persistent locks](persistent-locks.md) to keep them on disk. A disk restart preserves published files and dead properties. See [recovery](property-recovery.md) before intervening after an interrupted operation.
 
+## Sync a collection
+
+On either store, request `DAV:supported-report-set` and `DAV:sync-token` explicitly with PROPFIND. The [RFC 6578 sync report](https://www.rfc-editor.org/rfc/rfc6578.html#section-3.2) works on writable and read-only collections. Send REPORT to the collection with `Depth: 0`, `Content-Type: application/xml` and this body.
+
+```xml
+<sync-collection xmlns="DAV:">
+  <sync-token/><sync-level>1</sync-level>
+  <prop><getetag/><getlastmodified/></prop>
+</sync-collection>
+```
+
+The first report lists children. Use `infinite` for all descendants. Save the top-level token from the 207 response and send it inside `sync-token` next time to get changes. A 404 response for an href removes that member and any descendants. A missing property inside a propstat only concerns that property. A tagged WebDAV `If` condition can require the collection’s current token before a write.
+
+- Each root retains up to 4,096 path changes in memory once sync starts. A restart, lost history or replacement of the collection can produce 403 with `DAV:valid-sync-token`. Restart with an empty token. Tokens are specific to the root and collection.
+- Reports are atomic, with at most 50,000 results. If a `DAV:limit/DAV:nresults` value is too small, retry with a larger limit after 507 with `DAV:number-of-matches-within-limits`. This version has no pagination.
+- Only server-managed changes are tracked. Lock refreshes, expiry and quota changes alone do not produce updates. Use [the loopback tests](../tests/collection_sync.py) to check the contract.
+
+## Compact responses
+
+With [RFC 8144](https://www.rfc-editor.org/rfc/rfc8144.html) `Prefer: return=minimal`, PROPFIND and sync REPORT omit missing properties and PROPPATCH returns 204 on complete success. Failures retain their per-property detail. Add `depth-noroot` to a Depth 1 or infinity PROPFIND to list just the descendants. For example, use `Prefer: return=minimal, depth-noroot`. Check `Preference-Applied` to see which choices the server honored.
+
 ## Preserve upload times
 
 Send [`X-OC-Mtime`](https://docs.nextcloud.com/server/latest/developer_manual/client_apis/WebDAV/basic.html#special-headers) with a PUT on either store. Use whole Unix seconds from 0 through the current second. Invalid or future values return 400. A successful response with `X-OC-Mtime: accepted` confirms that `Last-Modified` and `DAV:getlastmodified` use the supplied time.
@@ -13,6 +34,12 @@ Send [`X-OC-Mtime`](https://docs.nextcloud.com/server/latest/developer_manual/cl
 For a replacement, supply a time later than the current file date. Otherwise the write uses server time and omits the acknowledgement to [keep dates advancing](https://www.rfc-editor.org/rfc/rfc4918.html#section-8.8). COPY and MOVE still refresh destination dates. Use ETags for conflict checks.
 
 With rclone 1.76.1, set `--webdav-vendor rclone` for this extension. In a local sync test, the second run skipped an unchanged file and a same-size edit with a later timestamp transferred once.
+
+## Creation dates
+
+[DAV:creationdate](https://www.rfc-editor.org/rfc/rfc4918.html#section-15.1) records when the server created a file or collection in UTC. Edits and MOVE preserve it. COPY and path reuse start a new date. The property is protected and survives a disk restart. Existing disk paths without a recorded date return a 404 property status. Changing the upload time never sets the creation date.
+
+Before an upgrade, [back up the disk root](property-recovery.md#upgrading-a-prerelease-disk-root). Releases before v0.6.0 cannot load property snapshots containing creation dates.
 
 ## Serve under a URL prefix
 
@@ -38,11 +65,11 @@ Add `--browse` to show an HTML index when you open a collection URL. For example
 
 The view also works with `--memory`. It lists direct children, folders first, with links to files, subfolders and the parent within the served root. It omits the reserved `.blood-dav` directory, symlinks and special files. Ordinary dotfiles are visible. With `--browse` alone the page has no scripts, external assets or upload controls. The server returns `507` if a listing reaches 50,000 children or exceeds 16 MiB of HTML.
 
-Without the flag, GET and HEAD on collections still return `405`. With it, HEAD reports the HTML length and the same ETag as GET. The tag tracks the rendered listing. Use the file's own ETag for edits. Authentication, DAV properties and write permissions are unchanged. Use `--read-only` to block writes from DAV clients.
+Without the flag, GET and HEAD on collections still return `405`. With it, HEAD reports the HTML length and the same ETag as GET. The tag tracks the rendered listing. PROPFIND returns that same tag, HTML content type and byte length. WebDAV If conditions also use the listing tag. Use the file's own ETag for edits. Authentication, DAV properties and write permissions are unchanged. Use `--read-only` to block writes from DAV clients.
 
 ## Upload from the browser
 
-Combine `--browse` and `--upload` on a disposable disk folder or in memory. Run this example from the extracted [v0.5.0 preview](https://github.com/blood-labs/blood-dav/releases/tag/v0.5.0) folder.
+Combine `--browse` and `--upload` on a disposable disk folder or in memory. Run this example from the extracted [v0.6.0 preview](https://github.com/blood-labs/blood-dav/releases/tag/v0.6.0) folder.
 
 ```sh
 ./blood-dav --memory --browse --upload --port 0
@@ -63,6 +90,8 @@ On v0.2.0, macOS WebKit completed 13 requests on each backend. A page on another
 With CORS disabled or a different origin configured, the browser stopped at the initial `PROPFIND`. See the [origin settings](authentication.md#browser-access-with-cors) and the [automated HTTP checks](../tests/cors.py).
 
 ## What worked on macOS
+
+On an M4 with macOS 27.2.1, the [v0.6.0 release build](conformance.md#release-check-for-v060) passed **24/24 HTTPS and 14/16 HTTP workflows** across disk and memory. curl passed 14/14, Python Requests 10/10, rclone 6/6 and Swift URLSession 8/10. [Swift Digest-only HTTP](#swift-and-authentication) still stopped at OPTIONS 401 on both stores. The rclone resync case changed the file length. See [same-size edits](#same-size-edits-with-rclone) for the distinction.
 
 On an M4, [v0.5.0](conformance.md#release-check-for-v050) passed **24/24 HTTPS and 14/16 HTTP workflows**. Both failures were [Swift URLSession with Digest-only HTTP](#swift-and-authentication). All 12 WebKit scenarios passed. In a separate check, a saved disk lock blocked a browser upload after restart. After unlocking and restarting again, the upload succeeded and the downloaded bytes matched.
 
@@ -109,7 +138,7 @@ The release build of [6a0db19](https://github.com/blood-labs/blood-dav/commit/6a
 
 ### Reproduce the anonymous HTTP checks
 
-Use `--classes enabled` or `--classes disabled` with the [client driver](../tests/clients.py) to force a setting. The macOS mount check suppresses dialogs, creates a fresh non-browsable mount and requires permission to mount user filesystems. These checks cover the command-line clients and filesystem used by Finder. No GUI, authenticated filesystem mount or HTTPS filesystem mount was tested.
+Use `--classes enabled` or `--classes disabled` with the [client driver](../tests/clients.py) to force a setting. The macOS mount check suppresses dialogs, creates a fresh non-browsable mount and requires permission to mount user filesystems. These checks cover the command-line clients and filesystem used by Finder. These anonymous checks did not exercise a GUI or HTTPS filesystem mounts.
 
 ```sh
 make release
@@ -119,9 +148,31 @@ python3 tests/clients.py build/blood-dav --mount-webdav
 python3 tests/files.py build/blood-dav
 ```
 
+## Desktop filesystem checks
+
+The [desktop driver](../tests/desktop_clients.py) starts a new loopback process per store. A writable check lists files, creates, edits and renames a binary file, reconnects, compares bytes and deletes it. Independent HTTP reads check the writes. Add `--read-only` to test listing and refusal of writes. Exit 1 reports a failed client operation and 77 an unavailable client. Exit 78 records a specific read-only mount refusal after OPTIONS, with successful independent HTTP listing and write-denial controls.
+
+On macOS 27.2.1 with WebDAVFS 3.0.0, anonymous writable HTTP passed on disk and memory. Digest HTTP stopped after OPTIONS 401, and anonymous read-only stopped after OPTIONS 200 without DAV discovery. Both exited 19 before mounting. The Digest HTTP control succeeded with the same disposable account. The mount uses [Apple’s URLMount descriptor](https://github.com/apple-oss-distributions/webdavfs/blob/main/mount.tproj/webdav_agent.c) and suppresses prompts. No Keychain accounts or certificate trust changes are needed.
+
+```sh
+python3 -B tests/desktop_clients.py build/blood-dav webdavfs
+python3 -B tests/desktop_clients.py build/blood-dav webdavfs --digest
+python3 -B tests/desktop_clients.py build/blood-dav webdavfs --read-only
+```
+
+On [Ubuntu 24.04 with kernel 7.0.0-1020-azure](https://github.com/blood-labs/blood-dav/actions/runs/52665339294), GVfs 1.54.4 with GLib 2.80.0 and davfs2 1.7.0 passed anonymous writable checks on both stores. Each refused read-only mounts after OPTIONS 200. HTTP controls for all three tested clients confirmed listing (207) and write denial (403). The [initial davfs2 run](https://github.com/blood-labs/blood-dav/actions/runs/52665010111) returned OS error 22. The passing run used `buf_size 64`, `ask_auth 0` and `delay_upload 0` in a private mount namespace. Windows Server 2022 (20348) and 2025 (26100) had no available WebClient service, so Windows interoperability remains unverified.
+
+Use a **fresh disposable VM** for the other clients. The [hosted checks](../.github/workflows/desktop-clients.yml) run Linux in a private loopback namespace and first check for an existing [Windows WebDAV redirector](https://learn.microsoft.com/en-us/iis/publish/using-webdav/using-the-webdav-redirector). Linux needs GVfs backends, gio, D-Bus and davfs2 with noninteractive sudo for its mount helpers. Windows needs a local Windows build and WebClient. No drive letter is assigned.
+
+```sh
+dbus-run-session -- python3 -B tests/desktop_clients.py build/blood-dav gvfs --disposable
+python3 -B tests/desktop_clients.py build/blood-dav davfs2 --disposable
+python -B tests/desktop_clients.py blood-dav.exe windows --disposable
+```
+
 ## Test a client without ETags
 
-Run this example from the extracted [v0.5.0 preview](https://github.com/blood-labs/blood-dav/releases/tag/v0.5.0) folder to test how a client reopens a saved file when the server returns no ETag. Replace `--memory` with a temporary folder for the disk backend.
+Run this example from the extracted [v0.6.0 preview](https://github.com/blood-labs/blood-dav/releases/tag/v0.6.0) folder to test how a client reopens a saved file when the server returns no ETag. Replace `--memory` with a temporary folder for the disk backend.
 
 ```sh
 ./blood-dav --memory --port 0 --omit-etags --log-compact

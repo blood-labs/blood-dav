@@ -1,0 +1,89 @@
+namespace dav
+
+test "help and version are explicit commands" {
+    assert command(["--help"]) is .Help
+    assert command(["--version"]) is .Version
+}
+
+test "reject ambiguous arguments" {
+    assert command(["--help", "--version"]) is .Invalid
+    assert command(["--other"]) is .Invalid
+    assert command(["foo", "--memory"]) is .Invalid
+    assert command(["--memory", "foo"]) is .Invalid
+    assert command(["--read-only", "--read-only"]) is .Invalid
+    assert command(["--log", "--log"]) is .Invalid
+    assert command(["--log-compact", "--log-compact"]) is .Invalid
+    assert command(["--log", "--log-compact"]) is .Invalid
+    assert command(["--log-compact", "--log"]) is .Invalid
+    assert command(["--browse", "--browse"]) is .Invalid
+    assert command(["--port", "80", "--port", "80"]) is .Invalid
+}
+
+test "select storage and port independently" {
+    let empty: Vec<str> = []
+    assert command(empty) is .Serve { root, ip, port, prefix, quota, persist_locks, read_only, logging, index, tags }
+        && root == "." && ip.text() == "127.0.0.1" && port == 8080 && prefix.is_empty() && quota.is_none() && !persist_locks && !read_only && logging is .Off && index is .Disabled && tags is .Send
+    assert command(["--browse", "--memory", "--read-only"]) is .Serve { root, read_only, index, .. }
+        && root == "" && read_only && index is .Html
+    assert command(["--port", "0", "--memory"]) is .Serve { root, port, .. } && root == "" && port == 0
+    assert command(["--read-only", "vault"]) is .Serve { root, read_only, .. } && root == "vault" && read_only
+    assert command(["--log", "--memory"]) is .Serve { logging, .. } && logging is .Full
+    assert command(["--memory", "--log-compact"]) is .Serve { logging, .. } && logging is .Compact
+    assert command(["--memory", "--port", "65536"]) is .Invalid
+    assert command(["--port", "abc"]) is .Invalid
+    assert command(["--port", "-1"]) is .Invalid
+    assert command(["--port"]) is .Invalid
+}
+
+test "bind requires exactly one canonical dotted decimal argument when specified" {
+    assert command(["--bind"]) is .Invalid
+    assert command(["--bind", "127.0.0.1", "--bind", "10.0.0.1"]) is .Invalid
+    for raw in ["", "*", "localhost", "127.1", "127.0.0.01", "127.0.0.256", "127.0.0.1:80",
+        " 127.0.0.1", "127.0.0.1 ", "127.0.0.+1", "2130706433", "0x7f000001", "0.0.0.0",
+        "::1", "::ffff:127.0.0.1", "10.0.0.1/8", "1.2.3.4", "--port"] {
+        assert command(["--bind", raw.clone()]) is .Invalid
+    }
+    assert command(["--port", "0", "--bind", "100.64.12.34", "--read-only", "vault"])
+        is .Serve { root, ip, port, read_only, .. } && root == "vault" && ip.text() == "100.64.12.34" && port == 0 && read_only
+}
+
+test "prefix is one absolute path of unreserved components" {
+    assert command(["--prefix", "/dav/Team-1/", "--memory"]) is .Serve { prefix, .. } && prefix == "/dav/Team-1"
+    assert command(["--prefix", "/"]) is .Serve { prefix, .. } && prefix.is_empty()
+    assert command(["--prefix"]) is .Invalid
+    assert command(["--prefix", "/", "--prefix", "/b"]) is .Invalid
+    for raw in ["", "dav", "//host", "/a//b", "/a/..", "/.", "/.blood-dav", "/%61", "/a?", "/a#b", "/a b", "/x&y"] {
+        assert command(["--prefix", raw.clone()]) is .Invalid
+    }
+}
+
+test "a quota is one unsigned decimal count of bytes" {
+    assert command(["--quota", "0"]) is .Serve { quota, .. } && quota == .Some(0u64)
+    assert command(["--memory", "--quota", "65536"]) is .Serve { quota, .. } && quota == .Some(65536u64)
+    assert command(["--quota"]) is .Invalid
+    assert command(["--quota", "0", "--quota", "1"]) is .Invalid
+    for raw in ["", "-1", "+1", "1.5", "1G", " 42", "18446744073709551616"] {
+        assert command(["--quota", raw.clone()]) is .Invalid
+    }
+}
+
+test "browser uploads require explicit listings in either argument order" {
+    assert command(["--upload", "--memory"]) is .Invalid
+    assert command(["--browse", "--upload", "--upload"]) is .Invalid
+    assert command(["--upload", "--browse", "--browse"]) is .Invalid
+    assert command(["--browse", "--upload"]) is .Serve { index, .. } && index is .Upload
+    assert command(["--upload", "--memory", "--browse"]) is .Serve { index, .. } && index is .Upload
+}
+
+test "lock persistence is explicit and disk only" {
+    assert command(["--persist-locks", "folder"]) is .Serve { persist_locks, .. } && persist_locks
+    assert command(["--persist-locks", "--persist-locks"]) is .Invalid
+    assert command(["--persist-locks", "--memory"]) is .Invalid
+    assert command(["--memory", "--persist-locks"]) is .Invalid
+}
+
+test "ETag omission is explicit and independent of browsing and logging" {
+    assert command(["--omit-etags", "--browse", "--log-compact", "--memory"]) is .Serve { tags, index, logging, .. }
+        && tags is .Omit && index is .Html && logging is .Compact
+    assert command(["--omit-etags", "--omit-etags"]) is .Invalid
+}

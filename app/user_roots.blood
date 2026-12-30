@@ -81,6 +81,7 @@ priv fn open_root(root: str, read_only: bool, options: dav.server.Options, users
     needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError, InvalidLocks } {
     let files = dav.storage.open(root)?
     let props = dav.properties.load(files.root)?
+    if files.root.is_empty() { dav.properties.created(mut props, "/") }
     let kind = match access {
         .Anonymous => "anonymous",
         .Shared => "shared",
@@ -122,23 +123,4 @@ pub fn init(root: str, options: dav.server.Options, move auth: dav.auth.Config, 
         roots.push(open_root(root, read_only, options, dav.auth.names(auth), move access)?)
     }
     Server { roots, prefix: prefix.clone(), read_only: all_read_only, origins, auth, assignments, advertise_classes }
-}
-
-test "each account needs one distinct directory and an explicit mode" {
-    let users: Vec<str> = ["alice", "bob"]
-    let mappings = parse_mappings("bob:team_1:rw\nalice:My-notes:ro", users)?
-    assert mappings.len() == 2 && mappings[0].user == "bob" && !mappings[0].read_only
-    assert mappings[1].user == "alice" && mappings[1].read_only
-    for bad in ["", "alice:x:rw", "alice:x:rw\nalice:y:ro", "eve:x:rw\nbob:y:rw",
-                "alice:x:rw\nbob:X:ro", "alice:x:rw\nbob:y:R", "alice:x:rw\nbob:y:rw\n"] {
-        assert (try parse_mappings(bad, users)).is_err()
-    }
-    assert (try parse_mappings("alice:folder:rw", [])).is_err()
-}
-
-test "account folder names use a single portable component" {
-    for s in ["", ".", "..", "dir/x", "/x", "dir\\x", ".blood-dav", "_hidden", "x:ro", "x y", "é"] {
-        assert !valid_directory(s)
-    }
-    assert valid_directory("Alice-backup_27")
 }

@@ -1,0 +1,45 @@
+namespace dav.app
+
+// A single response represents one complete collection revision. When a
+// client limit cannot fit it, fail the postcondition instead of advancing
+// a token past changes the client never saw (RFC 6578 §3.7).
+priv fn too_many() -> dav.Response {
+    dav.properties.sync_error(507, "number-of-matches-within-limits")
+}
+
+priv fn report(mut state: State, item: dav.Entry, r: dav.Request, now: u64) -> dav.Response
+    needs { std.sys.Fs, std.sys.Random } {
+    if (r.headers.get("depth") ?? "0") != "0" { return status(400) }
+    if !item.dir { return dav.properties.sync_error(403, "supported-report") }
+    let query = match try dav.properties.sync_request(r.buffered()) {
+        .Ok(request) => request,
+        .Err(e) => {
+            if e.status == 403 { return dav.properties.sync_error(403, "supported-report") }
+            return status(e.status)
+        },
+    }
+    if !dav.sync.start(mut state.history) { return status(500) }
+    let entries = Vec.new<dav.Entry>()
+    let first: u64 = 0
+    if query.token.is_empty() {
+        entries.push(item.clone())
+        first = 1
+        let depth = if query.deep { "infinity" } else { "1" }
+        let error = expand(state.files, mut entries, depth, query.limit + 1)
+        if error == 507 { return too_many() }
+        if error != 0 { return status(error) }
+        // Even a 404 while enumerating is a failure, never a tombstone.
+        for entry in entries { if entry.listing_error != 0 { return status(entry.listing_error) } }
+    } else {
+        let .Some(index) = dav.sync.since(state.history, item.path, query.token) else {
+            return dav.properties.sync_error(403, "valid-sync-token")
+        }
+        let .Some(changes) = dav.sync.delta(state.history, state.files, item.path, index, query.deep) else {
+            return status(507)
+        }
+        if changes.len() > query.limit { return too_many() }
+        entries = move changes
+    }
+    let token = dav.sync.token(state.history, item.path)
+    describe(state, mut entries, first, query.query, r, now, token)
+}

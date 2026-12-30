@@ -1,6 +1,6 @@
 BLOOD = blood
 
-.PHONY: build test check check-http release check-tls check-release
+.PHONY: build test lint check check-http release check-tls check-release
 
 build:
 	mkdir -p build
@@ -9,9 +9,12 @@ build:
 test:
 	$(BLOOD) test
 
+lint:
+	python3 -B scripts/check_blood.py $(BLOOD)
+
 check:
 	$(BLOOD) check
-	$(BLOOD) lint
+	$(MAKE) lint
 	$(MAKE) test build
 	$(MAKE) check-http
 
@@ -27,9 +30,11 @@ check-http:
 	python3 tests/transport.py ./build/blood-dav
 	python3 tests/bodies.py ./build/blood-dav
 	python3 tests/files.py ./build/blood-dav
+	python3 tests/generated.py ./build/blood-dav
 	python3 tests/quota.py ./build/blood-dav
 	python3 tests/partial_uploads.py ./build/blood-dav
 	python3 tests/auth.py ./build/blood-dav
+	python3 benchmarks/test_clients.py ./build/blood-dav
 	python3 tests/user_roots.py ./build/blood-dav
 	python3 tests/cors.py ./build/blood-dav
 	python3 tests/bind.py ./build/blood-dav
@@ -38,6 +43,9 @@ check-http:
 	python3 tests/prop_client.py ./build/blood-dav
 	python3 tests/locks.py ./build/blood-dav
 	python3 tests/persistent_locks.py ./build/blood-dav
+	python3 tests/creation_dates.py ./build/blood-dav
+	python3 tests/prefer.py ./build/blood-dav
+	python3 tests/collection_sync.py ./build/blood-dav
 	python3 tests/aliases.py ./build/blood-dav
 
 release:

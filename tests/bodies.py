@@ -18,6 +18,20 @@ LOCK = ('<lockinfo xmlns="DAV:"><lockscope><exclusive/></lockscope>'
 
 
 class BodyContract:
+    def test_empty_chunked_file_and_replacement(self):
+        # A zero-byte chunked PUT still stages a real file on disk.
+        created, _ = self.expect(201, "PUT", "/file", iter(()))
+        for method in ("HEAD", "GET"):
+            headers, data = self.expect(200, method, "/file")
+            self.assertEqual((headers["Content-Length"], headers["ETag"], data),
+                             ("0", created["ETag"], b""))
+        self.expect(416, "GET", "/file", Range="bytes=0-")
+        self.expect(204, "PUT", "/file", iter([b"ab", b"cd"]), **{"If-Match": created["ETag"]})
+        self.expect(412, "PUT", "/file", iter(()), **{"If-Match": created["ETag"]})
+        self.assertEqual(self.expect(206, "GET", "/file", Range="bytes=1-2")[1], b"bc")
+        headers, data = self.expect(200, "HEAD", "/file")
+        self.assertEqual((headers["Content-Length"], data), ("4", b""))
+
     def test_xml_declaration_and_processing_instructions(self):
         declaration = """<?xml\tversion = '1.0'\n encoding="UTF-8" standalone='yes' ?>"""
         style = '<?xml-stylesheet type="text/css" href="local.css"?>'

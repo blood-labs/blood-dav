@@ -1,6 +1,6 @@
 """Real HTTP contract tests, shared by memory and temporary disk collections."""
 from digest_client import Digest
-from prop_client import serve
+from prop_client import CUSTOM, QUERY, SET, serve
 import concurrent.futures
 from contextlib import closing
 import http.client
@@ -38,6 +38,28 @@ class Server(unittest.TestCase):
 
 
 class Contract:
+    def test_method_errors_precede_dav_and_http_conditions(self):
+        self.expect(201, "MKCOL", "/folder")
+        created, _ = self.expect(201, "PUT", "/file", b"initial")
+        conditions = {"If": '(["not-current"])', "If-Match": '"stale"'}
+        for code, method, path, fields in (
+            (405, "GET", "/folder", {}),
+            (405, "MKCOL", "/folder", {}),
+            (405, "PUT", "/folder", {}),
+            (404, "COPY", "/missing", {}),
+            (409, "PUT", "/missing/child", {}),
+            (409, "MOVE", "/file", {"Destination": "/missing/child"}),
+            (400, "COPY", "/file", {"Destination": "/new", "Overwrite": "invalid"}),
+            (400, "PROPFIND", "/file", {"Depth": "3"}),
+            (415, "PATCH", "/file", {"Content-Type": "application/octet-stream"}),
+            (412, "PUT", "/file", {}),
+        ):
+            with self.subTest(method=method, path=path):
+                self.expect(code, method, path, **conditions, **fields)
+        current, data = self.expect(200, "GET", "/file")
+        self.assertEqual((current["ETag"], data), (created["ETag"], b"initial"))
+        self.expect(404, "GET", "/new")
+
     def test_upload_time_and_replacement(self):
         tag = None
         for i, (data, stamp) in enumerate([(b"abc", 0), (b"def", 1680000000),
@@ -223,6 +245,29 @@ class Contract:
         self.expect(204, "PUT", "/empty", b"contents", **{"If-Match": headers["ETag"]})
         self.expect(412, "DELETE", "/empty", **{"If-Match": headers["ETag"]})
         self.assertEqual(self.expect(200, "GET", "/empty")[1], b"contents")
+
+    def test_subtree_edits_keep_independent_properties(self):
+        def title(path):
+            _, xml = self.expect(207, "PROPFIND", path, QUERY.encode(), Depth="0")
+            return ET.fromstring(xml).findtext(".//" + CUSTOM)
+
+        for folder in ("/src", "/dest", "/dest2"):
+            self.expect(201, "MKCOL", folder)
+            self.expect(201, "PUT", folder + "/child", b"data")
+            self.expect(207, "PROPPATCH", folder + "/child", SET.replace("A &amp; B ", folder).encode())
+        self.expect(412, "COPY", "/src", Destination="/dest", Overwrite="F")
+        self.assertEqual(title("/dest/child"), "/dest")
+        self.expect(204, "COPY", "/src", Destination="/dest")
+        self.assertEqual(title("/dest/child"), "/src")
+        self.expect(207, "PROPPATCH", "/dest/child", SET.encode())
+        self.expect(201, "MOVE", "/dest", Destination="/renamed")
+        self.assertEqual(title("/renamed/child"), "A & B ")
+        self.expect(204, "DELETE", "/renamed")
+        self.expect(201, "MKCOL", "/renamed")
+        self.expect(201, "PUT", "/renamed/child", b"new")
+        self.assertFalse(title("/renamed/child"))
+        self.assertEqual(title("/src/child"), "/src")
+        self.assertEqual(title("/dest2/child"), "/dest2")
 
     def test_overwrite_across_file_and_collection_types(self):
         for method in ("COPY", "MOVE"):
@@ -444,7 +489,7 @@ class ReadOnly(Server):
         self.expect(401, "GET", "/", Authorization="Basic bWlzc2luZw==")
         self.expect(207, "PROPFIND", "/", Authorization=auth, Depth="0")
         opts = self.expect(200, "OPTIONS", "/", Authorization=auth)[0]
-        self.assertEqual(set(opts["Allow"].split(", ")), {"OPTIONS", "PROPFIND"})
+        self.assertEqual(set(opts["Allow"].split(", ")), {"OPTIONS", "PROPFIND", "REPORT"})
         self.assertIsNone(opts.get("DAV"))
         _, body = self.expect(207, "PROPFIND", "/", Authorization=auth, Depth="0")
         prop = ET.fromstring(body).find(".//{DAV:}supportedlock")

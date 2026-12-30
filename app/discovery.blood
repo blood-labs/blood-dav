@@ -1,0 +1,67 @@
+namespace dav.app
+
+priv fn expand(files: dav.storage.Store, mut entries: Vec<dav.Entry>, depth: str, limit: u64) -> u16 needs { std.sys.Fs } {
+    let i: u64 = 0
+    while i < entries.len() && depth != "0" {
+        if entries[i].dir {
+            match try dav.storage.list(files, entries[i].path) {
+                .Ok(children) => {
+                    for child in move children {
+                        if entries.len() >= limit { return 507 }
+                        entries.push(child)
+                    }
+                },
+                .Err(err) => {
+                    let code = dav.storage.status(err)
+                    if i == 0 { return code }
+                    entries[i].listing_error = code
+                },
+            }
+        }
+        if depth == "1" { break }
+        i += 1
+    }
+    0
+}
+
+priv fn discover(mut state: State, item: dav.Entry, r: dav.Request, now: u64) -> dav.Response
+    needs { std.sys.Fs, std.sys.Random } {
+    let .Some(query) = dav.properties.selection(r.buffered()) else { return status(400) }
+    if dav.properties.needs_token(query) && !dav.sync.start(mut state.history) { return status(500) }
+    let depth = (r.headers.get("depth") ?? "infinity").lower()
+    let entries = Vec.new<dav.Entry>()
+    entries.push(item.clone())
+    let error = expand(state.files, mut entries, depth, 50000)
+    if error != 0 { return status(error) }
+    let prefs = dav.properties.preferences(r)
+    let first: u64 = if prefs.no_root { 1 } else { 0 }
+    return describe(state, mut entries, first, query, r, now, "")
+}
+
+priv fn describe(state: State, mut entries: Vec<dav.Entry>, first: u64, query: dav.properties.Selection,
+    r: dav.Request, now: u64, token: str) -> dav.Response needs { std.sys.Fs } {
+    let listings = dav.properties.needs_listing(query)
+    let tokens = dav.properties.needs_token(query)
+    let index = first
+    while index < entries.len() {
+        if entries[index].listing_error != 0 {
+            if r.method == "REPORT" && entries[index].listing_error != 404 { return status(entries[index].listing_error) }
+            index += 1
+            continue
+        }
+        if tokens && entries[index].dir { entries[index].sync_token = dav.sync.token(state.history, entries[index].path) }
+        if listings && entries[index].dir && entries[index].listing_error == 0 {
+            let error = listing_metadata(state.files, mut entries[index], r.prefix, view_mode(state))
+            if error != 0 && r.method == "REPORT" { return status(error) }
+            if error != 0 { entries[index].listing_error = error }
+        }
+        let xml = dav.locks.discover(state.locks, entries[index].path, now, r.prefix)
+        // Only change the response copies. Preserve stored tags.
+        if state.tags is .Omit { entries[index].etag = "" }
+        if entries[index].dir { entries[index].quota = state.quota }
+        entries[index].lock_xml = xml
+        entries[index].lockable = !state.read_only
+        index += 1
+    }
+    dav.properties.selected(state.props, entries.view_of()[first..], query, r.prefix, dav.properties.preferences(r), token)
+}

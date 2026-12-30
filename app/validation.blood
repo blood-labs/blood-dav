@@ -1,0 +1,101 @@
+namespace dav.app
+
+// Values computed once during method validation and needed at commit.
+priv enum MethodPlan {
+    Standard,
+    Put { modified: Option<u64> },
+    Relocate { target: Relocation },
+}
+
+priv fn validate_method(mut state: State, request: dav.Request, path: str, existing: Option<dav.Entry>)
+    -> MethodPlan needs { std.sys.Fs, std.sys.Clock } fails { dav.Response } {
+    let method = request.method
+    let read = method == "GET" || method == "HEAD"
+    if state.read_only && !read && method != "PROPFIND" && method != "REPORT" { fail status(403) }
+    // RFC 9110 section 13.2.1 gives ordinary method errors precedence
+    // over preconditions. A conditional GET cannot turn a 405 into a 304.
+    if (read && state.index is .Disabled && existing is .Some(item) && item.dir) ||
+        (method == "MKCOL" && existing.is_some()) {
+        fail disallowed(state, path, existing)
+    }
+    if !read && method != "PUT" && method != "PATCH" && method != "MKCOL" && method != "DELETE" &&
+        method != "COPY" && method != "MOVE" && method != "PROPFIND" && method != "REPORT" &&
+        method != "PROPPATCH" && method != "LOCK" && method != "UNLOCK" {
+        fail status(501)
+    }
+    if existing.is_none() && (read || method == "REPORT" || method == "PATCH" || method == "PROPFIND" || method == "PROPPATCH" ||
+        method == "MOVE" || method == "COPY" || method == "DELETE") { fail status(404) }
+    if method == "DELETE" && path == "/" { fail status(403) }
+    let dir = existing is .Some(item) && item.dir
+    if method == "PROPFIND" || (method == "DELETE" && dir) ||
+        (method == "LOCK" && !request.buffered().is_empty()) {
+        let depth = (request.headers.get("depth") ?? "infinity").lower()
+        if depth != "infinity" && !(depth == "0" && method != "DELETE") &&
+            !(depth == "1" && method == "PROPFIND") { fail status(400) }
+    }
+    if method == "PATCH" {
+        if dir { fail disallowed(state, path, existing) }
+        if check_patch(request) is .Some(error) { fail error }
+    }
+    let modified: Option<u64> = .None
+    if method == "PUT" {
+        if dir { fail disallowed(state, path, existing) }
+        if !dav.properties.valid_put_headers(request) { fail status(400) }
+        if request.headers.get_view("x-oc-mtime") is .Some(raw) {
+            let .Some(t) = dav.dates.upload_time(raw, std.sys.Clock.wall()) else { fail status(400) }
+            // A replacement must advance the URL's date (RFC 4918 section 8.8).
+            // Otherwise keep normal server time and omit the acknowledgement.
+            if existing.is_none() || (existing is .Some(item) && t > item.modified) { modified = .Some(t) }
+        }
+    }
+    if existing.is_none() && (method == "PUT" || method == "MKCOL" ||
+        (method == "LOCK" && !request.buffered().is_empty())) &&
+        !dav.storage.mapped(state.files, std.path.parent(path) ?? "/", true) {
+        fail status(409)
+    }
+    if method == "PUT" { return .Put { modified } }
+    if method == "COPY" || method == "MOVE" {
+        match try plan_relocation(mut state, path, dir, request) {
+            .Ok(plan) => return .Relocate { target: move plan },
+            .Err(e) => fail status(e.status),
+        }
+    }
+    .Standard
+}
+
+// Evaluate DAV If before HTTP validators. Successful reads finish here.
+// Writes proceed with the submitted tokens after both checks pass.
+priv fn check_conditions(mut state: State, request: dav.Request, path: str, existing: Option<dav.Entry>,
+    now: u64, mut submitted: Vec<str>) -> Option<dav.Response> needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    let method = request.method
+    let read = method == "GET" || method == "HEAD"
+    dav.locks.prune(mut state.locks, now)
+    let mode = view_mode(state)
+    let check = dav.locks.evaluate(state.locks, mut state.files, path, request, mut submitted, mode, state.history)
+    if check == 412 && method == "LOCK" && request.buffered().is_empty() {
+        return .Some(dav.locks.failed_refresh(state.locks, path, existing.is_some(), submitted))
+    }
+    if check != 0 { return .Some(status(check)) }
+    if existing is .Some(current) {
+        if read && current.dir { return .Some(browse(state, path, request)) }
+        // Most requests only inspect the entry. A conditional collection
+        // request may need to add a generated listing validator.
+        let listing: Option<dav.Entry> = if current.dir &&
+            (request.headers.contains("if-match") || request.headers.contains("if-none-match")) {
+            let copy = current.clone()
+            let error = listing_metadata(state.files, mut copy, request.prefix, mode)
+            if error != 0 { return .Some(status(error)) }
+            .Some(move copy)
+        } else { .None }
+        let item = if listing is .Some(generated) { generated } else { current }
+        let result = dav.conditions.check(request, true, item.etag, item.modified)
+        if result != 0 { return .Some(dav.Response { status: result, headers: validators(item, state.tags) }) }
+        if read { return .Some(download(state, item, request)) }
+        if method == "PROPFIND" { return .Some(discover(mut state, item, request, now)) }
+        if method == "REPORT" { return .Some(report(mut state, item, request, now)) }
+    } else {
+        let result = dav.conditions.check(request, false, "", 0)
+        if result != 0 { return .Some(status(result)) }
+    }
+    .None
+}
