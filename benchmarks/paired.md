@@ -4,6 +4,8 @@ Use the [paired workflow](../.github/workflows/paired.yml) for a candidate PR in
 
 Each Ubuntu 24.04 job builds [v0.5.0](https://github.com/blood-labs/blood-dav/commit/a1814c3052e0a24dae73284f373866b3a432be61), [v0.6.0](https://github.com/blood-labs/blood-dav/commit/d8f181db7f4ad34e1e6b1f465d7163e92e077556) and the PR merge commit with the same digest-checked Blood 0.0.26 and frozen package locks. Read each architecture separately. The artifacts retain the binaries’ identities, runner details, execution order, validation outcomes, raw timings and summaries for 14 days.
 
+See the [v0.7.0 candidate results and individual timings](hosted/52747807145/README.md) for a comparison with both releases.
+
 ## Local run
 
 Use an unprivileged account on Linux with pidfds or macOS. Build each revision separately [in release mode](../CONTRIBUTING.md#build-from-source). With Python 3.10 or newer, run this from the candidate checkout.
