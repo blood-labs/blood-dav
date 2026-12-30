@@ -36,6 +36,12 @@ Large transfers require a server that accepts 1 GiB requests and enough local ca
 
 All requests use one connection per operation. Current blood-dav runs use Digest SHA-256. The reference adapters and the historical M1 run at bbb60b8 use Basic. New cross-server timings using different authentication methods include that difference. Each new sample records its method. The driver measures a protocol round trip including the local client and may limit throughput. The mixed test measures independent client progress. Use the synchronization tests to assess conflicting writers.
 
+### Independent clients in the mixed test
+
+Each Digest worker obtains a separate challenge and verifies a HEAD before the timed workload. All workers share the same disposable account and latency recorder. Readiness and total time include that setup. Earlier driver revisions shared one challenge, so a delayed request could fall outside the server’s 64-count window while other workers continued. The driver never retries a rejected operation.
+
+For [#153](https://github.com/blood-labs/blood-dav/issues/153), the quick mixed workload ran 100 times per worker count and backend on an M4 against the same v0.5.0 binary. At 32 clients the original driver saw unexpected 401 responses in 3 disk runs and 1 memory run. The revised driver saw none. All runs at 1 and 8 clients passed with both drivers. These are correctness checks only. Keep the two driver revisions separate in timing comparisons.
+
 ## Reference servers
 
 Use the **same driver revision**, hardware, power settings, mode and workload. Pin the server version and record the exact invocation and configuration with the JSON. Run one server at a time. The driver does not install anything.
