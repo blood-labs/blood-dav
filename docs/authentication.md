@@ -1,6 +1,16 @@
 # Authentication and transport
 
-blood-dav listens on 127.0.0.1 by default. Use synthetic data and temporary credentials. The [Blood TLS implementation](https://github.com/anomalyco/blood/blob/v0.0.26/pkg/README.md) is pre-alpha and unaudited. No third-party library is required at runtime. Neither the TLS option nor passing a compatibility suite qualifies this server for public or production use.
+blood-dav listens on 127.0.0.1 by default. Use synthetic data and temporary credentials on an isolated development machine or CI worker. No third-party library is required at runtime.
+
+## When to reassess experimental HTTPS
+
+**Upstream TLS.** The [pinned Blood packages](../package.lock) provide TLS 1.3. Blood describes [its implementation](https://github.com/anomalyco/blood/blob/v0.0.26/pkg/tls/README.md) as pre-alpha and unaudited. Blood publishes an [audit guide](https://github.com/anomalyco/blood/blob/v0.0.26/pkg/tls/tls-audit-onboarding.md) but lists no [production milestone](https://github.com/anomalyco/blood/milestones) for TLS.
+
+**Server integration.** blood-dav [loads one server identity at startup](../transport/tls.blood) and serves HTTP/1.1. [All 24 HTTPS workflows passed on macOS in v0.5.0](clients.md#what-worked-on-macos). Those results establish compatibility for the clients and settings tested. [Public, proxied and production deployments remain unsupported](../SECURITY.md).
+
+**When to revisit.** Look for updated [upstream guidance](https://github.com/anomalyco/blood/tree/dev/pkg/tls) and an independent review covering the version we would ship. Review blood-dav’s certificate loading, authentication and connection handling separately, then rerun the [HTTPS tests](../tests/tls.py) and client matrix before changing the support policy.
+
+The [32-client benchmark issue](https://github.com/blood-labs/blood-dav/issues/153) involved Digest over plain HTTP. The [fix](https://github.com/blood-labs/blood-dav/pull/166) changed the benchmark driver. Those requests never negotiated TLS.
 
 ## Choose a listener
 
