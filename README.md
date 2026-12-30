@@ -1,6 +1,16 @@
-# blood-dav 🩸
+[![blood-dav — A fresh WebDAV server for every sync test](docs/assets/blood-dav-banner.png)](https://blood-labs.github.io/blood-dav/)
 
-A WebDAV server for testing sync clients on macOS and Linux. Written in [Blood](https://github.com/anomalyco/blood), it ships as one native executable.
+<p align="center">
+  <strong>A standalone WebDAV server for macOS and Linux, written in <a href="https://blood-lang.org/">Blood</a>.</strong><br>
+  One native binary. Zero external runtime dependencies.
+</p>
+
+<p align="center">
+  <a href="https://blood-labs.github.io/blood-dav/">Website</a> &nbsp;·&nbsp;
+  <a href="#try-it">Quick start</a> &nbsp;·&nbsp;
+  <a href="docs/clients.md">Client guide</a> &nbsp;·&nbsp;
+  <a href="CONTRIBUTING.md">Contributing</a>
+</p>
 
 > [!WARNING]
 > **Experimental developer preview.** Use disposable data on an isolated machine. With no arguments, blood-dav lets any local process read and write your current directory over anonymous HTTP. [TLS is experimental and unaudited.](SECURITY.md)
@@ -11,43 +21,60 @@ A WebDAV server for testing sync clients on macOS and Linux. Written in [Blood](
 
 ## Features
 
-- Serve files from disk or memory at `/` or a [custom URL prefix](docs/clients.md#serve-under-a-url-prefix).
-- [Sync only what changed](docs/clients.md#sync-a-collection) in a folder or its entire tree. Use a sync token to fetch additions, edits and deletions since the last report.
-- [Request compact responses](docs/clients.md#compact-responses) with `Prefer` to skip missing properties or omit the parent folder from a listing.
-- Stream files, read byte ranges, [resume uploads](docs/partial-uploads.md) and [preserve modification times](docs/clients.md#preserve-upload-times). [Creation dates](docs/clients.md#creation-dates) survive edits and moves.
-- [Browse folders](docs/clients.md#browse-a-folder) with `--browse`. WebDAV clients see the same ETag, content type and size as the browser. Add [`--upload`](docs/clients.md#upload-from-the-browser) to create files without overwriting existing ones.
-- Protect edits with strong ETags and shared or exclusive locks. On disk, [`--persist-locks`](docs/persistent-locks.md) keeps unexpired locks across restarts.
-- Save custom WebDAV properties and give each account a [read-only or writable folder](docs/user-roots.md).
-- Use [authenticated HTTPS](docs/authentication.md#choose-a-listener) on private networks and enable [CORS for trusted origins](docs/authentication.md#browser-access-with-cors).
-- Test clients with [storage quotas](docs/clients.md#test-a-storage-quota), [missing ETags](docs/clients.md#test-a-client-without-etags) or [compact request logs](docs/request-logging.md#method-and-status-only).
+- **Storage.** Serve files from memory or disk at `/` or a [custom URL prefix](docs/clients.md#serve-under-a-url-prefix).
+- **Incremental sync.** [Fetch only what changed](docs/clients.md#sync-a-collection) in one folder or an entire tree with a sync token. Use [compact responses](docs/clients.md#compact-responses) with `Prefer` to omit missing properties or the parent folder.
+- **File transfers.** Stream files, read byte ranges and [resume uploads](docs/partial-uploads.md). Preserve [modification times](docs/clients.md#preserve-upload-times) and keep [creation dates](docs/clients.md#creation-dates) across edits and moves.
+- **Browser access.** [Browse a folder](docs/clients.md#browse-a-folder) with `--browse`. Add [`--upload`](docs/clients.md#upload-from-the-browser) to create files without overwriting existing ones. The browser and WebDAV clients see the same ETag, content type and size.
+- **Concurrent edits.** Check strong ETags and use shared or exclusive locks. On disk, [`--persist-locks`](docs/persistent-locks.md) keeps unexpired locks across restarts.
+- **Accounts and metadata.** Save custom WebDAV properties and assign each account a [read-only or writable folder](docs/user-roots.md).
+- **Private development networks.** Test [authenticated HTTPS](docs/authentication.md#choose-a-listener) and enable [CORS for trusted origins](docs/authentication.md#browser-access-with-cors).
+- **Client testing.** Simulate [storage quotas](docs/clients.md#test-a-storage-quota) or [missing ETags](docs/clients.md#test-a-client-without-etags). [Log just the method and status](docs/request-logging.md#method-and-status-only) to keep test output short.
 
 [Compare seven WebDAV servers](docs/comparison.md)
 
 ## Benchmark
 
-In this [GitHub Actions benchmark](benchmarks/hosted/README.md), blood-dav used **19–25% less peak memory than Apache** and finished in **64–72% less time than rclone**. Apache used less server CPU time on both runners and finished first on Arm64.
+How long does a full test take? Each run starts a server, makes 42 local HTTP requests against disk storage, then shuts down and cleans up.
 
 | Ubuntu runner | blood-dav v0.6.0 | Apache | rclone |
 | --- | ---: | ---: | ---: |
 | x86-64 | **21.85 ms** | 24.42 ms | 78.64 ms |
-| Arm64 | **28.18 ms** | 26.95 ms | 78.06 ms |
+| Arm64 | 28.18 ms | **26.95 ms** | 78.06 ms |
 
-Median of 36 runs per server on each architecture. Each run included startup, 42 local HTTP requests against disk storage, shutdown and cleanup. The benchmark used native Ubuntu builds.
+These are median times from 36 runs per server on each architecture with native Ubuntu builds. In this workload, blood-dav used **19–25% less peak memory than Apache** and took **64–72% less time than rclone**. Apache used less server CPU time on both runners.
+
+[Full results and methodology](benchmarks/hosted/README.md) · [Interactive charts](https://blood-labs.github.io/blood-dav/#benchmarks)
 
 ## Why blood-dav?
 
-Our sync tests depended on Apache and its WebDAV modules. We chose Blood to see how small and fast a WebDAV server could be without a garbage collector or a third-party runtime.
+Our sync tests depended on Apache and its WebDAV modules. We wanted each test to start its own server. [Blood](https://github.com/anomalyco/blood) let us build one without a garbage collector or a third-party runtime.
 
-With `--memory --port 0`, tests can run in parallel without sharing files or ports. Each server prints its URL on startup.
+<img src="docs/assets/potion.png" align="left" width="46" alt="">
 
-When [two clients](docs/clients.md#two-editors) save different edits with the same `If-Match` ETag, the first save succeeds. The second gets `412 Precondition Failed` and can fetch the newer version before retrying.
+**CI testing**<br>
+Start each worker with `--memory --port 0`. Each process prints its own URL, so parallel jobs can write the same path without sharing files or ports.
+
+<img src="docs/assets/memory.png" align="left" width="46" alt="">
+
+**Agent memory**<br>
+Give an agent a temporary workspace for one run. To keep test files between sessions, use a dedicated disposable folder on disk.
+
+<img src="docs/assets/folder.png" align="left" width="46" alt="">
+
+**File sharing**<br>
+Test what happens when [two editors](docs/clients.md#two-editors) save different edits with the same `If-Match` ETag. The first save succeeds. The second gets `412 Precondition Failed` and can fetch the newer version before retrying.
 
 ## Try it
 
-[Download v0.6.0](https://github.com/blood-labs/blood-dav/releases/tag/v0.6.0) for macOS 15+ (Apple Silicon) or Linux (x86-64 or Arm64). Verify the archive against `SHA256SUMS`, then run this from the extracted folder.
+[Download v0.6.0](https://github.com/blood-labs/blood-dav/releases/tag/v0.6.0) for macOS 15+ on Apple Silicon or Linux on x86-64 or Arm64. Verify the archive against `SHA256SUMS`, extract it and run this from the extracted folder.
 
 ```sh
 ./blood-dav --memory --browse --upload --port 0
 ```
 
-Open the printed URL in a browser. Choose a small test file, select **Upload**, then **Refresh folder**. Click the file name to download it. Press Ctrl-C in the terminal to discard the in-memory files.
+Open the printed URL in a browser. Choose a small test file, select **Upload**, then **Refresh folder**. Click the file name to download it. Press **Ctrl-C** in the terminal to stop the server and discard the files.
+
+<p align="center">
+  <img src="docs/assets/bat.png" width="44" alt=""><br>
+  <a href="https://github.com/blood-labs">Blood Labs</a> &nbsp;·&nbsp; <a href="LICENSE">MIT License</a>
+</p>
