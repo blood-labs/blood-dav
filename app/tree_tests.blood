@@ -12,7 +12,7 @@ test "an uncertain tree change blocks serving and leaves evidence for recovery" 
         dav.properties.created(mut state.props, "/a")
         assert dav.properties.save(state.props, dir.path())
         let planned = dav.Quota { used: 0, limit: 8 }
-        let .Some(journal) = stage_tree(mut state, dav.properties.init(), .Some(planned), "/a") else {
+        let .Some(journal) = stage_tree(mut state, .Snapshot { next: dav.properties.init() }, .Some(planned), "/a") else {
             assert false
             return
         }

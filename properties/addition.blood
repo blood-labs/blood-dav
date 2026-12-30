@@ -85,13 +85,15 @@ priv fn settle_addition(root: str, success: bool) needs { std.sys.Fs } fails { s
     publish_addition(dir, false)?
 }
 
+priv fn absorb(mut s: Store, move fields: Store) {
+    for (path, props) in move Map.into_entries(move fields.records) {
+        s.records.insert(move path, move props)
+    }
+}
+
 pub fn finish_addition(mut s: Store, root: str, move fields: Store, success: bool) -> bool needs { std.sys.Fs } {
     if (try settle_addition(root, success)).is_err() { return false }
-    if success {
-        for path in fields.records.keys_view() {
-            if fields.records.lookup(path) is .Some(props) { s.records.insert(path.clone(), props) }
-        }
-    }
+    if success { absorb(mut s, move fields) }
     true
 }
 

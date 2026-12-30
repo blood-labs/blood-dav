@@ -77,12 +77,17 @@ priv fn check_conditions(mut state: State, request: dav.Request, path: str, exis
     }
     if check != 0 { return .Some(status(check)) }
     if existing is .Some(current) {
-        let item = current.clone()
-        if read && item.dir { return .Some(browse(state, path, request)) }
-        if item.dir && (request.headers.contains("if-match") || request.headers.contains("if-none-match")) {
-            let error = listing_metadata(state.files, mut item, request.prefix, mode)
+        if read && current.dir { return .Some(browse(state, path, request)) }
+        // Most requests only inspect the entry. A conditional collection
+        // request may need to add a generated listing validator.
+        let listing: Option<dav.Entry> = if current.dir &&
+            (request.headers.contains("if-match") || request.headers.contains("if-none-match")) {
+            let copy = current.clone()
+            let error = listing_metadata(state.files, mut copy, request.prefix, mode)
             if error != 0 { return .Some(status(error)) }
-        }
+            .Some(move copy)
+        } else { .None }
+        let item = if listing is .Some(generated) { generated } else { current }
         let result = dav.conditions.check(request, true, item.etag, item.modified)
         if result != 0 { return .Some(dav.Response { status: result, headers: validators(item, state.tags) }) }
         if read { return .Some(download(state, item, request)) }

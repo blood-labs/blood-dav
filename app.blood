@@ -125,10 +125,9 @@ priv fn download(state: State, item: dav.Entry, r: dav.Request) -> dav.Response 
             status: code, headers, body: .File { path, offset: first, length: limit - first },
         }
     }
-    let .Ok(bytes) = try dav.storage.read(state.files, item.path) else { return status(500) }
+    let .Some(bytes) = dav.storage.memory_bytes(state.files, item.path) else { return status(500) }
     if bytes.len() != item.size { return status(409) }
-    if code == 206 { return dav.Response { status: code, headers, body: .Buffered { bytes: bytes.slice(first, limit) } } }
-    dav.Response { status: code, headers, body: .Buffered { bytes } }
+    dav.Response { status: code, headers, body: .Buffered { bytes: bytes[first..limit].to_vec() } }
 }
 
 /// The transport holds the state mutex through validation and commit. It reads

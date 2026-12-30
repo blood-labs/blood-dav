@@ -270,3 +270,26 @@ test "digest slots distinguish devices, metadata changes and colliding inodes" {
     assert cached_digest(slot, original).is_none()
     assert cached_digest(slot, collision) is .Some(bytes) && bytes == second
 }
+
+// One vector of path component views is allowed. The file data stays borrowed.
+@budget(max_heap_allocs: 1, max_buffer_copies: 0)
+priv fn measured_view(s: Store, path: str) -> bool {
+    let .Some(data) = memory_bytes(s, path) else { return false }
+    data.len() == 65536 && data[1023..1026].eq(b"abc")
+}
+
+test "a small range borrows the memory file until the response takes its slice" {
+    provide { std.sys.Host } {
+        let s = open("")?
+        let data = Vec.new<u8>()
+        while data.len() < 1023 { data.push(0) }
+        data.push(97)
+        data.push(98)
+        data.push(99)
+        while data.len() < 65536 { data.push(0) }
+        assert put(mut s, "/a-long-name-for-the-range-test", data) == 201
+        assert measured_view(s, "/a-long-name-for-the-range-test")
+        assert memory_bytes(s, "/").is_none()
+        assert memory_bytes(s, "/absent").is_none()
+    }
+}
