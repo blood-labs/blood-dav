@@ -47,7 +47,8 @@ priv fn length_of(value: str) -> u64 fails { Rejected } {
 }
 
 priv fn wants_close(value: str) -> bool {
-    for part in value.split(",") {
+    if !value.contains(",") { return value.eq_ignore_ascii_case("close") }
+    for part in value.split_views(",") {
         if part.trim().eq_ignore_ascii_case("close") { return true }
     }
     false
@@ -63,14 +64,8 @@ priv fn list_field(name: str) -> bool {
     name == "te" || name == "trailer"
 }
 
-// The caller removes the final CRLF CRLF. No bytes from a later exchange are
-// consumed here. Reject conflicting framing before invoking the application.
-pub fn parse_head(raw: [u8]) -> Head fails { Rejected } {
-    if raw.len > MAX_HEAD { fail Rejected { status: 431 } }
-    let lines = (std.text.from_utf8_slice(raw) ?? "").split("\r\n")
-    if lines.len() > 101 { fail Rejected { status: 431 } }
-    if lines.is_empty() { fail Rejected { status: 400 } }
-    let line = lines[0].split(" ")
+priv fn request_line(raw: str) -> (str, str) fails { Rejected } {
+    let line = raw.split_views(" ")
     if line.len() != 3 || !token(line[0]) || !valid_value(line[1]) || line[2] != "HTTP/1.1" {
         fail Rejected { status: 400 }
     }
@@ -78,6 +73,18 @@ pub fn parse_head(raw: [u8]) -> Head fails { Rejected } {
     if line[1].contains("\t") || line[1].contains("#") { fail Rejected { status: 400 } }
     if !line[1].starts_with("/") && !(line[1] == "*" && line[0] == "OPTIONS") &&
         !line[1].contains("://") { fail Rejected { status: 400 } }
+    (line[0].to_owned(), line[1].to_owned())
+}
+
+// The caller removes the final CRLF CRLF. No bytes from a later exchange are
+// consumed here. Reject conflicting framing before invoking the application.
+pub fn parse_head(raw: [u8]) -> Head fails { Rejected } {
+    if raw.len > MAX_HEAD { fail Rejected { status: 431 } }
+    let text = std.text.from_utf8_slice(raw) ?? ""
+    let lines = text.split_views("\r\n")
+    if lines.len() > 101 { fail Rejected { status: 431 } }
+    if lines.is_empty() { fail Rejected { status: 400 } }
+    let (method, target) = request_line(lines[0])?
     let headers = Map.new<str, str>()
     let i: u64 = 1
     while i < lines.len() {
@@ -93,19 +100,19 @@ pub fn parse_head(raw: [u8]) -> Head fails { Rejected } {
         headers.insert(name, value)
         i += 1
     }
-    if !dav.paths.valid_host(headers.get("host") ?? "") { fail Rejected { status: 400 } }
+    if !dav.paths.valid_host(headers.get_view("host") ?? "") { fail Rejected { status: 400 } }
     let chunked = headers.contains("transfer-encoding")
     if chunked && headers.contains("content-length") { fail Rejected { status: 400 } }
-    if chunked && !(headers.get("transfer-encoding") ?? "").eq_ignore_ascii_case("chunked") {
+    if chunked && !(headers.get_view("transfer-encoding") ?? "").eq_ignore_ascii_case("chunked") {
         fail Rejected { status: 501 }
     }
-    let length = length_of(headers.get("content-length") ?? "0")?
+    let length = length_of(headers.get_view("content-length") ?? "0")?
     let expect_continue = headers.contains("expect")
-    if expect_continue && !(headers.get("expect") ?? "").eq_ignore_ascii_case("100-continue") {
+    if expect_continue && !(headers.get_view("expect") ?? "").eq_ignore_ascii_case("100-continue") {
         fail Rejected { status: 417 }
     }
-    let close = wants_close(headers.get("connection") ?? "")
-    let request = dav.Request { method: line[0].clone(), target: line[1].clone(), headers }
+    let close = wants_close(headers.get_view("connection") ?? "")
+    let request = dav.Request { method, target, headers }
     Head { request, length, chunked, expect_continue, close }
 }
 

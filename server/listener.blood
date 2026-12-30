@@ -107,8 +107,7 @@ priv fn send(mut conn: Connection, reply: dav.Response, close: bool, target: Rep
     let discovery = if target.method is .Options { app.with { state => dav.app.class_header(state, target.selected) } } else { "" }
     let no_body = reply.status == 204 || reply.status == 304
     let size = if reply.body is .File { length, .. } { length } else { reply.buffered().len() }
-    let length = if no_body || reply.headers.lower().contains("content-length:") { "" }
-        else { "Content-Length: ${size}\r\n" }
+    let length = if no_body { "" } else { "Content-Length: ${reply.head_length ?? size}\r\n" }
     let connection = if close { "Connection: close\r\n" } else { "" }
     let head = "HTTP/1.1 ${reply.status} ${reason(reply.status)}\r\nDate: ${date}\r\n${discovery}${target.cors}${reply.headers}${length}${connection}\r\n"
     let body = if target.method is .Head || no_body { b"" } else { reply.buffered() }

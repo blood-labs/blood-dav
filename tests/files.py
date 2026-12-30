@@ -96,6 +96,15 @@ class Contract:
         self.assertEqual(after["Last-Modified"], h["Last-Modified"])
         self.assertNotEqual(after["Content-Type"], "text/plain")
 
+    def test_get_and_head_share_one_explicit_length(self):
+        media = 'text/plain; note="Content-Length: example"'
+        self.expect(201, "PUT", "/note", b"hello", **{"Content-Type": media})
+        for method, expected in (("HEAD", b""), ("GET", b"hello")):
+            headers, body = self.expect(200, method, "/note")
+            self.assertEqual(headers.get_all("Content-Length"), ["5"])
+            self.assertEqual(headers["Content-Type"], media)
+            self.assertEqual(body, expected)
+
     def test_discovery_per_resource(self):
         self.expect(201, "MKCOL", "/dir")
         self.expect(201, "PUT", "/dir/file", b"abc")
