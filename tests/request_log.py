@@ -109,6 +109,29 @@ class RequestLog(unittest.TestCase):
                         put(b"stale", 412, {"If-Match": tag})
                     self.assertEqual(self.stderr, b"PUT 201\nPUT 412\nPUT 204\nPUT 412\n")
 
+    def test_compact_without_etags(self):
+        requests = [
+            ("PUT", b"first", {"If-None-Match": "*"}, 201),
+            ("PUT", b"again", {"If-None-Match": "*"}, 412),
+            ("PUT", b"saved", {"If-Match": "*"}, 204),
+            ("PUT", b"stale", {"If-Match": '"other"'}, 412),
+            ("GET", None, {}, 200),
+        ]
+        with tempfile.TemporaryDirectory() as directory:
+            for store in ["--memory", directory]:
+                with self.subTest(store=store):
+                    with self.running("--log-compact", "--omit-etags", store) as conn:
+                        for method, data, headers, status in requests:
+                            conn.request(method, "/private.txt", data, headers)
+                            with conn.getresponse() as reply:
+                                self.assertEqual(reply.status, status)
+                                self.assertIsNone(reply.getheader("ETag"))
+                                body = reply.read()
+                                if method == "GET":
+                                    self.assertEqual(body, b"saved")
+                                    self.assertIsNotNone(reply.getheader("Last-Modified"))
+                    self.assertEqual(self.stderr, b"PUT 201\nPUT 412\nPUT 204\nPUT 412\nGET 200\n")
+
     def challenge_and_routed_uri(self, mode):
         account = "test:disposable"
         with self.running("--memory", mode, account=account) as conn:

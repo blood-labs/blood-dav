@@ -1,0 +1,13 @@
+{
+  "run": "52649526188",
+  "commit": "f6b9390a8ff5e3abbc7889727733f01f8768c3a3",
+  "runner": "ubuntu-24.04-arm",
+  "os": "Ubuntu 24.04.5 LTS",
+  "architecture": "aarch64",
+  "cpus": 4,
+  "model": "Neoverse-N2",
+  "implementer": "0x41",
+  "part": "0xd49",
+  "mem_total_kib": 16324084,
+  "filesystem": "ext4"
+}

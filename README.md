@@ -14,7 +14,7 @@ A WebDAV server for testing sync clients on macOS and Linux. Written in [Blood](
 - Save custom WebDAV properties and protect edits with strong ETags and shared or exclusive locks.
 - Give each account a [read-only or writable folder](docs/user-roots.md). Use [authenticated HTTPS](docs/authentication.md#choose-a-listener) for private network access.
 - Enable [HTML folder listings](docs/clients.md#browse-a-folder) and [CORS for trusted origins](docs/authentication.md#browser-access-with-cors).
-- In [source builds](CONTRIBUTING.md#build-from-source), test clients [without ETags](docs/clients.md#test-a-client-without-etags) or [log only the method and status](docs/request-logging.md#method-and-status-only).
+- Test clients [without ETags](docs/clients.md#test-a-client-without-etags) or [log only the method and status](docs/request-logging.md#method-and-status-only).
 - **Coming later** — [persistent locks on disk](https://github.com/blood-labs/blood-dav/issues/133) and a [browser upload form](https://github.com/blood-labs/blood-dav/issues/134).
 
 [Compare seven WebDAV servers](docs/comparison.md)
@@ -23,10 +23,10 @@ A WebDAV server for testing sync clients on macOS and Linux. Written in [Blood](
 
 The [Ubuntu benchmark](benchmarks/hosted/README.md) timed startup, 42 local HTTP requests to a folder on disk, shutdown and cleanup. Each result is the median of 36 runs.
 
-| Architecture | blood-dav v0.2.0 | Apache | rclone |
+| Architecture | blood-dav v0.3.0 | Apache | rclone |
 | --- | ---: | ---: | ---: |
-| x86-64 | **13.45 ms** | 19.48 ms | 61.42 ms |
-| Arm64 | **16.86 ms** | 24.30 ms | 68.39 ms |
+| x86-64 | **10.04 ms** | 15.71 ms | 47.85 ms |
+| Arm64 | **17.17 ms** | 24.39 ms | 70.70 ms |
 
 ## Why blood-dav?
 
@@ -38,7 +38,7 @@ When [two clients](docs/clients.md#two-editors) save different edits with the sa
 
 ## Try it
 
-[Download v0.2.0](https://github.com/blood-labs/blood-dav/releases/tag/v0.2.0) for macOS 15+ (Apple Silicon) or Linux (x86-64 or Arm64). Verify the archive against `SHA256SUMS`, then start the server from the extracted folder.
+[Download v0.3.0](https://github.com/blood-labs/blood-dav/releases/tag/v0.3.0) for macOS 15+ (Apple Silicon) or Linux (x86-64 or Arm64). Verify the archive against `SHA256SUMS`, then start the server from the extracted folder.
 
 ```sh
 ./blood-dav --memory
