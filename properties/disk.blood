@@ -23,12 +23,23 @@ priv fn encode_store(s: Store) -> Option<std.bytes.Bytes> {
 }
 
 priv fn decode_store(data: [u8]) -> Option<Store> {
+    let pending: Option<Interrupted> = .None
+    let result = decode_records(data, mut pending)
+    if pending.is_some() { return .None }
+    result
+}
+
+priv fn decode_records(data: [u8], mut pending: Option<Interrupted>) -> Option<Store> {
     let r = std.bytes.Reader.new(data)
     let .Some(magic) = r.take(MAGIC.len()) else { return .None }
     if !magic.eq(MAGIC) { return .None }
     let s = init()
     while r.remaining() != 0 {
         let .Some(n) = r.u64_le() else { return .None }
+        if n == 0 {
+            if !replay(mut s, mut r, mut pending) { return .None }
+            continue
+        }
         let .Some(path_bytes) = r.take(n) else { return .None }
         let path = std.text.from_utf8_slice(path_bytes) ?? ""
         if !path.starts_with("/") { return .None }
@@ -63,7 +74,7 @@ pub fn load(root: str) -> Store needs { std.sys.Fs } fails { std.sys.IoError } {
     if !(std.sys.Fs.stat(dir)?.kind is .Dir) { fail std.sys.IoError { kind: .Invalid, path: dir } }
     recover_addition(root, dir)?
     recover(root, dir)?
-    read_current(dir)?
+    restore(root, dir)?
 }
 
 priv fn ensure_directory(dir: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {

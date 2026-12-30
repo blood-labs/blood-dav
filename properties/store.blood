@@ -11,6 +11,7 @@ priv struct Property {
 
 pub struct Store {
     priv records: Map<str, Vec<Property>>,
+    priv history_bytes: u64 = 0,
 }
 
 pub fn init() -> Store {
