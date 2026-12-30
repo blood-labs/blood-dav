@@ -6,6 +6,12 @@ By default all callers share an anonymous identity. For local tests, set `BLOOD_
 
 The root reserves `.blood-dav` for stages and properties. Keep other processes from changing the served tree. The filesystem backend uses paths and assumes an exclusive writer, stable directory components and unambiguous names. The server uses macOS volume lookup for case and Unicode spellings. Use a case-sensitive Linux filesystem. Locks are in memory for the life of the server. A disk restart preserves published files and dead properties. See [recovery](property-recovery.md) before intervening after an interrupted operation.
 
+## Serve under a URL prefix (source build)
+
+Run `./build/blood-dav --memory --port 0 --prefix /dav/files` and give the client the printed URL, including the trailing slash. The default is `/`. The same option works on disk and with per-user roots. The prefix changes the URL only. For example, a PUT to `/dav/files/note.txt` creates `note.txt` directly in the selected root.
+
+Use a case-sensitive absolute path up to 1,024 bytes with letters A–Z or a–z, digits, `-`, `.`, `_` or `~` in each segment. A final slash is optional. Empty segments, `.`, `..`, `.blood-dav` and percent escapes are invalid. Include the literal prefix in requests, Destination and tagged If URLs. An authenticated request outside it returns 404 and an outside destination on the same origin returns 403.
+
 ## Browse a folder
 
 Add `--browse` to show an HTML index when you open a collection URL. For example, start a disposable directory in read-only mode and open the URL printed by the server.

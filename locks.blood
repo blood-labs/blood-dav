@@ -54,7 +54,7 @@ priv fn remaining(lock: Lock, now: u64) -> u64 {
     (nanos + 999999999) / 1000000000
 }
 
-priv fn live(lock: Lock, now: u64) -> str {
+priv fn live(lock: Lock, now: u64, prefix: str) -> str {
     let scope = if lock.shared { "shared" } else { "exclusive" }
     let depth = if lock.deep { "infinity" } else { "0" }
     let seconds = remaining(lock, now)
@@ -63,19 +63,19 @@ priv fn live(lock: Lock, now: u64) -> str {
     out.push("<D:lockscope><D:${scope}/></D:lockscope><D:depth>${depth}</D:depth>")
     out.push(lock.owner)
     out.push("<D:timeout>Second-${seconds}</D:timeout><D:locktoken><D:href>${lock.token}</D:href></D:locktoken>")
-    out.push("<D:lockroot><D:href>${href}</D:href></D:lockroot></D:activelock>")
+    out.push("<D:lockroot><D:href>${prefix}${href}</D:href></D:lockroot></D:activelock>")
     out
 }
 
-pub fn discover(book: Book, path: str, now: u64) -> str {
+pub fn discover(book: Book, path: str, now: u64, prefix: str = "") -> str {
     let xml = ""
     for lock in book.active {
-        if covers(lock, path) && lock.until > now { xml.push(live(lock, now)) }
+        if covers(lock, path) && lock.until > now { xml.push(live(lock, now, prefix)) }
     }
     xml
 }
 
-priv fn granted(book: Book, lock: Lock, path: str, now: u64, status: u16, refresh: bool) -> dav.Response {
+priv fn granted(book: Book, lock: Lock, path: str, now: u64, status: u16, refresh: bool, prefix: str) -> dav.Response {
     let headers = "Content-Type: application/xml; charset=utf-8\r\n"
     if !refresh { headers.push("Lock-Token: <${lock.token}>\r\n") }
     // Section 18.2 spells the response field Time-Out. The DAV XML value
@@ -83,10 +83,10 @@ priv fn granted(book: Book, lock: Lock, path: str, now: u64, status: u16, refres
     let seconds = remaining(lock, now)
     headers.push("Time-Out: Second-${seconds}\r\nTimeout: Second-${seconds}\r\n")
     let xml = "<D:prop xmlns:D=\"DAV:\"><D:lockdiscovery>"
-    xml.push(live(lock, now))
+    xml.push(live(lock, now, prefix))
     for other in book.active {
         if other.token != lock.token && other.until > now && covers(other, path) {
-            xml.push(live(other, now))
+            xml.push(live(other, now, prefix))
         }
     }
     xml.push("</D:lockdiscovery></D:prop>")
@@ -121,13 +121,13 @@ priv fn conflict(uri: str, condition: str, dependency: str) -> dav.Response {
     dav.Response { status: 207, headers: "Content-Type: application/xml; charset=utf-8\r\n", body: std.bytes.of_str(xml) }
 }
 
-pub fn denied(reason: Denied, multistatus: bool) -> dav.Response {
+pub fn denied(reason: Denied, multistatus: bool, prefix: str) -> dav.Response {
     match reason {
         .Locked { uri, child } => {
-            if multistatus && child { return conflict(uri, "lock-token-submitted", "") }
-            forbidden(423, "lock-token-submitted", uri)
+            if multistatus && child { return conflict("${prefix}${uri}", "lock-token-submitted", "") }
+            forbidden(423, "lock-token-submitted", "${prefix}${uri}")
         },
-        .Listing { member, code } => dav.tree_response(code, member, ""),
+        .Listing { member, code } => dav.tree_response(code, member, "", prefix),
     }
 }
 
@@ -167,7 +167,7 @@ pub fn acquire(mut book: Book, mut files: dav.storage.Store, r: dav.Request, pat
             if book.active[i].token == tokens[0] && covers(book.active[i], path) {
                 if book.active[i].creator != r.principal { return failure(403) }
                 book.active[i].until = expiry
-                return granted(book, book.active[i], path, now, 200, true)
+                return granted(book, book.active[i], path, now, 200, true, r.prefix)
             }
             i += 1
         }
@@ -183,11 +183,10 @@ pub fn acquire(mut book: Book, mut files: dav.storage.Store, r: dav.Request, pat
     for lock in book.active {
         if lock.shared && shared { continue }
         if deep && collection && (covers(lock, path) || dav.paths.within(lock.path, path)) {
-            let root = dav.paths.encode(path)
-            if root != "/" { root.push("/") }
-            return conflict(href(lock), "no-conflicting-lock", root)
+            let root = dav.paths.encode(dav.paths.collection(path), r.prefix)
+            return conflict("${r.prefix}${href(lock)}", "no-conflicting-lock", root)
         }
-        if covers(lock, path) { return forbidden(423, "no-conflicting-lock", href(lock)) }
+        if covers(lock, path) { return forbidden(423, "no-conflicting-lock", "${r.prefix}${href(lock)}") }
     }
     let .Ok(id) = try std.Uuid.v4() else { return failure(500) }
     let lock = Lock {
@@ -196,11 +195,11 @@ pub fn acquire(mut book: Book, mut files: dav.storage.Store, r: dav.Request, pat
     }
     let code: u16 = 200
     if existing.is_none() {
-        if blocker(book, files, path, tokens, r.principal, true, false) is .Some(reason) { return denied(reason, false) }
+        if blocker(book, files, path, tokens, r.principal, true, false) is .Some(reason) { return denied(reason, false, r.prefix) }
         code = dav.storage.put(mut files, path, b"")
         if code != 201 { return failure(code) }
     }
-    let response = granted(book, lock, path, now, code, false)
+    let response = granted(book, lock, path, now, code, false, r.prefix)
     book.active.push(move lock)
     response
 }
@@ -361,7 +360,7 @@ pub fn evaluate(book: Book, mut files: dav.storage.Store, path: str, r: dav.Requ
             if end == s.len() { return 400 }
             if !dav.paths.simple_ref(s[i+1..end]) { return 400 }
             trailing = dav.paths.trailing(s[i+1..end])
-            if dav.paths.local(s[i+1..end], host, r.secure) is .Some(local) &&
+            if dav.paths.local(s[i+1..end], host, r.secure, r.prefix) is .Some(local) &&
                 dav.storage.canonical(mut files, local) is .Some(canonical) {
                 resource = canonical
             } else { mapped = false }
