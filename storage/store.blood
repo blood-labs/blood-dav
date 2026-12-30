@@ -536,11 +536,11 @@ priv fn move_disk(src: str, dst: str, replace: bool, slot: str, stamps: Vec<Stam
     }
 }
 
-priv fn copy_disk(root: str, src: str, dst: str, is_move: bool, replace: bool, shallow: bool,
+priv fn transfer_disk(root: str, src: str, dst: str, operation: dav.Transfer, replace: bool,
     mut result: TreeResult) needs { std.sys.Fs } fails { std.sys.IoError } {
     let target_dir = replace && (std.sys.Fs.stat(dst)?.kind is .Dir)
     if target_dir { let _ = walk_tree(dst, .Inspect)? }
-    if is_move {
+    if operation is .Move {
         let stamps = walk_tree(src, .Move { target: dst.clone() })?
         let slot = if target_dir { tree_slot(root)? } else { "" }
         defer { if !slot.is_empty() { std.sys.Fs.remove_tree(slot) ?? () } }
@@ -550,7 +550,7 @@ priv fn copy_disk(root: str, src: str, dst: str, is_move: bool, replace: bool, s
     let slot = tree_slot(root)?
     defer { std.sys.Fs.remove_tree(slot) ?? () }
     let temp = std.path.join(slot, "tree")
-    if (try walk_tree(src, .Copy { target: temp.clone(), shallow })) is .Err(e) {
+    if (try walk_tree(src, .Copy { target: temp.clone(), shallow: operation is .ShallowCopy })) is .Err(e) {
         // Only a public DAV destination may appear in an error response.
         if under(e.path, temp) {
             let suffix = e.path[temp.len()..]
@@ -562,15 +562,15 @@ priv fn copy_disk(root: str, src: str, dst: str, is_move: bool, replace: bool, s
     else { std.sys.Fs.rename(temp, dst)? }
 }
 
-priv fn copy_memory(mut s: Store, src: str, dst: str, is_move: bool, replace: bool, shallow: bool)
+priv fn transfer_memory(mut s: Store, src: str, dst: str, operation: dav.Transfer, replace: bool)
     needs { std.sys.Clock } {
     let now = seconds(std.sys.Clock.wall())
     if replace { erase(mut s, dst) }
     for key in keys(s, src) {
-        if shallow && key != src { continue }
+        if operation is .ShallowCopy && key != src { continue }
         let suffix = key[src.len()..].clone()
         let dest = "${dst}${suffix}"
-        let item = if is_move { s.nodes.remove(key) } else { s.nodes.get_cloned(key) }
+        let item = if operation is .Move { s.nodes.remove(key) } else { s.nodes.get_cloned(key) }
         if item is .Some(n) {
             n.modified = now
             s.nodes.insert(dest, n)
@@ -578,27 +578,26 @@ priv fn copy_memory(mut s: Store, src: str, dst: str, is_move: bool, replace: bo
     }
 }
 
-pub fn copy(mut s: Store, src: str, dst: str, is_move: bool, overwrite: bool, shallow: bool) -> TreeResult
+pub fn transfer(mut s: Store, src: str, dst: str, operation: dav.Transfer, overwrite: dav.Overwrite) -> TreeResult
     needs { std.sys.Fs, std.sys.Clock } {
     if !allowed(src) || !allowed(dst) || src == "/" || dst == "/" { return TreeResult { code: 403 } }
     let .Some(k) = kind(s, src) else { return TreeResult { code: 404 } }
     if k != .File && k != .Dir { return TreeResult { code: 403 } }
     if under(src, dst) || under(dst, src) { return TreeResult { code: 403 } }
-    if is_move && shallow { return TreeResult { code: 400 } }
     let dest_parent = parent(dst)
     if !(kind(s, dest_parent) is .Some(.Dir)) { return TreeResult { code: 409 } }
     let existing = kind(s, dst)
     let replace = existing.is_some()
-    if replace && !overwrite { return TreeResult { code: 412 } }
+    if replace && overwrite is .Forbid { return TreeResult { code: 412 } }
     if existing is .Some(d) && d != .File && d != .Dir { return TreeResult { code: 403 } }
     if s.root.is_empty() {
-        copy_memory(mut s, src, dst, is_move, replace, shallow)
+        transfer_memory(mut s, src, dst, operation, replace)
     } else {
         if contains_disk(s, src, dest_parent) || (replace && contains_disk(s, dst, src)) { return TreeResult { code: 403 } }
         let origin = local(s, src)
         let target = local(s, dst)
         let result = TreeResult { code: 500 }
-        if (try copy_disk(s.root, origin, target, is_move, replace, shallow, mut result)) is .Err(e) {
+        if (try transfer_disk(s.root, origin, target, operation, replace, mut result)) is .Err(e) {
             result.code = status(e)
             result.member = if under(e.path, origin) { member(s, e, origin, src) } else { member(s, e, target, dst) }
             return result

@@ -2,8 +2,12 @@ namespace dav.auth
 
 test "RFC 7616 section 3.9.1 with verified erratum 4495" {
     let ha1 = sha("Mufasa:http-auth@example.org:Circle of Life")
-    let value = response(ha1, "7ypf/xlj9XXwfDPEoM4URrv/xwf94BcCAzFZH4GiTo0v", "00000001",
-        "f2/wE4q74E6zIJEtWaHKaf5wv/H5QzzpXusqGemxURZJ", "GET", "/dir/index.html")
+    let request = dav.Request { method: "GET", target: "/dir/index.html", body: [], headers: Map.new<str, str>() }
+    let value = response(ha1, DigestFields {
+        nonce: "7ypf/xlj9XXwfDPEoM4URrv/xwf94BcCAzFZH4GiTo0v",
+        nonce_count: "00000001",
+        client_nonce: "f2/wE4q74E6zIJEtWaHKaf5wv/H5QzzpXusqGemxURZJ",
+    }, request)
     assert value == "753927fa0e85d155564e2e272a28d1802ca10daf4496794697cf8db5856cb6c1"
 }
 
@@ -18,13 +22,13 @@ test "arrival order and duplicate counter values are independent" {
 }
 
 test "a valid response expires exactly at the challenge deadline" {
-    let cfg = Config {}
+    let config = Config {}
     let ha1 = sha("reader:blood-dav:fixture")
-    cfg.users.push(User { name: "reader", ha1: ha1.clone(), userhash: "", basic: "" })
-    cfg.recent.push(Challenge { nonce: "challenge", expires: 300 })
+    config.users.push(User { name: "reader", ha1: ha1.clone(), userhash: "", basic: "" })
+    config.recent.push(Challenge { nonce: "challenge", expires: 300 })
     let r = dav.Request { method: "GET", target: "/doc", body: [], headers: Map.new<str,str>() }
-    let answer = response(ha1, "challenge", "00000001", "sample", "GET", "/doc")
+    let answer = response(ha1, DigestFields { nonce: "challenge", nonce_count: "00000001", client_nonce: "sample" }, r)
     let params = "username=\"reader\",realm=\"blood-dav\",nonce=\"challenge\",uri=\"/doc\",algorithm=SHA-256,qop=auth,nc=00000001,cnonce=\"sample\",response=\"${answer}\""
-    assert digest(mut cfg, params, r, 300) is .Stale
-    assert cfg.recent[0].highest == 0
+    assert digest(mut config, params, r, 300) is .Stale
+    assert config.recent[0].highest == 0
 }

@@ -20,14 +20,14 @@ priv fn contract(mut s: Store) needs { std.sys.Fs, std.sys.Clock, std.r#test.Ass
     assert put(mut s, "/a/sub/a #2", "content") == 201
     assert list(s, "/a")?.len() == 2
     assert list(s, "/")?.len() == 1
-    assert copy(mut s, "/a", "/a/self", false, true, false).code == 403
-    assert copy(mut s, "/a", "/ab", false, false, true).code == 201
+    assert transfer(mut s, "/a", "/a/self", .Copy, .Allow).code == 403
+    assert transfer(mut s, "/a", "/ab", .ShallowCopy, .Forbid).code == 201
     assert list(s, "/ab")?.is_empty()
-    assert copy(mut s, "/a", "/ab", false, false, false).code == 412
-    assert copy(mut s, "/a", "/ab", false, true, false).code == 204
+    assert transfer(mut s, "/a", "/ab", .Copy, .Forbid).code == 412
+    assert transfer(mut s, "/a", "/ab", .Copy, .Allow).code == 204
     assert read(s, "/ab/sub/a #2")? == std.bytes.of_str("content")
     assert put(mut s, "/ab/extra", "surplus") == 201
-    assert copy(mut s, "/a", "/ab", true, true, false).code == 204
+    assert transfer(mut s, "/a", "/ab", .Move, .Allow).code == 204
     assert stat(s, "/a").is_none()
     assert stat(s, "/ab/extra").is_none()
     assert read(s, "/ab/雪")? == std.bytes.of_str("bbb")
@@ -91,11 +91,11 @@ test "failed tree operations preserve the source and destination and clean priva
         assert mkdir(mut s, "/dst") == 201
         assert put(mut s, "/dst/file", "old") == 201
         std.sys.Fs.symlink("file", temp.join("src/link")?)?
-        let failed = copy(mut s, "/src", "/dst", false, true, false)
+        let failed = transfer(mut s, "/src", "/dst", .Copy, .Allow)
         assert failed.code == 403 && failed.member == "/src/link" && !failed.uncertain
-        assert copy(mut s, "/src", "/dst", true, true, false).code == 403
-        assert copy(mut s, "/dst", "/src", false, true, false).code == 403
-        assert copy(mut s, "/dst", "/src", true, true, false).code == 403
+        assert transfer(mut s, "/src", "/dst", .Move, .Allow).code == 403
+        assert transfer(mut s, "/dst", "/src", .Copy, .Allow).code == 403
+        assert transfer(mut s, "/dst", "/src", .Move, .Allow).code == 403
         let deletion = remove(mut s, "/src")
         assert deletion.code == 403 && deletion.member == "/src/link"
         assert read(s, "/dst/file")? == std.bytes.of_str("old")
@@ -118,9 +118,9 @@ test "disk entity tags cover binary data across multiple reads" {
         let expected = validator("disk-${info.inode}-${info.changed.ns}", digest)
         assert stat(s, "/binary") is .Some(item) && item.etag == expected
         assert expected.len() == 45
-        assert copy(mut s, "/binary", "/copy", false, false, false).code == 201
+        assert transfer(mut s, "/binary", "/copy", .Copy, .Forbid).code == 201
         assert read(s, "/copy")? == bytes
-        assert copy(mut s, "/binary", "/copy", true, true, false).code == 204
+        assert transfer(mut s, "/binary", "/copy", .Move, .Allow).code == 204
         assert stat(s, "/binary").is_none()
         assert remove(mut s, "/copy").code == 204
         assert list(s, "/")?.is_empty()
@@ -202,10 +202,10 @@ test "memory COPY and MOVE refresh old timestamps including descendants" {
         s.nodes.insert("/old/file", Node { dir: false, modified: 1 })
         s.nodes.insert("/other", Node { dir: false, modified: 2 })
         let before = seconds(std.sys.Clock.wall())
-        assert copy(mut s, "/old", "/target", false, true, false).code == 201
+        assert transfer(mut s, "/old", "/target", .Copy, .Allow).code == 201
         assert stat(s, "/target/file") is .Some(a) && a.modified >= before
         assert stat(s, "/old/file") is .Some(b) && b.modified == 1
-        assert copy(mut s, "/old", "/target", true, true, false).code == 204
+        assert transfer(mut s, "/old", "/target", .Move, .Allow).code == 204
         assert stat(s, "/target/file") is .Some(c) && c.modified >= before
         assert stat(s, "/other") is .Some(d) && d.modified == 2
     }

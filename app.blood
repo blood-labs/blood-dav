@@ -174,7 +174,7 @@ priv fn discover(state: State, item: dav.Entry, r: dav.Request, now: u64) -> dav
     dav.properties.selected(state.props, entries, query, r.prefix)
 }
 
-priv struct Relocation { dst: str, shallow: bool, overwrite: bool }
+priv struct Relocation { dst: str, operation: dav.Transfer, overwrite: dav.Overwrite }
 
 // Resolve and validate the destination exactly once, before validators.
 // No mutation takes place until both ends have passed their checks.
@@ -196,34 +196,42 @@ priv fn plan_relocation(mut state: State, path: str, dir: bool, r: dav.Request)
         fail dav.protocol.Rejected { status: 409 }
     }
     let depth = if dir { (r.headers.get("depth") ?? "infinity").lower() } else { "infinity" }
-    let is_move = r.method == "MOVE"
-    if depth != "infinity" && (is_move || depth != "0") { fail dav.protocol.Rejected { status: 400 } }
-    let overwrite = (r.headers.get("overwrite") ?? "T").upper()
-    if overwrite != "T" && overwrite != "F" { fail dav.protocol.Rejected { status: 400 } }
+    let operation: dav.Transfer = if depth == "infinity" {
+        if r.method == "MOVE" { .Move } else { .Copy }
+    } else if depth == "0" && r.method == "COPY" {
+        .ShallowCopy
+    } else {
+        fail dav.protocol.Rejected { status: 400 }
+    }
+    let overwrite: dav.Overwrite = match (r.headers.get("overwrite") ?? "T").upper() {
+        "T" => .Allow,
+        "F" => .Forbid,
+        _ => fail dav.protocol.Rejected { status: 400 },
+    }
     if !dav.storage.mapped(state.files, std.path.parent(dst) ?? "/", true) {
         fail dav.protocol.Rejected { status: 409 }
     }
-    Relocation { dst, shallow: depth == "0", overwrite: overwrite == "T" }
+    Relocation { dst, operation, overwrite }
 }
 
 priv fn relocate(mut state: State, path: str, dir: bool, target: Relocation, r: dav.Request, submitted: Vec<str>)
     -> dav.Response needs { std.sys.Fs, std.sys.Clock } {
     let dst = target.dst
-    let is_move = r.method == "MOVE"
-    if !target.overwrite && dav.storage.mapped(state.files, dst, false) { return status(412) }
-    if dav.locks.blocker(state.locks, state.files, dst, submitted, r.principal, true, true) is .Some(member) {
+    let is_move = target.operation is .Move
+    if target.overwrite is .Forbid && dav.storage.mapped(state.files, dst, false) { return status(412) }
+    if dav.locks.blocker(state.locks, state.files, dst, submitted, r.principal, .Tree) is .Some(member) {
         return dav.locks.denied(member, true, r.prefix)
     }
-    if dir && !target.shallow && dav.storage.check_members(state.files, path, r, view_mode(state)) is .Some(failure) {
+    if dir && !(target.operation is .ShallowCopy) && dav.storage.check_members(state.files, path, r, view_mode(state)) is .Some(failure) {
         return dav.tree_response(failure.code, failure.member, "", r.prefix)
     }
     let planned = state.quota
     if planned.is_some() {
-        let copied = if is_move || target.shallow { "" } else { path.clone() }
+        let copied = if target.operation is .Copy { path.clone() } else { "" }
         if tree_quota(state.files, dst, copied, mut planned) is .Some(error) { return error }
     }
     let pending = state.props.clone()
-    dav.properties.copy(mut pending, path, dst, is_move, target.shallow)
+    dav.properties.transfer(mut pending, path, dst, target.operation)
     if !dav.properties.prepare(state.props, pending, state.files.root) { return status(507) }
     let removed = if is_move { path.clone() } else { "" }
     let .Ok(staged) = try dav.locks.stage(state.locks, removed, dst) else {
@@ -231,7 +239,7 @@ priv fn relocate(mut state: State, path: str, dir: bool, target: Relocation, r: 
         state.blocked = true
         return status(507)
     }
-    let outcome = dav.storage.copy(mut state.files, path, dst, is_move, target.overwrite, target.shallow)
+    let outcome = dav.storage.transfer(mut state.files, path, dst, target.operation, target.overwrite)
     let code = outcome.code
     if outcome.uncertain || !dav.properties.finish(state.files.root, code < 300) ||
         (staged && !dav.locks.finish(state.locks, code < 300)) {
@@ -359,9 +367,17 @@ priv fn dispatch(mut state: State, request: dav.Request, path: str, existing: Op
         return dav.locks.change(mut state.locks, mut state.files, request, path, now, submitted,
             existing, mut state.blocked)
     }
-    let tree = method == "DELETE" || method == "MOVE"
-    if method != "COPY" && dav.locks.blocker(state.locks, state.files, path, submitted, request.principal, tree || existing.is_none(), tree) is .Some(member) {
-        return dav.locks.denied(member, method == "MOVE", request.prefix)
+    if method != "COPY" {
+        let scope: dav.locks.ChangeScope = if method == "DELETE" || method == "MOVE" {
+            .Tree
+        } else if existing.is_none() {
+            .Membership
+        } else {
+            .Resource
+        }
+        if dav.locks.blocker(state.locks, state.files, path, submitted, request.principal, scope) is .Some(member) {
+            return dav.locks.denied(member, method == "MOVE", request.prefix)
+        }
     }
     if method == "PATCH" && existing is .Some(entry) {
         return append_file(mut state.files, entry, request, state.tags, mut state.quota)

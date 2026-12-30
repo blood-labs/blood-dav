@@ -28,6 +28,13 @@ pub struct Response {
     pub patch_base: str = "",
 }
 
+// A MOVE always includes descendants. Only COPY can have Depth: 0.
+@derive(Copy)
+pub enum Transfer { Copy, ShallowCopy, Move }
+
+@derive(Copy)
+pub enum Overwrite { Allow, Forbid }
+
 // Logical file bytes for one served root, shared by its collections.
 @derive(Copy)
 pub struct Quota {

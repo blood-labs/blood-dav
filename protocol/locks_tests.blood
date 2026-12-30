@@ -5,12 +5,12 @@ test "a collection lock protects descendants until expiry" {
         let files = dav.storage.open("")?
         let book = Book {}
         book.active.push(Lock { path: "/a", deep: true, shared: false, token: "token", owner: "", until: 20000000000 })
-        assert blocker(book, files, "/a/b", [], "", true, false).is_some()
-        assert blocker(book, files, "/a/b", ["token"], "", true, false).is_none()
-        assert blocker(book, files, "/ab", [], "", true, false).is_none()
+        assert blocker(book, files, "/a/b", [], "", .Membership).is_some()
+        assert blocker(book, files, "/a/b", ["token"], "", .Membership).is_none()
+        assert blocker(book, files, "/ab", [], "", .Membership).is_none()
         assert discover(book, "/a/b", 15000000000).contains("Second-5")
         prune(mut book, 20000000000)
-        assert blocker(book, files, "/a/b", [], "", true, false).is_none()
+        assert blocker(book, files, "/a/b", [], "", .Membership).is_none()
     }
 }
 
@@ -22,10 +22,24 @@ test "a shallow shared token grants no rights over another creator's descendants
         let book = Book {}
         book.active.push(Lock { path: "/a", deep: true, shared: true, token: "deep", creator: "one", owner: "", until: 999 })
         book.active.push(Lock { path: "/a", deep: false, shared: true, token: "shallow", creator: "two", owner: "", until: 999 })
-        let denied = blocker(book, files, "/a", ["shallow", "deep"], "two", true, true)
+        let denied = blocker(book, files, "/a", ["shallow", "deep"], "two", .Tree)
         assert denied is .Some(.Locked { uri, child }) && child && uri == "/a/b"
-        assert blocker(book, files, "/a", ["deep"], "one", true, true).is_none()
+        assert blocker(book, files, "/a", ["deep"], "one", .Tree).is_none()
         book.active.push(Lock { path: "/a/b", deep: false, shared: true, token: "file", creator: "two", owner: "", until: 999 })
-        assert blocker(book, files, "/a", ["shallow", "file"], "two", true, true).is_none()
+        assert blocker(book, files, "/a", ["shallow", "file"], "two", .Tree).is_none()
+    }
+}
+
+test "lock checks distinguish edits, membership changes and subtree replacement" {
+    provide { std.sys.Host } {
+        let files = dav.storage.open("")?
+        let book = Book {}
+        book.active.push(Lock { path: "/a", deep: false, shared: false, token: "parent", owner: "", until: 999 })
+        book.active.push(Lock { path: "/a/b/c", deep: false, shared: false, token: "child", owner: "", until: 999 })
+        assert blocker(book, files, "/a/b", [], "", .Resource).is_none()
+        assert blocker(book, files, "/a/b", [], "", .Membership).is_some()
+        assert blocker(book, files, "/a/b", ["parent"], "", .Membership).is_none()
+        assert blocker(book, files, "/a/b", ["parent"], "", .Tree) is .Some(.Locked { child, .. }) && child
+        assert blocker(book, files, "/a/b", ["parent", "child"], "", .Tree).is_none()
     }
 }

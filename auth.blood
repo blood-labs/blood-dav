@@ -40,30 +40,30 @@ priv fn invalid() -> std.sys.IoError {
 }
 
 pub fn config(secure: bool) -> Config needs { std.sys.Env } fails { std.sys.IoError } {
-    let cfg = Config { secure }
-    let .Some(raw) = std.sys.Env.var("BLOOD_DAV_AUTH") else { return cfg }
+    let config = Config { secure }
+    let .Some(raw) = std.sys.Env.var("BLOOD_DAV_AUTH") else { return config }
     if raw.is_empty() { fail invalid() }
     // One local principal per line. The first colon separates the name.
     for pair in raw.split("\n") {
         let n = pair.find(":") ?? 0
-        if n == 0 || n + 1 == pair.len() || n > 256 || pair.len() > 4096 || cfg.users.len() >= 64 { fail invalid() }
+        if n == 0 || n + 1 == pair.len() || n > 256 || pair.len() > 4096 || config.users.len() >= 64 { fail invalid() }
         for c in pair.chars() { if c < 32 || c == 127 { fail invalid() } }
         let name = pair[..n].clone()
-        for old in cfg.users { if old.name == name { fail invalid() } }
+        for old in config.users { if old.name == name { fail invalid() } }
         let ha1 = sha("${name}:${REALM}:${pair[n+1..]}")
         let userhash = sha("${name}:${REALM}")
         let basic = if secure { sha(std.enc.base64_str(pair, .Standard)) } else { "" }
-        cfg.users.push(User { name, ha1, userhash, basic })
+        config.users.push(User { name, ha1, userhash, basic })
     }
-    if cfg.users.is_empty() { fail invalid() }
-    cfg
+    if config.users.is_empty() { fail invalid() }
+    config
 }
 
-pub fn required(cfg: Config) -> bool { !cfg.users.is_empty() }
+pub fn required(config: Config) -> bool { !config.users.is_empty() }
 
-pub fn names(cfg: Config) -> Vec<str> {
+pub fn names(config: Config) -> Vec<str> {
     let result = Vec.new<str>()
-    for user in cfg.users { result.push(user.name.clone()) }
+    for user in config.users { result.push(user.name.clone()) }
     result
 }
 
@@ -160,24 +160,33 @@ priv fn accept(mut c: Challenge, n: u64) -> bool {
     true
 }
 
-priv fn response(ha1: str, nonce: str, nc: str, client: str, method: str, uri: str) -> str {
-    let ha2 = sha("${method}:${uri}")
-    sha("${ha1}:${nonce}:${nc}:${client}:auth:${ha2}")
+// Keep the original wire spelling of nc when computing the response.
+priv struct DigestFields {
+    nonce: str,
+    nonce_count: str,
+    client_nonce: str,
+}
+
+priv fn response(ha1: str, fields: DigestFields, request: dav.Request) -> str {
+    let ha2 = sha("${request.method}:${request.target}")
+    sha("${ha1}:${fields.nonce}:${fields.nonce_count}:${fields.client_nonce}:auth:${ha2}")
 }
 
 priv enum Result { Authorized { name: str }, Reject, Stale }
 
-priv fn digest(mut cfg: Config, params: str, r: dav.Request, now: u64) -> Result {
+priv fn digest(mut config: Config, params: str, r: dav.Request, now: u64) -> Result {
     let .Some(map) = fields(params) else { return .Reject }
     let alg = map.get("algorithm") ?? ""
     if !alg.eq_ignore_ascii_case("SHA-256") || (map.get("qop") ?? "") != "auth" { return .Reject }
     if (map.get("realm") ?? "") != REALM || (map.get("uri") ?? "") != r.target { return .Reject }
-    let nonce = map.get("nonce") ?? ""
-    let nc = map.get("nc") ?? ""
-    let n = count(nc)
-    let client = map.get("cnonce") ?? ""
+    let inputs = DigestFields {
+        nonce: map.get("nonce") ?? "",
+        nonce_count: map.get("nc") ?? "",
+        client_nonce: map.get("cnonce") ?? "",
+    }
+    let n = count(inputs.nonce_count)
     let answer = map.get("response") ?? ""
-    if n == 0 || client.is_empty() || nonce.is_empty() || answer.len() != 64 { return .Reject }
+    if n == 0 || inputs.client_nonce.is_empty() || inputs.nonce.is_empty() || answer.len() != 64 { return .Reject }
     let hashed = map.get("userhash") ?? "false"
     if hashed != "true" && hashed != "false" { return .Reject }
     let username = map.get("username") ?? ""
@@ -189,20 +198,20 @@ priv fn digest(mut cfg: Config, params: str, r: dav.Request, now: u64) -> Result
     if username.is_empty() { return .Reject }
     let principal = ""
     let ha1 = ""
-    for user in cfg.users {
+    for user in config.users {
         let key = if hashed == "true" { user.userhash.clone() } else { user.name.clone() }
         if equal(username, key) {
             principal = user.name.clone()
             ha1 = user.ha1.clone()
         }
     }
-    let expected = response(ha1, nonce, nc, client, r.method, r.target)
+    let expected = response(ha1, inputs, r)
     if !equal(answer, expected) || principal.is_empty() { return .Reject }
     let i: u64 = 0
-    while i < cfg.recent.len() {
-        if cfg.recent[i].nonce == nonce {
-            if cfg.recent[i].expires <= now { return .Stale }
-            if !accept(mut cfg.recent[i], n) { return .Reject }
+    while i < config.recent.len() {
+        if config.recent[i].nonce == inputs.nonce {
+            if config.recent[i].expires <= now { return .Stale }
+            if !accept(mut config.recent[i], n) { return .Reject }
             return .Authorized { name: move principal }
         }
         i += 1
@@ -210,27 +219,27 @@ priv fn digest(mut cfg: Config, params: str, r: dav.Request, now: u64) -> Result
     .Stale
 }
 
-priv fn check(mut cfg: Config, r: dav.Request, now: u64) -> Result {
+priv fn check(mut config: Config, r: dav.Request, now: u64) -> Result {
     let .Some(raw) = r.headers.get_view("authorization") else { return .Reject }
     let .Ok(space) = try raw.find(" ") else { return .Reject }
     let kind = raw[..space]
     let params = raw[space+1..].trim()
-    if kind.eq_ignore_ascii_case("Digest") { return digest(mut cfg, params, r, now) }
-    if cfg.secure && kind.eq_ignore_ascii_case("Basic") {
+    if kind.eq_ignore_ascii_case("Digest") { return digest(mut config, params, r, now) }
+    if config.secure && kind.eq_ignore_ascii_case("Basic") {
         let value = sha(params)
-        for user in cfg.users {
+        for user in config.users {
             if equal(value, user.basic) { return .Authorized { name: user.name.clone() } }
         }
     }
     .Reject
 }
 
-pub fn authorize(mut cfg: Config, mut r: dav.Request) -> Option<dav.Response>
+pub fn authorize(mut config: Config, mut r: dav.Request) -> Option<dav.Response>
     needs { std.sys.Clock, std.sys.Random } {
-    r.secure = cfg.secure
-    if cfg.users.is_empty() { return .None }
+    r.secure = config.secure
+    if config.users.is_empty() { return .None }
     let now = std.sys.Clock.now() / 1000000000
-    let result = check(mut cfg, r, now)
+    let result = check(mut config, r, now)
     if result is .Authorized { name } {
         r.principal = name.clone()
         return .None
@@ -238,15 +247,15 @@ pub fn authorize(mut cfg: Config, mut r: dav.Request) -> Option<dav.Response>
     let .Ok(random) = try std.sys.Random.bytes(24) else { return .Some(dav.Response { status: 503 }) }
     let nonce = std.enc.base64_str(random, .UrlNoPad)
     let entry = Challenge { nonce: nonce.clone(), expires: now + LIFETIME }
-    if cfg.recent.len() < MAX_CHALLENGES {
-        cfg.recent.push(move entry)
+    if config.recent.len() < MAX_CHALLENGES {
+        config.recent.push(move entry)
     } else {
-        cfg.recent[cfg.replace] = move entry
-        cfg.replace = (cfg.replace + 1) % MAX_CHALLENGES
+        config.recent[config.replace] = move entry
+        config.replace = (config.replace + 1) % MAX_CHALLENGES
     }
     let headers = "WWW-Authenticate: Digest realm=\"${REALM}\", nonce=\"${nonce}\", algorithm=SHA-256, qop=\"auth\", charset=UTF-8, userhash=true"
     if result is .Stale { headers.push(", stale=true") }
     headers.push("\r\n")
-    if cfg.secure { headers.push("WWW-Authenticate: Basic realm=\"${REALM}\", charset=\"UTF-8\"\r\n") }
+    if config.secure { headers.push("WWW-Authenticate: Basic realm=\"${REALM}\", charset=\"UTF-8\"\r\n") }
     .Some(dav.Response { status: 401, headers })
 }
