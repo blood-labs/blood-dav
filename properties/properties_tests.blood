@@ -1,5 +1,10 @@
 namespace dav.properties
 
+priv fn find(s: Store, entries: [dav.Entry], body: [u8], prefix: str = "") -> dav.Response {
+    let .Some(query) = selection(body) else { return dav.Response { status: 400 } }
+    selected(s, entries, query, prefix)
+}
+
 priv fn item(path: str) -> dav.Entry {
     dav.Entry { path: path.clone(), dir: false, size: 8, etag: "\"test\"", modified: 784111777 }
 }
