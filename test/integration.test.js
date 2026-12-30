@@ -10,7 +10,7 @@ const { exercise } = require('./exercise');
 const { checkRoot } = require('../server');
 
 test('real releases stay isolated between steps and clean up independently', async t => {
-  const root = fs.mkdtempSync(join(tmpdir(), 'setup blood-dav test-'));
+  const root = fs.mkdtempSync(join(tmpdir(), 'setup blood-dav tëst 例-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const run = (file, env) => execFileSync(process.execPath, [join(__dirname, '..', file)], {
     env: { ...process.env, RUNNER_TEMP: root, ...env }, timeout: 120000, encoding: 'utf8',

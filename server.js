@@ -68,8 +68,10 @@ async function ready(directory, child) {
 // A job can stop the server early. Never signal a new occupant of a saved PID.
 // The executable path contains a unique directory for each invocation.
 function ownsProcess(directory, pid) {
+  // In the C locale ps escapes non-ASCII characters in the runner's path.
+  const locale = process.platform === 'darwin' ? 'en_US.UTF-8' : 'C.UTF-8';
   const ps = spawnSync('/bin/ps', ['-ww', '-p', String(pid), '-o', 'command='], {
-    encoding: 'utf8', env: { PATH: '/usr/bin:/bin', LC_ALL: 'C' },
+    encoding: 'utf8', env: { PATH: '/usr/bin:/bin', LC_ALL: locale },
   });
   if (ps.error) throw ps.error;
   if (ps.status === 1 && !ps.stdout.trim()) return false;
