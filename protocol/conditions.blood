@@ -11,7 +11,7 @@ priv fn matches(value: str, etag: str, exists: bool, weak: bool) -> bool {
     let i: u64 = 0
     while i <= value.len() {
         if i == value.len() || (!quoted && value.byte(i) == 44) {
-            let tag = value[start..i].trim()
+            let tag = value[start..i].trim_view()
             if tag == etag || (weak && tag.starts_with("W/") && tag[2..] == etag) {
                 return true
             }

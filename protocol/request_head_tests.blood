@@ -21,3 +21,13 @@ test "chunk sizes include a running budget" {
     assert (try chunk_size("1x", 10)) is .Err(_)
     assert chunk_size("0", 0)? == 0
 }
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn measured_chunk(line: [u8]) -> u64 fails { Rejected } {
+    chunk_size(line, MAX_DISK)?
+}
+
+test "chunk framing stays allocation and copy free" {
+    assert measured_chunk("10000;source=client;name=upload")? == 65536
+    assert measured_chunk("0")? == 0
+}

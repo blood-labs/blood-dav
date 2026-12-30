@@ -86,3 +86,16 @@ Adapters are trusted test code. The runner passes `BINARY ROOT --port 0` with ab
 See [M1 Pro full workloads and CI examples](m1/README.md) for measurements, raw samples, workload boundaries and reproducible invocations.
 
 See the [Apple M4 comparison](m4/README.md) for an anonymous seven-server run and the randomized shutdown retest. Keep absolute timings separate from the authenticated M1 run.
+
+## Native performance budgets
+
+Run these checks in both compiler modes from the repository root.
+
+```sh
+blood --frozen test -k 'allocation and copy free'
+blood --frozen test --release -k 'allocation and copy free'
+```
+
+The ordinary Make and Linux checks include these tests. Private test helpers use Blood’s `@budget` to enforce zero heap allocations and zero buffer copies while scanning a multi-value ETag header, parsing a chunk size and checking a subtree boundary. Inputs are prepared outside the measured calls. The limits cover those operations only. Time, socket I/O and the complete request have separate costs.
+
+To check a regression, substitute the owned `trim()` for the borrowed `trim_view()` in the ETag scanner in a disposable checkout. The long tag should exceed the heap limit. Restore the borrowed version before measuring again. If a new operation legitimately needs a different budget, measure it in both modes, isolate the work in a test helper and record the reason and before/after counts in the PR.
