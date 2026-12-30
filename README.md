@@ -1,5 +1,7 @@
 # blood-dav 🩸
 
+[![BloodPkg](https://bloodpkg.org/badge/blood-labs/blood-dav.svg)](https://bloodpkg.org/pkg/blood-labs/blood-dav/)
+
 A WebDAV server for testing sync clients on macOS and Linux. Written in [Blood](https://github.com/anomalyco/blood), it ships as one native executable.
 
 > [!WARNING]
