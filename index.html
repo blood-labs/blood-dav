@@ -146,6 +146,7 @@
           <div class="mode" id="terminal-mode">
             <p><a class="text-link" href="https://github.com/blood-labs/blood-dav/releases/tag/v0.7.0">Download v0.7.0</a> for macOS 15+ on Apple Silicon or Linux on <span class="nowrap">x86-64</span> or Arm64. Verify the archive against <code>SHA256SUMS</code>, extract it, then run this in the extracted folder.</p>
             <div class="snippet"><code class="command"><span>./blood-dav</span> <span>--memory</span> <span>--browse</span> <span>--upload</span> <span>--port 0</span></code></div>
+            <p>If macOS blocks blood-dav, verify its source and checksum first. In System Settings → Privacy & Security, select <strong>Allow Anyway</strong> for blood-dav. Run the command again, choose <strong>Open Anyway</strong> and authenticate.</p>
             <p>Open the printed URL, choose a test file and select <strong>Upload</strong>. Select <strong>Refresh folder</strong> and click the file name to download it. Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop the server and discard the files.</p>
           </div>
           <div class="mode" id="ci-mode" hidden>
