@@ -250,3 +250,23 @@ test "canonical names follow the disk's case and normalization rules for new chi
         }
     }
 }
+
+test "digest slots distinguish devices, metadata changes and colliding inodes" {
+    let stamp = std.time.Timestamp { ns: 123456789 }
+    let original = std.sys.Stat { kind: .File, len: 1048576, modified: stamp, inode: 7, dev: 1 }
+    let other_device = std.sys.Stat { kind: .File, len: 1048576, modified: stamp, inode: 7, dev: 2 }
+    let changed = std.sys.Stat { kind: .File, len: 1048576, modified: stamp, inode: 7, dev: 1, changed: stamp }
+    let collision = std.sys.Stat { kind: .File, len: 1048576, modified: stamp, inode: 71, dev: 1 }
+    let slot = empty_slot(original)
+    let first = std.crypto.sha256("first")
+    let second = std.crypto.sha256("second")
+    assert cached_digest(slot, original).is_none()
+    remember_digest(slot, original, first)
+    assert cached_digest(slot, original) is .Some(bytes) && bytes == first
+    assert cached_digest(slot, other_device).is_none()
+    assert cached_digest(slot, changed).is_none()
+    assert cached_digest(slot, collision).is_none()
+    remember_digest(slot, collision, second)
+    assert cached_digest(slot, original).is_none()
+    assert cached_digest(slot, collision) is .Some(bytes) && bytes == second
+}

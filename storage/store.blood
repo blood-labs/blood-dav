@@ -18,7 +18,7 @@ pub struct Store {
     stored_names: bool = false,
     nodes: Map<str, Node>,
     sequence: u64 = 0,
-    tags: Vec<std.cell.Cell<Option<Digest>>> = [],
+    tags: Vec<DigestSlot> = [],
 }
 
 // Remember at most one directory. Its metadata must still agree before
@@ -28,12 +28,29 @@ priv struct Names {
     files: Map<str, bool>,
 }
 
-// Only accessed inside the application mutex. Keep a small fixed number of
-// hashes for large files, never file contents or unbounded per-path history.
-@derive(Copy)
-priv struct Digest {
-    snapshot: std.sys.Stat,
-    bytes: [u8; 32],
+// The application mutex covers both cells. Compare the full snapshot before
+// copying any hash bytes, even when two files map to the same slot.
+priv struct DigestSlot {
+    snapshot: std.cell.Cell<std.sys.Stat>,
+    bytes: std.cell.Cell<Option<[u8; 32]>>,
+}
+
+priv fn empty_slot(initial: std.sys.Stat) -> DigestSlot {
+    // Only a saved hash makes a slot live, regardless of the initial snapshot.
+    DigestSlot {
+        snapshot: std.cell.Cell.new(initial),
+        bytes: std.cell.Cell.new<Option<[u8; 32]>>(.None),
+    }
+}
+
+priv fn cached_digest(slot: DigestSlot, info: std.sys.Stat) -> Option<[u8; 32]> {
+    if slot.snapshot.get() != info { return .None }
+    slot.bytes.get()
+}
+
+priv fn remember_digest(slot: DigestSlot, info: std.sys.Stat, bytes: [u8; 32]) {
+    slot.snapshot.set(info)
+    slot.bytes.set(.Some(bytes))
 }
 
 priv struct Node {
@@ -67,8 +84,8 @@ pub fn open(root: str) -> Store needs { std.sys.Fs, std.sys.Clock } fails { std.
         }
         resolved = original
     }
-    let tags = Vec.new<std.cell.Cell<Option<Digest>>>()
-    while tags.len() < 64 { tags.push(std.cell.Cell.new<Option<Digest>>(.None)) }
+    let tags = Vec.new<DigestSlot>()
+    while tags.len() < 64 { tags.push(empty_slot(root_info)) }
     Store { root: resolved, stored_names, names, nodes: items, tags }
 }
 
@@ -228,11 +245,11 @@ priv fn file_tag(s: Store, path: str, info: std.sys.Stat) -> str needs { std.sys
     let cacheable = info.len >= 1048576 && info.inode != 0 &&
         info.changed.ns % 1000000 != 0 && info.modified.ns % 1000000 != 0
     let slot = info.inode % s.tags.len()
-    if cacheable && s.tags[slot].get() is .Some(tag) && tag.snapshot == info {
-        return validator("disk-${info.inode}-${info.changed.ns}", tag.bytes)
+    if cacheable && cached_digest(s.tags[slot], info) is .Some(bytes) {
+        return validator("disk-${info.inode}-${info.changed.ns}", bytes)
     }
     let bytes = hash_file(path, info)?
-    if cacheable { s.tags[slot].set(.Some(Digest { snapshot: info, bytes })) }
+    if cacheable { remember_digest(s.tags[slot], info, bytes) }
     validator("disk-${info.inode}-${info.changed.ns}", bytes)
 }
 
