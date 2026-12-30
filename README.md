@@ -12,6 +12,7 @@ A WebDAV server for testing sync clients on macOS and Linux. Written in [Blood](
 - Serve files from disk or memory at `/` or a [custom URL prefix](docs/clients.md#serve-under-a-url-prefix).
 - [Browse folders](docs/clients.md#browse-a-folder) with `--browse`. Add [`--upload`](docs/clients.md#upload-from-the-browser) to upload new files from a browser without overwriting existing ones.
 - Stream files, read byte ranges, [resume uploads](docs/partial-uploads.md) and [preserve file timestamps](docs/clients.md#preserve-upload-times).
+- [Sync changes](docs/clients.md#sync-a-collection), read creation dates and request [compact responses](docs/clients.md#compact-responses) in the [source build](CONTRIBUTING.md#build-from-source).
 - Protect edits with strong ETags and shared or exclusive locks. On disk, [`--persist-locks`](docs/persistent-locks.md) keeps unexpired locks across restarts.
 - Save custom WebDAV properties and give each account a [read-only or writable folder](docs/user-roots.md).
 - Use [authenticated HTTPS](docs/authentication.md#choose-a-listener) on private networks and enable [CORS for trusted origins](docs/authentication.md#browser-access-with-cors).
