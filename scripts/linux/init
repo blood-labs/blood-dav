@@ -19,7 +19,7 @@ for binary in /blood-dav-aarch64-linux-musl /x86; do
     actual=$("$binary" --version) || failures=1
     echo "$actual"
     [ "$actual" = "$expected" ] || failures=1
-    for suite in loopback request_log browse transport bodies files quota partial_uploads auth user_roots cors bind prop_client locks aliases tls private_vm; do
+    for suite in loopback request_log browse browser_upload transport bodies files quota partial_uploads auth user_roots cors bind prop_client locks persistent_locks aliases tls private_vm; do
         echo "SUITE $suite"
         python3.13 -B "/tests/$suite.py" "$binary" || failures=1
     done

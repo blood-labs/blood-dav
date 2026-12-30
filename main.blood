@@ -1,11 +1,11 @@
 namespace dav
 
-priv const VERSION: str = "blood-dav 0.4.0\n"
-priv const USAGE: str = "Usage: blood-dav [DIRECTORY | --memory] [--bind IPV4] [--port PORT] [--prefix PATH] [--quota BYTES] [--read-only] [--browse] [--log | --log-compact] [--omit-etags]\n       blood-dav --help | --version\nServes the current directory on 127.0.0.1:8080 by default. Use port 0 for an ephemeral port.\nPrivate IPv4 binds require TLS and BLOOD_DAV_AUTH. Wildcard and public binds are disabled.\nUse --prefix /dav to serve the root at /dav/ instead of /.\nUse --quota BYTES to limit logical file bytes per root. The default is unlimited.\nUse --browse for HTML folder listings. Request logging to stderr is off by default.\nUse --log for status, method, path and timing or --log-compact for method and status only.\nUse --omit-etags for client tests. Hides response ETags but keeps conditional checks.\n"
+priv const VERSION: str = "blood-dav 0.5.0\n"
+priv const USAGE: str = "Usage: blood-dav [DIRECTORY | --memory] [--bind IPV4] [--port PORT] [--prefix PATH] [--quota BYTES] [--persist-locks] [--read-only] [--browse [--upload]] [--log | --log-compact] [--omit-etags]\n       blood-dav --help | --version\nServes the current directory on 127.0.0.1:8080 by default. Use port 0 for an ephemeral port.\nPrivate IPv4 binds require TLS and BLOOD_DAV_AUTH. Wildcard and public binds are disabled.\nUse --prefix /dav to serve the root at /dav/ instead of /.\nUse --quota BYTES to limit logical file bytes per root. The default is unlimited.\nUse --persist-locks on disk to keep unexpired locks across restarts.\nUse --browse for HTML folder listings. Add --upload to create new files from writable pages.\nRequest logging to stderr is off by default.\nUse --log for status, method, path and timing or --log-compact for method and status only.\nUse --omit-etags for client tests. Hides response ETags but keeps conditional checks.\n"
 
 priv enum Command {
     Help, Version, Invalid,
-    Serve { root: str, ip: std.sys.Ipv4Addr, port: u16, prefix: str, quota: Option<u64>, read_only: bool, logging: dav.server.LogMode, index: dav.app.DirectoryIndex, tags: dav.app.EntityTags },
+    Serve { root: str, ip: std.sys.Ipv4Addr, port: u16, prefix: str, quota: Option<u64>, persist_locks: bool, read_only: bool, logging: dav.server.LogMode, index: dav.app.DirectoryIndex, tags: dav.app.EntityTags },
 }
 
 priv fn command(args: [str]) -> Command {
@@ -20,9 +20,11 @@ priv fn command(args: [str]) -> Command {
     let prefix = ""
     let has_prefix = false
     let quota: Option<u64> = .None
+    let persist_locks = false
     let read_only = false
     let logging = dav.server.LogMode.Off
     let index = dav.app.DirectoryIndex.Disabled
+    let upload = false
     let tags = dav.app.EntityTags.Send
     let i: u64 = 0
     while i < args.len() {
@@ -62,6 +64,12 @@ priv fn command(args: [str]) -> Command {
         } else if flag == "--log" || flag == "--log-compact" {
             if !(logging is .Off) { return .Invalid }
             logging = if flag == "--log" { .Full } else { .Compact }
+        } else if flag == "--upload" {
+            if upload { return .Invalid }
+            upload = true
+        } else if flag == "--persist-locks" {
+            if persist_locks { return .Invalid }
+            persist_locks = true
         } else if flag == "--omit-etags" {
             if tags is .Omit { return .Invalid }
             tags = .Omit
@@ -80,14 +88,19 @@ priv fn command(args: [str]) -> Command {
         }
         i += 1
     }
-    .Serve { root, ip, port, prefix, quota, read_only, logging, index, tags }
+    if root.is_empty() && persist_locks { return .Invalid }
+    if upload {
+        if index is .Disabled { return .Invalid }
+        index = .Upload
+    }
+    .Serve { root, ip, port, prefix, quota, persist_locks, read_only, logging, index, tags }
 }
 
 pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Poll, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Signals } fails { std.sys.IoError } {
     let args = std.os.args()
     match command(args) {
-        .Serve { root, ip, port, prefix, quota, read_only, logging, index, tags } => provide { std.tasks.PoolTasks } {
-            return dav.server.run(ip, port, root, prefix, dav.server.Options { read_only, logging, index, tags, quota })?
+        .Serve { root, ip, port, prefix, quota, persist_locks, read_only, logging, index, tags } => provide { std.tasks.PoolTasks } {
+            return dav.server.run(ip, port, root, prefix, dav.server.Options { read_only, logging, index, tags, quota, persist_locks })?
         },
         .Version => std.sys.Stdio.write_out(VERSION)?,
         .Help => std.sys.Stdio.write_out(USAGE)?,
@@ -120,8 +133,8 @@ test "reject ambiguous arguments" {
 
 test "select storage and port independently" {
     let empty: Vec<str> = []
-    assert command(empty) is .Serve { root, ip, port, prefix, quota, read_only, logging, index, tags }
-        && root == "." && ip.text() == "127.0.0.1" && port == 8080 && prefix.is_empty() && quota.is_none() && !read_only && logging is .Off && index is .Disabled && tags is .Send
+    assert command(empty) is .Serve { root, ip, port, prefix, quota, persist_locks, read_only, logging, index, tags }
+        && root == "." && ip.text() == "127.0.0.1" && port == 8080 && prefix.is_empty() && quota.is_none() && !persist_locks && !read_only && logging is .Off && index is .Disabled && tags is .Send
     assert command(["--browse", "--memory", "--read-only"]) is .Serve { root, read_only, index, .. }
         && root == "" && read_only && index is .Html
     assert command(["--port", "0", "--memory"]) is .Serve { root, port, .. } && root == "" && port == 0
@@ -164,6 +177,21 @@ test "a quota is one unsigned decimal count of bytes" {
     for raw in ["", "-1", "+1", "1.5", "1G", " 42", "18446744073709551616"] {
         assert command(["--quota", raw.clone()]) is .Invalid
     }
+}
+
+test "browser uploads require explicit listings in either argument order" {
+    assert command(["--upload", "--memory"]) is .Invalid
+    assert command(["--browse", "--upload", "--upload"]) is .Invalid
+    assert command(["--upload", "--browse", "--browse"]) is .Invalid
+    assert command(["--browse", "--upload"]) is .Serve { index, .. } && index is .Upload
+    assert command(["--upload", "--memory", "--browse"]) is .Serve { index, .. } && index is .Upload
+}
+
+test "lock persistence is explicit and disk only" {
+    assert command(["--persist-locks", "folder"]) is .Serve { persist_locks, .. } && persist_locks
+    assert command(["--persist-locks", "--persist-locks"]) is .Invalid
+    assert command(["--persist-locks", "--memory"]) is .Invalid
+    assert command(["--memory", "--persist-locks"]) is .Invalid
 }
 
 test "ETag omission is explicit and independent of browsing and logging" {

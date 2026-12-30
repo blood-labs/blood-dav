@@ -1,7 +1,7 @@
 namespace dav.app
 
 @derive(Copy)
-pub enum DirectoryIndex { Disabled, Html }
+pub enum DirectoryIndex { Disabled, Html, Upload }
 
 priv fn html(value: str) -> str {
     value.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;").replace("'", "&#39;")
@@ -32,7 +32,9 @@ priv fn browse(state: State, path: str, r: dav.Request) -> dav.Response
         if a.dir == b.dir { std.text.cmp(a.path, b.path) }
         else if a.dir { .Less } else { .Greater }
     }
+    let upload = state.index is .Upload && !state.read_only
     let css = style()
+    if upload { css.push(UPLOAD_STYLE) }
     let title = html("${r.prefix}${dav.paths.collection(path)}")
     let page = std.bytes.Bytes.new()
     page.push_str("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">")
@@ -43,8 +45,9 @@ priv fn browse(state: State, path: str, r: dav.Request) -> dav.Response
         let parent = dav.paths.collection(std.path.parent(path) ?? "/")
         page.push_str("<a rel=\"up\" href=\"${dav.paths.encode(parent, r.prefix)}\">Parent folder</a>")
     }
+    if upload { upload_form(mut page, dav.paths.encode(dav.paths.collection(path), r.prefix)) }
     if children.is_empty() {
-        page.push_str("<p>This folder is empty.</p>")
+        page.push_str(if upload { "<p id=\"empty\">This folder is empty.</p>" } else { "<p>This folder is empty.</p>" })
     } else {
         page.push_str("<table><thead><tr><th scope=\"col\">Name</th><th scope=\"col\">Size</th></tr></thead><tbody>")
         for child in children {
@@ -66,7 +69,12 @@ priv fn browse(state: State, path: str, r: dav.Request) -> dav.Response
     if code != 0 { return dav.Response { status: code, headers } }
     let hash = std.enc.base64_str(std.crypto.sha256(std.bytes.of_str(css)), .Standard)
     headers.push("Content-Type: text/html; charset=utf-8\r\nX-Content-Type-Options: nosniff\r\n")
-    headers.push("Content-Security-Policy: default-src 'none'; style-src 'sha256-${hash}'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'\r\n")
+    headers.push("Content-Security-Policy: default-src 'none'; style-src 'sha256-${hash}'; ")
+    if upload {
+        let script = std.enc.base64_str(std.crypto.sha256(std.bytes.of_str(UPLOAD_SCRIPT)), .Standard)
+        headers.push("script-src 'sha256-${script}'; connect-src 'self'; ")
+    }
+    headers.push("base-uri 'none'; form-action 'none'; frame-ancestors 'none'\r\n")
     headers.push("Referrer-Policy: no-referrer\r\n")
     if r.method == "HEAD" {
         headers.push("Content-Length: ${page.len()}\r\n")

@@ -34,8 +34,10 @@ check-http:
 	python3 tests/cors.py ./build/blood-dav
 	python3 tests/bind.py ./build/blood-dav
 	python3 tests/browse.py ./build/blood-dav
+	python3 tests/browser_upload.py ./build/blood-dav
 	python3 tests/prop_client.py ./build/blood-dav
 	python3 tests/locks.py ./build/blood-dav
+	python3 tests/persistent_locks.py ./build/blood-dav
 	python3 tests/aliases.py ./build/blood-dav
 
 release:

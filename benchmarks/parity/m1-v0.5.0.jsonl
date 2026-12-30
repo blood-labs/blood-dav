@@ -1,0 +1,20 @@
+{"system": "Darwin", "macOS": "27.2.1", "arch": "arm64", "python": "3.14.6", "servers": {"blood": {"version": "0.5.0", "sha256": "88cf4d279526b31fa3a884a87da96fb6f01c742cdba383a465488634d6a5b54b"}}}
+{"server": "blood", "case": "files", "trial": 1, "status": "match", "http": [["GET", 200], ["MKCOL", 201], ["PUT", 201], ["GET", 200], ["DELETE", 204], ["GET", 404], ["DELETE", 204], ["GET", 404]]}
+{"server": "blood", "case": "depth1", "trial": 1, "status": "match", "http": [["GET", 200], ["PROPFIND", 207]]}
+{"server": "blood", "case": "range", "trial": 1, "status": "match", "http": [["GET", 200], ["GET", 206]]}
+{"server": "blood", "case": "copy", "trial": 1, "status": "match", "http": [["GET", 200], ["COPY", 201], ["GET", 200], ["GET", 200]]}
+{"server": "blood", "case": "move", "trial": 1, "status": "match", "http": [["GET", 200], ["MOVE", 201], ["GET", 200], ["GET", 404]]}
+{"server": "blood", "case": "copy_f", "trial": 1, "status": "match", "http": [["GET", 200], ["PUT", 201], ["GET", 200], ["COPY", 412], ["GET", 200], ["GET", 200]]}
+{"server": "blood", "case": "move_f", "trial": 1, "status": "match", "http": [["GET", 200], ["PUT", 201], ["GET", 200], ["MOVE", 412], ["GET", 200], ["GET", 200]]}
+{"server": "blood", "case": "property", "trial": 1, "status": "match", "http": [["GET", 200], ["PROPPATCH", 207], ["PROPFIND", 207]], "patch_status": [200], "read_status": [200]}
+{"server": "blood", "case": "exclusive", "trial": 1, "status": "match", "http": [["GET", 200], ["LOCK", 200]]}
+{"server": "blood", "case": "conflict", "trial": 1, "status": "match", "http": [["GET", 200], ["LOCK", 200], ["PUT", 423], ["GET", 200]]}
+{"server": "blood", "case": "unlock", "trial": 1, "status": "match", "http": [["GET", 200], ["LOCK", 200], ["PUT", 423], ["GET", 200], ["UNLOCK", 204], ["PUT", 204], ["GET", 200]]}
+{"server": "blood", "case": "shared", "trial": 1, "status": "match", "http": [["GET", 200], ["LOCK", 200], ["LOCK", 200], ["UNLOCK", 204], ["UNLOCK", 204]]}
+{"server": "blood", "case": "refresh", "trial": 1, "status": "match", "http": [["GET", 200], ["LOCK", 200], ["LOCK", 200]]}
+{"server": "blood", "case": "create_only", "trial": 1, "status": "match", "http": [["GET", 200], ["PUT", 201], ["GET", 200], ["PUT", 412], ["GET", 200]]}
+{"server": "blood", "case": "stale", "trial": 1, "status": "match", "http": [["GET", 200], ["PUT", 201], ["GET", 200], ["PUT", 204], ["GET", 200], ["PUT", 412], ["GET", 200]], "tag_reused": false}
+{"server": "blood", "case": "stale", "trial": 2, "status": "match", "http": [["GET", 200], ["PUT", 201], ["GET", 200], ["PUT", 204], ["GET", 200], ["PUT", 412], ["GET", 200]], "tag_reused": false}
+{"server": "blood", "case": "stale", "trial": 3, "status": "match", "http": [["GET", 200], ["PUT", 201], ["GET", 200], ["PUT", 204], ["GET", 200], ["PUT", 412], ["GET", 200]], "tag_reused": false}
+{"server": "blood", "case": "stale", "trial": 4, "status": "match", "http": [["GET", 200], ["PUT", 201], ["GET", 200], ["PUT", 204], ["GET", 200], ["PUT", 412], ["GET", 200]], "tag_reused": false}
+{"server": "blood", "case": "stale", "trial": 5, "status": "match", "http": [["GET", 200], ["PUT", 201], ["GET", 200], ["PUT", 204], ["GET", 200], ["PUT", 412], ["GET", 200]], "tag_reused": false}

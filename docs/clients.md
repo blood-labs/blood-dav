@@ -4,7 +4,7 @@ The development listener defaults to IPv4 loopback. See the [private interface p
 
 By default all callers share an anonymous identity. For local tests, set `BLOOD_DAV_AUTH` to a temporary `username:password` pair or multiple pairs separated by newlines. Plain HTTP supports Digest SHA-256 and leaves payloads visible. Basic is refused on plain HTTP. Accounts share one root unless you [assign a separate folder to each user](user-roots.md). Use only throwaway credentials. See the [authentication review](authentication.md) and [conformance matrix](conformance.md) before testing clients.
 
-The root reserves `.blood-dav` for stages and properties. Keep other processes from changing the served tree. The filesystem backend uses paths and assumes an exclusive writer, stable directory components and unambiguous names. The server uses macOS volume lookup for case and Unicode spellings. Use a case-sensitive Linux filesystem. Locks are in memory for the life of the server. A disk restart preserves published files and dead properties. See [recovery](property-recovery.md) before intervening after an interrupted operation.
+The root reserves `.blood-dav` for staging, properties and optional lock state. Keep other processes from changing the served tree. The filesystem backend uses paths and assumes an exclusive writer, stable directory components and unambiguous names. The server uses macOS volume lookup for case and Unicode spellings. Use a case-sensitive Linux filesystem. By default locks end on restart. Use [persistent locks](persistent-locks.md) to keep them on disk. A disk restart preserves published files and dead properties. See [recovery](property-recovery.md) before intervening after an interrupted operation.
 
 ## Preserve upload times
 
@@ -36,9 +36,25 @@ Add `--browse` to show an HTML index when you open a collection URL. For example
 ./build/blood-dav ./example-folder --browse --read-only --port 0
 ```
 
-The view also works with `--memory`. It lists direct children, folders first, with links to files, subfolders and the parent within the served root. It omits the reserved `.blood-dav` directory, symlinks and special files. Ordinary dotfiles are visible. The page has no scripts, external assets, upload controls or administration features. The server returns `507` if a listing reaches 50,000 children or exceeds 16 MiB of HTML.
+The view also works with `--memory`. It lists direct children, folders first, with links to files, subfolders and the parent within the served root. It omits the reserved `.blood-dav` directory, symlinks and special files. Ordinary dotfiles are visible. With `--browse` alone the page has no scripts, external assets or upload controls. The server returns `507` if a listing reaches 50,000 children or exceeds 16 MiB of HTML.
 
 Without the flag, GET and HEAD on collections still return `405`. With it, HEAD reports the HTML length and the same ETag as GET. The tag tracks the rendered listing. Use the file's own ETag for edits. Authentication, DAV properties and write permissions are unchanged. Use `--read-only` to block writes from DAV clients.
+
+## Upload from the browser
+
+Combine `--browse` and `--upload` on a disposable disk folder or in memory. Run this example from the extracted [v0.5.0 preview](https://github.com/blood-labs/blood-dav/releases/tag/v0.5.0) folder.
+
+```sh
+./blood-dav --memory --browse --upload --port 0
+```
+
+Open the printed URL, navigate to a folder, choose one file and select **Upload**. The page shows progress and a **Cancel** button. Select **Refresh folder** to see the result. A late cancellation or lost connection can follow a completed write, so check the folder before retrying.
+
+The self-contained page uses JavaScript and a same-origin PUT with `If-None-Match: *`. Existing names are protected. Rename a duplicate locally and try again. The usual account, lock and [quota](#test-a-storage-quota) checks apply, with a file limit of 16 MiB in memory or 8 GiB on disk. Read-only folders hide the form and reject writes. Other DAV clients retain their usual write permissions. No CORS setting is needed for this page.
+
+The [HTTP tests](../tests/browser_upload.py) cover both stores. On macOS 27.2.1, WebKit uploaded a binary file to a nested folder and WebDAV returned identical bytes. Loopback HTTP checks included duplicate names, cancellation, quotas and locks. Separate writable and read-only accounts were tested over verified loopback HTTPS.
+
+On one M4, adding the form increased the Blood 0.0.26 release executable from 2,012,758 to 2,029,238 bytes. With both browser flags off, the median first exchange was 2.54 ms before and 2.57 ms after (p95 2.81 and 2.92 ms). The comparison alternated the two binaries for 35 pairs after a warm-up pair using [the disk fixture](../benchmarks/lock_cost.py) with `persistent=False`. It timed launch through a verified Depth 0 PROPFIND. One run cannot establish a startup regression.
 
 ## Browser access from a different origin
 
@@ -47,6 +63,8 @@ On v0.2.0, macOS WebKit completed 13 requests on each backend. A page on another
 With CORS disabled or a different origin configured, the browser stopped at the initial `PROPFIND`. See the [origin settings](authentication.md#browser-access-with-cors) and the [automated HTTP checks](../tests/cors.py).
 
 ## What worked on macOS
+
+On an M4, [v0.5.0](conformance.md#release-check-for-v050) passed **24/24 HTTPS and 14/16 HTTP workflows**. Both failures were [Swift URLSession with Digest-only HTTP](#swift-and-authentication). All 12 WebKit scenarios passed. In a separate check, a saved disk lock blocked a browser upload after restart. After unlocking and restarting again, the upload succeeded and the downloaded bytes matched.
 
 The [v0.3.0 preview](conformance.md#release-check-for-v030) passed **24/24 HTTPS and 14/16 HTTP workflows** on an M4 with macOS 27.2.1. The two failures were [Swift URLSession with Digest-only HTTP](#swift-and-authentication). Anonymous WebDAVFS mounts and remounts passed on both stores. On an M1 Pro, rclone and Cyberduck CLI passed their anonymous HTTP checks with the extracted macOS binary on disk and in memory.
 
@@ -103,7 +121,7 @@ python3 tests/files.py build/blood-dav
 
 ## Test a client without ETags
 
-Run this example from the extracted [v0.4.0 preview](https://github.com/blood-labs/blood-dav/releases/tag/v0.4.0) folder to test how a client reopens a saved file when the server returns no ETag. Replace `--memory` with a temporary folder for the disk backend.
+Run this example from the extracted [v0.5.0 preview](https://github.com/blood-labs/blood-dav/releases/tag/v0.5.0) folder to test how a client reopens a saved file when the server returns no ETag. Replace `--memory` with a temporary folder for the disk backend.
 
 ```sh
 ./blood-dav --memory --port 0 --omit-etags --log-compact

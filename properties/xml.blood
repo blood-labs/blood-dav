@@ -319,6 +319,12 @@ pub fn lock_info(body: [u8]) -> Option<bool> {
     .Some(named(nodes[choice], "shared"))
 }
 
+pub fn valid_lock_owner(owner: str) -> bool {
+    if owner.is_empty() { return true }
+    let .Some(nodes) = parse(owner) else { return false }
+    named(nodes[0], "owner")
+}
+
 pub fn lock_owner(body: [u8]) -> str {
     let .Some(nodes) = parse(body) else { return "" }
     for i in nodes[0].children {

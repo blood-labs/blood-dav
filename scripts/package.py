@@ -30,7 +30,9 @@ This is unencrypted HTTP on 127.0.0.1. Other local processes can connect.
 With no options the current directory is writable. For disk tests use a
 dedicated temporary directory under exclusive control of one process.
 Use --read-only to reject client writes. Startup can replay the recovery
-journal. Add --browse for HTML listings. Request logs are off by default.
+journal. Use --persist-locks on disk to keep live locks across restarts.
+Use --browse for HTML listings. Add --upload to let writable accounts
+create files in the browser. Request logs are off by default.
 Use --log-compact for method and status only, or --log to include file
 names and timing on stderr. Keep logs private.
 
@@ -111,7 +113,7 @@ def check_host(binary, src, tmp, version):
         raise RuntimeError("Packaged macOS version does not match package.blood")
     env = dict(os.environ, TMPDIR=str(tmp))
     env.pop("BLOOD_DAV_AUTH", None)
-    for suite in ("loopback", "request_log", "browse", "transport", "bodies", "files", "quota", "partial_uploads", "auth", "user_roots", "cors", "bind", "prop_client", "locks", "aliases", "tls"):
+    for suite in ("loopback", "request_log", "browse", "browser_upload", "transport", "bodies", "files", "quota", "partial_uploads", "auth", "user_roots", "cors", "bind", "prop_client", "locks", "persistent_locks", "aliases", "tls"):
         sp.run([sys.executable, "-B", src / f"tests/{suite}.py", binary],
                cwd=tmp, env=env, check=True, timeout=120)
 

@@ -48,7 +48,7 @@ pub fn authorize(mut server: Server, mut r: dav.Request, mut selected: Option<u6
 priv fn methods(state: State, path: str, existing: Option<dav.Entry>) -> str {
     let all = path == "*"
     let base = "Allow: OPTIONS"
-    if all || (existing is .Some(item) && (!item.dir || state.index is .Html)) { base.push(", GET, HEAD") }
+    if all || (existing is .Some(item) && (!item.dir || state.index is .Html | .Upload)) { base.push(", GET, HEAD") }
     if all || existing.is_some() { base.push(", PROPFIND") }
     if !state.read_only {
         if all || existing.is_none() || (existing is .Some(item) && !item.dir) { base.push(", PUT") }
@@ -218,9 +218,16 @@ priv fn relocate(mut state: State, path: str, dir: bool, target: Relocation, r: 
     let pending = state.props.clone()
     dav.properties.copy(mut pending, path, dst, is_move, target.shallow)
     if !dav.properties.prepare(state.props, pending, state.files.root) { return status(507) }
+    let removed = if is_move { path.clone() } else { "" }
+    let .Ok(staged) = try dav.locks.stage(state.locks, removed, dst) else {
+        let _ = dav.properties.finish(state.files.root, false)
+        state.blocked = true
+        return status(507)
+    }
     let outcome = dav.storage.copy(mut state.files, path, dst, is_move, target.overwrite, target.shallow)
     let code = outcome.code
-    if outcome.uncertain || !dav.properties.finish(state.files.root, code < 300) {
+    if outcome.uncertain || !dav.properties.finish(state.files.root, code < 300) ||
+        (staged && !dav.locks.finish(state.locks, code < 300)) {
         state.blocked = true
         return status(507)
     }
@@ -335,10 +342,10 @@ priv fn dispatch(mut state: State, request: dav.Request, path: str, existing: Op
         let result = dav.conditions.check(request, false, "", 0)
         if result != 0 { return status(result) }
     }
-    if method == "LOCK" {
-        return dav.locks.acquire(mut state.locks, mut state.files, request, path, now, submitted)
+    if method == "LOCK" || method == "UNLOCK" {
+        return dav.locks.change(mut state.locks, mut state.files, request, path, now, submitted,
+            existing, mut state.blocked)
     }
-    if method == "UNLOCK" { return dav.locks.unlock(mut state.locks, path, request, existing.is_some()) }
     let tree = method == "DELETE" || method == "MOVE"
     if method != "COPY" && dav.locks.blocker(state.locks, state.files, path, submitted, request.principal, tree || existing.is_none(), tree) is .Some(member) {
         return dav.locks.denied(member, method == "MOVE", request.prefix)
@@ -384,9 +391,15 @@ priv fn dispatch(mut state: State, request: dav.Request, path: str, existing: Op
         let pending = state.props.clone()
         dav.properties.remove(mut pending, path)
         if !dav.properties.prepare(state.props, pending, state.files.root) { return status(507) }
+        let .Ok(staged) = try dav.locks.stage(state.locks, path, "") else {
+            let _ = dav.properties.finish(state.files.root, false)
+            state.blocked = true
+            return status(507)
+        }
         let outcome = dav.storage.remove(mut state.files, path)
         let code = outcome.code
-        if !dav.properties.finish(state.files.root, code < 300) {
+        if !dav.properties.finish(state.files.root, code < 300) ||
+            (staged && !dav.locks.finish(state.locks, code < 300)) {
             state.blocked = true
             return status(507)
         }
