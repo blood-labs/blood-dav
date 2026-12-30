@@ -16,7 +16,7 @@ Omit `--bind` to keep the default. The following command explicitly selects loop
 
 Before binding off loopback, configure **all three** of `BLOOD_DAV_AUTH`, `BLOOD_DAV_TLS_CERT` and `BLOOD_DAV_TLS_KEY` as described below. Use a certificate valid for the address or hostname that clients use. Startup fails if authentication or TLS cannot be initialized. Read-only mode and [CORS](#browser-access-with-cors) leave these requirements in place.
 
-The [policy tests](../bind.blood) use synthetic addresses and simulated settings. The [HTTP](../tests/bind.py) and [HTTPS](../tests/tls.py) fixtures open sockets only on loopback. The [isolated Linux guest](../scripts/linux/README.md#toolchain-and-guest) also exercises private and shared addresses assigned to guest loopback. The [isolated Ethernet test](../CONTRIBUTING.md#test-a-private-listener-on-disposable-linux) sends requests between separate Linux network namespaces. These fixtures do not test a real LAN, VPN or another device.
+The [policy tests](../transport/bind.blood) use synthetic addresses and simulated settings. The [HTTP](../tests/bind.py) and [HTTPS](../tests/tls.py) fixtures open sockets only on loopback. The [isolated Linux guest](../scripts/linux/README.md#toolchain-and-guest) also exercises private and shared addresses assigned to guest loopback. The [isolated Ethernet test](../CONTRIBUTING.md#test-a-private-listener-on-disposable-linux) sends requests between separate Linux network namespaces. These fixtures do not test a real LAN, VPN or another device.
 
 ## Choose a local mode
 
@@ -76,7 +76,7 @@ An allowed page can read responses with credentials, including authentication ch
 
 - A bodyless OPTIONS with `Origin` and `Access-Control-Request-Method` checks only the configured origin, method and optional `Access-Control-Request-Headers`. Success returns 204 before authentication without looking up a path. A disallowed combination returns 403 without a grant. Ordinary OPTIONS keeps its existing authentication and resource discovery.
 - Read-only servers allow preflight for OPTIONS, GET, HEAD and PROPFIND. If any account can write, preflight also allows PUT, [PATCH](partial-uploads.md), MKCOL, DELETE, COPY, MOVE, PROPPATCH, LOCK and UNLOCK. The actual request still checks the authenticated user’s folder and permissions.
-- The [header lists](../cors.blood) include Authorization, Content-Type, Depth, Destination, Overwrite, If, Lock-Token, Timeout, Range, X-Update-Range and HTTP validators. Actual responses expose ETag, Lock-Token, Accept-Patch, DAV, Allow, WWW-Authenticate and range metadata even on challenges or conditional failures. The server varies responses by Origin and OPTIONS by both preflight request fields as well.
+- The [header lists](../protocol/cors.blood) include Authorization, Content-Type, Depth, Destination, Overwrite, If, Lock-Token, Timeout, Range, X-Update-Range and HTTP validators. Actual responses expose ETag, Lock-Token, Accept-Patch, DAV, Allow, WWW-Authenticate and range metadata even on challenges or conditional failures. The server varies responses by Origin and OPTIONS by both preflight request fields as well.
 
 Run `make check` for [HTTP exchanges](../tests/cors.py) and `make check-tls` for [verified HTTPS](../tests/tls.py). These fixtures send browser-shaped requests on loopback and check the wire responses. They do not exercise a browser engine.
 
