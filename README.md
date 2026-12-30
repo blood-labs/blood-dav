@@ -1,4 +1,4 @@
-[![blood-dav — A fresh WebDAV server for every sync test](docs/assets/blood-dav-banner.png)](https://blood-labs.github.io/blood-dav/)
+[![blood-dav — WebDAV in one binary. Written in Blood.](docs/assets/blood-dav-banner.png)](https://blood-labs.github.io/blood-dav/)
 
 <p align="center">
   <strong>A standalone WebDAV server for macOS and Linux, written in <a href="https://blood-lang.org/">Blood</a>.</strong><br>
