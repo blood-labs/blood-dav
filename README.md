@@ -57,9 +57,9 @@ In our [Ubuntu benchmarks](https://github.com/blood-labs/blood-dav/tree/main/ben
 
 One binary. Zero external dependencies. Built for speed. 🩸
 
-<img src="docs/assets/potion.png" align="left" width="46" alt="">
-
 ## Use cases
+
+<img src="docs/assets/potion.png" align="left" width="46" alt="">
 
 **CI testing**<br>
 Start each worker with `--memory --port 0`. Each process prints its own URL, so parallel jobs can write the same path without sharing files or ports.
