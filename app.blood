@@ -48,7 +48,7 @@ pub fn authorize(mut server: Server, mut r: dav.Request, mut selected: Option<u6
 priv fn methods(state: State, path: str, existing: Option<dav.Entry>) -> str {
     let all = path == "*"
     let base = "Allow: OPTIONS"
-    if all || (existing is .Some(item) && (!item.dir || state.index is .Html)) { base.push(", GET, HEAD") }
+    if all || (existing is .Some(item) && (!item.dir || state.index is .Html | .Upload)) { base.push(", GET, HEAD") }
     if all || existing.is_some() { base.push(", PROPFIND") }
     if !state.read_only {
         if all || existing.is_none() || (existing is .Some(item) && !item.dir) { base.push(", PUT") }

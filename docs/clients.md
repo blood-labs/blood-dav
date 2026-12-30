@@ -36,9 +36,25 @@ Add `--browse` to show an HTML index when you open a collection URL. For example
 ./build/blood-dav ./example-folder --browse --read-only --port 0
 ```
 
-The view also works with `--memory`. It lists direct children, folders first, with links to files, subfolders and the parent within the served root. It omits the reserved `.blood-dav` directory, symlinks and special files. Ordinary dotfiles are visible. The page has no scripts, external assets, upload controls or administration features. The server returns `507` if a listing reaches 50,000 children or exceeds 16 MiB of HTML.
+The view also works with `--memory`. It lists direct children, folders first, with links to files, subfolders and the parent within the served root. It omits the reserved `.blood-dav` directory, symlinks and special files. Ordinary dotfiles are visible. With `--browse` alone the page has no scripts, external assets or upload controls. The server returns `507` if a listing reaches 50,000 children or exceeds 16 MiB of HTML.
 
 Without the flag, GET and HEAD on collections still return `405`. With it, HEAD reports the HTML length and the same ETag as GET. The tag tracks the rendered listing. Use the file's own ETag for edits. Authentication, DAV properties and write permissions are unchanged. Use `--read-only` to block writes from DAV clients.
+
+## Upload from the browser
+
+In a [source build](../CONTRIBUTING.md#build-from-source), combine `--browse` and `--upload` on a disposable disk folder or in memory.
+
+```sh
+./build/blood-dav --memory --browse --upload --port 0
+```
+
+Open the printed URL, navigate to a folder, choose one file and select **Upload**. The page shows progress and a **Cancel** button. Select **Refresh folder** to see the result. A late cancellation or lost connection can follow a completed write, so check the folder before retrying.
+
+The self-contained page uses JavaScript and a same-origin PUT with `If-None-Match: *`. Existing names are protected. Rename a duplicate locally and try again. The usual account, lock and [quota](#test-a-storage-quota) checks apply, with a file limit of 16 MiB in memory or 8 GiB on disk. Read-only folders hide the form and reject writes. Other DAV clients retain their usual write permissions. No CORS setting is needed for this page.
+
+The [HTTP tests](../tests/browser_upload.py) cover both stores. On macOS 27.2.1, WebKit uploaded a binary file to a nested folder and WebDAV returned identical bytes. Loopback HTTP checks included duplicate names, cancellation, quotas and locks. Separate writable and read-only accounts were tested over verified loopback HTTPS.
+
+On one M4, adding the form increased the Blood 0.0.26 release executable from 2,012,758 to 2,029,238 bytes. With both browser flags off, the median first exchange was 2.54 ms before and 2.57 ms after (p95 2.81 and 2.92 ms). The comparison alternated the two binaries for 35 pairs after a warm-up pair using [the disk fixture](../benchmarks/lock_cost.py) with `persistent=False`. It timed launch through a verified Depth 0 PROPFIND. One run cannot establish a startup regression.
 
 ## Browser access from a different origin
 

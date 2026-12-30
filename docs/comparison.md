@@ -51,9 +51,9 @@ This comparison covers the [releases listed below](#versions-and-sources), inclu
 
 [**v0.4.0**](https://github.com/blood-labs/blood-dav/releases/tag/v0.4.0) serves a disk folder or an in-memory store. Local access is the default. **Private** means one assigned [private or shared IPv4 address](authentication.md#choose-a-listener), with authentication and experimental HTTPS required. Accounts share one root by default or can each have [a dedicated folder](user-roots.md) with read-only or read/write access. There are no per-file ACLs.
 
-The [HTML file list](clients.md#browse-a-folder) supports browsing and downloading. There is no browser upload form. A compatible DAV client can [resume from a committed prefix](partial-uploads.md) but cannot overwrite arbitrary ranges. Locks expire on restart. [Request logs](request-logging.md) and [CORS](authentication.md#browser-access-with-cors) are opt-in.
+In v0.4.0 the [HTML file list](clients.md#browse-a-folder) supports browsing and downloading only. A compatible DAV client can [resume from a committed prefix](partial-uploads.md) but cannot overwrite arbitrary ranges. Locks expire on restart. [Request logs](request-logging.md) and [CORS](authentication.md#browser-access-with-cors) are opt-in.
 
-The source build adds [persistent disk locks](persistent-locks.md). A [browser upload form](https://github.com/blood-labs/blood-dav/issues/134) is planned.
+The source build adds optional [persistent disk locks](persistent-locks.md) and a [browser upload form](clients.md#upload-from-the-browser).
 
 ### rclone
 
