@@ -1,0 +1,44 @@
+namespace dav.dates
+
+test "upload times are unsigned whole seconds through the current second" {
+    let now = std.time.Timestamp { ns: 2999999999 }
+    assert upload_time("0", now) == .Some(0u64)
+    assert upload_time("2", now) == .Some(2u64)
+    for raw in ["", "3", "2.5", "-1", "+1", "18446744073709551616"] {
+        assert upload_time(raw, now).is_none()
+    }
+}
+
+test "IMF-fixdate uses GMT" {
+    assert format(0) == "Thu, 01 Jan 1970 00:00:00 GMT"
+    assert format(784111777) == "Sun, 06 Nov 1994 08:49:37 GMT"
+}
+
+test "receive IMF-fixdate, RFC 850 and both asctime day paddings" {
+    let now = std.time.utc(std.time.parse_rfc3339("2026-06-01T12:30:40Z")?)
+    for value in ["Sun, 06 Nov 1994 08:49:37 GMT", "Sunday, 06-Nov-94 08:49:37 GMT",
+                  "Sun Nov  6 08:49:37 1994", "Sun Nov 06 08:49:37 1994"] {
+        assert parse_at(value, now) is .Some(t) && t == 784111777
+    }
+    assert parse_at("Thu, 01 Jan 1970 00:00:00 GMT", now) is .Some(t) && t == 0
+    assert parse_at("Sat, 31 Dec 2016 23:59:60 GMT", now) is .Some(t) && t == 1483228800
+    assert parse_at("Fri, 31 Dec 9999 23:59:59 GMT", now) is .Some(t) && t == 253402300799
+}
+
+test "RFC 850 uses a sliding fifty-year window across centuries" {
+    let now = std.time.utc(std.time.parse_rfc3339("2026-06-01T12:30:40Z")?)
+    assert parse_at("Monday, 01-Jun-76 12:30:40 GMT", now) is .Some(t) && t == 3358240240
+    assert parse_at("Tuesday, 01-Jun-76 12:30:41 GMT", now) is .Some(t) && t == 202480241
+    let later = std.time.utc(std.time.parse_rfc3339("2099-06-01T12:30:40Z")?)
+    assert parse_at("Friday, 01-Jan-00 12:30:40 GMT", later) is .Some(t) && t == 4102489840
+}
+
+test "reject inconsistent or malformed HTTP dates" {
+    let now = std.time.utc(std.time.parse_rfc3339("2026-06-01T12:30:40Z")?)
+    for value in ["invalid", "Sun, 06 Nov 1994 08:49:37 UTC", "Sun, 06 Nov 1994 08:49:37.1 GMT",
+                  "Monday, 06-Nov-94 08:49:37 GMT", "Sunday, 06-Nov-1994 08:49:37 GMT",
+                  "Sun Nov 6 08:49:37 1994", "Sun Nov  6 08:49:60 1994", "Thu Feb 29 12:30:40 2023",
+                  "Fri, 30 Dec 2016 23:59:60 GMT", "Sun, 06 Nov 1994 24:00:00 GMT"] {
+        assert parse_at(value, now).is_none()
+    }
+}

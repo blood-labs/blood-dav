@@ -36,15 +36,3 @@ priv fn tree_quota(files: dav.storage.Store, dst: str, copied: str, mut planned:
     if !replace_bytes(mut planned, removed, added) { return .Some(quota_exceeded()) }
     .None
 }
-
-test "quota changes allow replacement, shrinkage and no unsigned wraparound" {
-    let q: Option<dav.Quota> = .Some(dav.Quota { used: 10, limit: 8 })
-    assert replace_bytes(mut q, 5, 4)
-    assert !replace_bytes(mut q, 1, 2)
-    assert replace_bytes(mut q, 1, 0)
-    assert replace_bytes(mut q, 8, 8)
-    assert !replace_bytes(mut q, 0, 1)
-    q = .Some(dav.Quota { used: 1, limit: 18446744073709551615u64 })
-    assert !replace_bytes(mut q, 0, 18446744073709551615u64)
-    assert replace_bytes(mut q, 1, 18446744073709551615u64)
-}

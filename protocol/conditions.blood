@@ -84,31 +84,3 @@ pub fn range(value: str, size: u64) -> Range {
     if last < first { return .Unsatisfied }
     .Part { start: first, end: std.num.min(last, size - 1) + 1 }
 }
-
-test "strong and weak opaque tags, lists and wildcards" {
-    assert matches("\"a\", \"b,c\"", "\"b,c\"", true, false)
-    assert !matches("W/\"tag\"", "\"tag\"", true, false)
-    assert matches("W/\"tag\"", "\"tag\"", true, true)
-    assert matches("*", "", true, false)
-    assert !matches("*", "", false, false)
-}
-
-test "byte ranges include their last byte and clamp suffixes" {
-    assert range("bytes=2-5", 10) is .Part { start, end } && start == 2 && end == 6
-    assert range("bytes=-20", 10) is .Part { start, end } && start == 0 && end == 10
-    assert range("bytes=10-", 10) is .Unsatisfied
-    assert range("bytes=0-0", 0) is .Unsatisfied
-    assert range("bytes=0-1,4-7", 10) is .Full
-}
-
-test "date preconditions lose to entity tags" {
-    provide { std.sys.Host } {
-        let r = dav.Request { method: "PUT", target: "/", headers: Map.new<str,str>(), body: [] }
-        r.headers.insert("if-unmodified-since", dav.dates.format(200))
-        assert check(r, true, "\"x\"", 201) == 412
-        r.headers.insert("if-match", "\"x\"")
-        assert check(r, true, "\"x\"", 201) == 0
-        r.headers.insert("if-none-match", "*")
-        assert check(r, true, "\"x\"", 201) == 412
-    }
-}

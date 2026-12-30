@@ -1,0 +1,31 @@
+namespace dav.locks
+
+test "a collection lock protects descendants until expiry" {
+    provide { std.sys.Host } {
+        let files = dav.storage.open("")?
+        let book = Book {}
+        book.active.push(Lock { path: "/a", deep: true, shared: false, token: "token", owner: "", until: 20000000000 })
+        assert blocker(book, files, "/a/b", [], "", true, false).is_some()
+        assert blocker(book, files, "/a/b", ["token"], "", true, false).is_none()
+        assert blocker(book, files, "/ab", [], "", true, false).is_none()
+        assert discover(book, "/a/b", 15000000000).contains("Second-5")
+        prune(mut book, 20000000000)
+        assert blocker(book, files, "/a/b", [], "", true, false).is_none()
+    }
+}
+
+test "a shallow shared token grants no rights over another creator's descendants" {
+    provide { std.sys.Host } {
+        let files = dav.storage.open("")?
+        assert dav.storage.mkdir(mut files, "/a") == 201
+        assert dav.storage.put(mut files, "/a/b", "data") == 201
+        let book = Book {}
+        book.active.push(Lock { path: "/a", deep: true, shared: true, token: "deep", creator: "one", owner: "", until: 999 })
+        book.active.push(Lock { path: "/a", deep: false, shared: true, token: "shallow", creator: "two", owner: "", until: 999 })
+        let denied = blocker(book, files, "/a", ["shallow", "deep"], "two", true, true)
+        assert denied is .Some(.Locked { uri, child }) && child && uri == "/a/b"
+        assert blocker(book, files, "/a", ["deep"], "one", true, true).is_none()
+        book.active.push(Lock { path: "/a/b", deep: false, shared: true, token: "file", creator: "two", owner: "", until: 999 })
+        assert blocker(book, files, "/a", ["shallow", "file"], "two", true, true).is_none()
+    }
+}

@@ -1,0 +1,26 @@
+namespace dav.cors
+
+test "CORS accepts exact serialized HTTP origins only" {
+    let parsed = parse("http://localhost:5173, https://app.example,\thttp://127.0.0.1, https://[::1]:8443") ?? []
+    assert parsed.len() == 4 && parsed[1] == "https://app.example"
+    for bad in ["", "*", "null", "://", "http://", "ftp://app", "https://*.example", "https://app/",
+        "https://user@app", "https://app?query", "https://app#fragment", "http://localhost:0",
+        "http://app:", "http://app:80", "https://app:443", "http://app:0001", "http://app:65536",
+        "http://app:1:2", "http://app, ", "http://app,", ",http://app", "http://app,http://app",
+        "http://a..b", "https://-invalid", "http://a.", "https://a b", "http://[::1]extra",
+        "http://127.1", "http://0x7f000001", "http://1.2.3.256", "https://APP", "https://app\n"] {
+        assert parse(bad).is_none()
+    }
+}
+
+test "CORS preflight compares method bytes and header names independently" {
+    for method in ["OPTIONS", "HEAD", "GET", "PROPFIND"] { assert permitted(method, true) }
+    for method in ["PUT", "PATCH", "DELETE", "MKCOL", "PROPPATCH", "COPY", "MOVE", "LOCK", "UNLOCK"] {
+        assert permitted(method, false) && !permitted(method, true)
+    }
+    assert !permitted("put", false) && !permitted("POST", false)
+    assert allowed_names("If-Match, Depth, AUTHORIZATION, lock-token, timeout")
+    for raw in ["", "if,", ",if", "if,,depth", "if, *", "if, unknown", "cookie"] {
+        assert !allowed_names(raw)
+    }
+}
