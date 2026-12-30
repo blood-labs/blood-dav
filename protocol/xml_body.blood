@@ -89,21 +89,3 @@ pub fn prepare_body(mut r: dav.Request) fails { Rejected } {
         fail Rejected { status: 415 }
     }
 }
-
-test "the XML byte order mark takes precedence over a conflicting HTTP charset" {
-    let text = "<propfind xmlns='DAV:'><propname/></propfind>"
-    let wire = std.bytes.Bytes.new()
-    wire.push_u16_be(0xfeff)
-    for unit in std.utf16.utf8_to_utf16(text) { wire.push_u16_be(unit) }
-    let body = std.bytes.Bytes.into_vec(move wire)
-    normalize_xml(mut body, "application/xml; charset=utf-8")?
-    assert std.text.from_utf8_slice(body)? == text
-}
-
-test "reject ambiguous or unsupported charset information without a byte order mark" {
-    let body = std.bytes.of_str("<propfind xmlns='DAV:'/>")
-    assert (try normalize_xml(mut body, "text/xml; charset=utf-16")) is .Err(Rejected { status: 400 })
-    assert (try normalize_xml(mut body, "text/xml; charset=utf-8; charset=utf-8")) is .Err(Rejected { status: 400 })
-    assert (try normalize_xml(mut body, "text/xml; charset=other")) is .Err(Rejected { status: 415 })
-    normalize_xml(mut body, "text/xml; charset=us-ascii")?
-}

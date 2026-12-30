@@ -1,0 +1,23 @@
+namespace dav.protocol
+
+test "preserve extension verbs and lowercase headers" {
+    let h = parse_head("PROPFIND /docs/ HTTP/1.1\r\nHost: local\r\ndEpTh: 0\r\nConnection: Close")?
+    assert h.request.method == "PROPFIND" && h.request.target == "/docs/"
+    assert h.request.headers.get("depth")? == "0"
+    assert h.close && !h.chunked && h.length == 0
+}
+
+test "require valid request framing" {
+    assert (try parse_head("GET / HTTP/1.1")) is .Err(_)
+    assert (try parse_head("GET / HTTP/1.1\r\nHost: a\r\nhost: b")) is .Err(_)
+    assert (try parse_head("PUT / HTTP/1.1\r\nHost: a\r\nContent-Length: 2\r\nTransfer-Encoding: chunked")) is .Err(_)
+    assert (try parse_head("PUT / HTTP/1.1\r\nHost: a\r\nContent-Length: -1")) is .Err(_)
+    assert (try parse_head("PUT / HTTP/1.1\r\nHost: a\r\nContent-Length: 10000000000")) is .Err(Rejected { status: 413 })
+}
+
+test "chunk sizes include a running budget" {
+    assert chunk_size("Ff;name=value", 255)? == 255
+    assert (try chunk_size("FF", 254)) is .Err(Rejected { status: 413 })
+    assert (try chunk_size("1x", 10)) is .Err(_)
+    assert chunk_size("0", 0)? == 0
+}

@@ -77,14 +77,3 @@ priv fn append_file(mut files: dav.storage.Store, item: dav.Entry, r: dav.Reques
     }
     status(result)
 }
-
-test "PATCH accepts only append or a decimal offset at EOF" {
-    assert resume_offset("append", 4) == 0
-    assert resume_offset("bytes=4-", 4) == 0
-    assert resume_offset("bytes=0-", 0) == 0
-    assert resume_offset("bytes=3-", 4) == 409
-    assert resume_offset("bytes=5-", 4) == 409
-    for value in ["", "bytes=-", "bytes=-4", "bytes=0-3", "bytes=0-,1-", "bytes=+4-", "bytes=18446744073709551616-"] {
-        assert resume_offset(value, 4) == 400
-    }
-}

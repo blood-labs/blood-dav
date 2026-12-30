@@ -1,0 +1,38 @@
+namespace dav.server
+
+test "bind admits only loopback, private and shared IPv4 ranges" {
+    for raw in ["127.0.0.1", "127.1.2.3", "10.0.0.0", "10.255.255.255", "172.16.0.0",
+        "172.31.255.255", "192.168.0.0", "192.168.255.255", "100.64.0.0", "100.127.255.255"] {
+        assert parse_bind(raw).is_some()
+    }
+    for raw in ["0.0.0.0", "9.255.255.255", "11.0.0.0", "100.63.255.255", "100.128.0.0",
+        "126.255.255.255", "128.0.0.0", "169.254.1.1", "172.15.255.255", "172.32.0.0",
+        "192.167.255.255", "192.169.0.0", "203.0.113.1", "224.0.0.1", "255.255.255.255"] {
+        assert parse_bind(raw).is_none()
+    }
+}
+
+test "bind requires a configured principal, TLS and an assigned address off loopback" {
+    // Only construct socket addresses. Never open a socket for this matrix.
+    provide { std.sys.Env.Test } {
+        let local = std.sys.Ipv4Addr.LOCALHOST
+        let anonymous = dav.auth.config(false)?
+        let tls_only = dav.auth.config(true)?
+        assert endpoint(local, 0, anonymous, [])?.text() == "127.0.0.1:0"
+        std.sys.Env.Test.set("BLOOD_DAV_AUTH", "writer:temporary")
+        let auth_only = dav.auth.config(false)?
+        let both = dav.auth.config(true)?
+        for raw in ["10.1.2.3", "172.20.1.2", "192.168.3.4", "100.95.27.1"] {
+            let ip = std.sys.Ipv4Addr.parse(raw)?
+            assert (try endpoint(ip, 0, anonymous, [ip])).is_err()
+            assert (try endpoint(ip, 0, tls_only, [ip])).is_err()
+            assert (try endpoint(ip, 0, auth_only, [ip])).is_err()
+            assert (try endpoint(ip, 0, both, [local])).is_err()
+            assert endpoint(ip, 8443, both, [local, ip])?.text() == "${raw}:8443"
+        }
+        for raw in ["0.0.0.0", "1.2.3.4", "100.128.0.1"] {
+            let ip = std.sys.Ipv4Addr.parse(raw)?
+            assert (try endpoint(ip, 0, both, [ip])).is_err()
+        }
+    }
+}
