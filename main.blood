@@ -1,11 +1,11 @@
 namespace dav
 
 priv const VERSION: str = "blood-dav 0.2.0\n"
-priv const USAGE: str = "Usage: blood-dav [DIRECTORY | --memory] [--bind IPV4] [--port PORT] [--read-only] [--browse] [--log]\n       blood-dav --help | --version\nServes the current directory on 127.0.0.1:8080 by default. Use port 0 for an ephemeral port.\nPrivate IPv4 binds require TLS and BLOOD_DAV_AUTH. Wildcard and public binds are disabled.\nUse --browse for HTML folder listings and --log for request summaries on stderr.\n"
+priv const USAGE: str = "Usage: blood-dav [DIRECTORY | --memory] [--bind IPV4] [--port PORT] [--read-only] [--browse] [--log | --log-compact]\n       blood-dav --help | --version\nServes the current directory on 127.0.0.1:8080 by default. Use port 0 for an ephemeral port.\nPrivate IPv4 binds require TLS and BLOOD_DAV_AUTH. Wildcard and public binds are disabled.\nUse --browse for HTML folder listings. Request logging to stderr is off by default.\nUse --log for status, method, path and timing or --log-compact for method and status only.\n"
 
 priv enum Command {
     Help, Version, Invalid,
-    Serve { root: str, ip: std.sys.Ipv4Addr, port: u16, read_only: bool, logging: bool, index: dav.app.DirectoryIndex },
+    Serve { root: str, ip: std.sys.Ipv4Addr, port: u16, read_only: bool, logging: dav.server.LogMode, index: dav.app.DirectoryIndex },
 }
 
 priv fn command(args: [str]) -> Command {
@@ -18,7 +18,7 @@ priv fn command(args: [str]) -> Command {
     let port: u16 = 8080
     let has_port = false
     let read_only = false
-    let logging = false
+    let logging = dav.server.LogMode.Off
     let index = dav.app.DirectoryIndex.Disabled
     let i: u64 = 0
     while i < args.len() {
@@ -41,9 +41,9 @@ priv fn command(args: [str]) -> Command {
             if n > 65535 { return .Invalid }
             port = n.to_u16()
             has_port = true
-        } else if flag == "--log" {
-            if logging { return .Invalid }
-            logging = true
+        } else if flag == "--log" || flag == "--log-compact" {
+            if !(logging is .Off) { return .Invalid }
+            logging = if flag == "--log" { .Full } else { .Compact }
         } else if flag == "--browse" {
             if index is .Html { return .Invalid }
             index = .Html
@@ -90,6 +90,9 @@ test "reject ambiguous arguments" {
     assert command(["--memory", "foo"]) is .Invalid
     assert command(["--read-only", "--read-only"]) is .Invalid
     assert command(["--log", "--log"]) is .Invalid
+    assert command(["--log-compact", "--log-compact"]) is .Invalid
+    assert command(["--log", "--log-compact"]) is .Invalid
+    assert command(["--log-compact", "--log"]) is .Invalid
     assert command(["--browse", "--browse"]) is .Invalid
     assert command(["--port", "80", "--port", "80"]) is .Invalid
 }
@@ -97,12 +100,13 @@ test "reject ambiguous arguments" {
 test "select storage and port independently" {
     let empty: Vec<str> = []
     assert command(empty) is .Serve { root, ip, port, read_only, logging, index }
-        && root == "." && ip.text() == "127.0.0.1" && port == 8080 && !read_only && !logging && index is .Disabled
+        && root == "." && ip.text() == "127.0.0.1" && port == 8080 && !read_only && logging is .Off && index is .Disabled
     assert command(["--browse", "--memory", "--read-only"]) is .Serve { root, read_only, index, .. }
         && root == "" && read_only && index is .Html
     assert command(["--port", "0", "--memory"]) is .Serve { root, port, .. } && root == "" && port == 0
     assert command(["--read-only", "vault"]) is .Serve { root, read_only, .. } && root == "vault" && read_only
-    assert command(["--log", "--memory"]) is .Serve { logging, .. } && logging
+    assert command(["--log", "--memory"]) is .Serve { logging, .. } && logging is .Full
+    assert command(["--memory", "--log-compact"]) is .Serve { logging, .. } && logging is .Compact
     assert command(["--memory", "--port", "65536"]) is .Invalid
     assert command(["--port", "abc"]) is .Invalid
     assert command(["--port", "-1"]) is .Invalid
