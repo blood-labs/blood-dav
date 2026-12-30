@@ -86,6 +86,8 @@ Test what happens when [two editors](docs/clients.md#two-editors) save different
 ./blood-dav --memory --browse --upload --port 0
 ```
 
+If macOS blocks blood-dav, verify its source and checksum first. In System Settings → Privacy & Security, select **Allow Anyway** for blood-dav. Run the command again, choose **Open Anyway** and authenticate.
+
 Open the printed URL in a browser. Choose a small test file, select **Upload**, then **Refresh folder**. Click the file name to download it. Press **Ctrl-C** in the terminal to stop the server and discard the files.
 
 <p align="center">
