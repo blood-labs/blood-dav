@@ -19,6 +19,12 @@ BLOOD_OFFLINE=1 make BLOOD='blood --frozen' release
 
 The last command prints an ephemeral loopback URL. Use disposable data and stop with Ctrl-C. For routine builds, `make release` can fetch packages automatically.
 
+## Find the code
+
+Start at [main.blood](main.blood) for the CLI. Follow a request from the [listener](server/listener.blood) through the [HTTP exchange](server/stream.blood) to [DAV dispatch](app/dispatch.blood). The [request and response types](model.blood) live at the package root.
+
+The folders follow our Blood namespaces. For example, `dav.locks` lives in [locks/](locks/) and `dav.properties` in [properties/](properties/). Keep each native test beside its implementation with the same stem and the `_tests.blood` suffix. Use `blood --frozen map --outline app/dispatch.blood` to inspect a file and `blood --frozen test --list` to check test discovery.
+
 ## Reproduce the Linux checks
 
 Use Python 3 with TLS 1.3 support and the OpenSSL CLI for the temporary certificates. Run the two Make targets in order after fetching dependencies. They both write to the same executable path.

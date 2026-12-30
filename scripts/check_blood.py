@@ -1,5 +1,6 @@
 """Apply project policy to the pinned compiler's lint and test reports."""
 import json
+from pathlib import Path
 import subprocess
 import sys
 
@@ -22,8 +23,10 @@ def main(compiler):
     tests = report(compiler, "test", "--list")
     if not tests["ok"] or not tests["choices"]:
         raise SystemExit("Expected Blood to discover native tests.")
-    misplaced = sorted({test["path"] for test in tests["choices"]
-                        if not test["path"].endswith("_tests.blood")})
+    paths = {test["path"] for test in tests["choices"]}
+    suffix = "_tests.blood"
+    misplaced = sorted(path for path in paths
+                       if not path.endswith(suffix) or not Path(path[:-len(suffix)] + ".blood").is_file())
     if misplaced:
         raise SystemExit("Move native tests into sibling *_tests.blood files in\n" +
                          "\n".join(misplaced))
