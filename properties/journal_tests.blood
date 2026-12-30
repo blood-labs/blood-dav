@@ -75,3 +75,46 @@ test "compaction bounds repeated deletes and preserves the live snapshot" {
         assert plain(load(root)?, "/a")
     }
 }
+
+test "pending create requires absence and a complete checksum" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer { std.r#test.TempDir.close(move dir) ?? () }
+        let root = dir.path()
+        let s = init()
+        let frame = change_frame(CREATE_V1, "/new", "2026-03-04T01:02:03Z")
+        let .Some(tx) = start_change(mut s, root, frame)? else { fail invalid_addition(root) }
+        leave_pending(move tx)
+        assert load(root)?.records.len() == 0
+        let .Some(second) = start_change(mut s, root, frame)? else { fail invalid_addition(root) }
+        leave_pending(move second)
+        std.sys.Fs.write_atomic(dir.join("new"), "uploaded")?
+        assert (try load(root)).is_err()
+        let data = std.bytes.Bytes.new()
+        data.push_str(MAGIC)
+        data.push_bytes(frame.view_of()[..frame.len() - 2])
+        data.push_str("!Y")
+        assert decode_store(data).is_none()
+    }
+}
+
+test "a checkpoint preserves the exact creation instant and fits its record" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer { std.r#test.TempDir.close(move dir) ?? () }
+        let root = dir.path()
+        let s = init()
+        let instant = "2026-03-04T01:02:03.123Z"
+        let frame = change_frame(CREATE_V1, "/new", instant)
+        let .Some(tx) = start_change(mut s, root, frame)? else { fail invalid_addition(root) }
+        assert resolve(move tx, true)
+        stamp(mut s, "/new", instant)
+        let .Some(before) = encode_store(s) else { fail invalid_addition(root) }
+        assert before.len() <= MAGIC.len() + frame.len()
+        let loaded = load(root)?
+        assert loaded.history_bytes == frame.len()
+        compact(mut loaded, root)?
+        let .Some(after) = encode_store(load(root)?) else { fail invalid_addition(root) }
+        assert before.view_of().eq(after)
+    }
+}
