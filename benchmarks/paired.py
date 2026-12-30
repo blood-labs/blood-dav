@@ -206,13 +206,25 @@ def identify(name, binary, directory):
     return identity
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+def fixtures(args, binaries, report):
+    report["workload"] = dict(storage=args.storage, connections="close", files=len(ci.FILES),
+                              put_content_type="text/plain" if args.typed else None,
+                              bytes_per_file=len(ci.FILES["/file-0"]), requests=42, auth="none")
+    report[args.storage] = measure(binaries, args.output.resolve().parent, report["order"], args.storage, args.typed)
+    summary = report["summary"] = compare(report[args.storage], args.cycles)
+    label = "text/plain" if args.typed else "untyped"
+    print(f"### {args.storage} · {label} PUT · {args.cycles} runs per build · p50 / p95 / p99 in ms\n")
+    table(summary)
+
+
+def run(description, benchmark, *, controls=False):
+    parser = argparse.ArgumentParser(description=description)
     parser.add_argument("--baseline", type=Path, required=True, help="v0.5.0 binary")
     parser.add_argument("--previous", type=Path, help="also include v0.6.0")
     parser.add_argument("--candidate", type=Path, required=True)
-    parser.add_argument("--storage", choices=("disk", "memory"), default="disk")
-    parser.add_argument("--typed", action="store_true", help="send Content-Type text/plain on PUT")
+    if controls:
+        parser.add_argument("--storage", choices=("disk", "memory"), default="disk")
+        parser.add_argument("--typed", action="store_true", help="send Content-Type text/plain on PUT")
     parser.add_argument("--cycles", type=int, default=36)
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
@@ -230,22 +242,16 @@ def main():
     report = dict(schema=1, run=os.getenv("GITHUB_RUN_ID"), attempt=os.getenv("GITHUB_RUN_ATTEMPT"),
                   image=os.getenv("ImageOS"), image_version=os.getenv("ImageVersion"),
                   system=platform.system(), kernel=platform.release(), architecture=platform.machine(),
-                  workload=dict(storage=args.storage, connections="close", files=len(ci.FILES),
-                                put_content_type="text/plain" if args.typed else None,
-                                bytes_per_file=len(ci.FILES["/file-0"]), requests=42, auth="none"),
-                  python=platform.python_version(), driver_sha256=ci.digest(Path(__file__)),
+                  python=platform.python_version(), driver_sha256=ci.digest(Path(sys.argv[0])),
+                  paired_sha256=ci.digest(Path(__file__)),
                   fixture_sha256=ci.digest(Path(ci.__file__)), seed=SEED, cycles=args.cycles,
                   order=sequence, builds={}, valid=False)
     try:
         for name, binary in binaries.items():
             report["builds"][name] = identify(name, binary, directory)
-        report[args.storage] = measure(binaries, directory, sequence, args.storage, args.typed)
-        summary = report["summary"] = compare(report[args.storage], args.cycles)
-        label = "text/plain" if args.typed else "untyped"
-        print(f"### {args.storage} · {label} PUT · {args.cycles} runs per build · p50 / p95 / p99 in ms\n")
-        table(summary)
+        benchmark(args, binaries, report)
         report["valid"] = True
-    except (OSError, subprocess.SubprocessError, ValueError) as error:
+    except (OSError, subprocess.SubprocessError, ValueError, http.client.HTTPException, ParseError) as error:
         report["error"] = str(error) if isinstance(error, ValueError) else type(error).__name__
         print(report["error"], file=sys.stderr)
     args.output.write_text(json.dumps(report, indent=2, allow_nan=False) + "\n")
@@ -253,4 +259,4 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(run(__doc__, fixtures, controls=True))
