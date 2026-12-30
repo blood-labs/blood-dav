@@ -1,8 +1,8 @@
 # Choosing a WebDAV server
 
-The [README](../README.md#webdav-feature-comparison) separates **what a WebDAV client could do** in the same disk tests from **what each server lets you configure**. A setting can exist even when a particular test server did not enable it. Neither table is a compliance score.
+The [client tests](../benchmarks/parity/README.md#capability-matrix) show what worked on seven servers with disk storage. The [deployment options](#documented-deployment-options) include features that were disabled during testing.
 
-## What the rows mean
+## What we tested
 
 | Client capability | What the test checked |
 | --- | --- |
@@ -12,7 +12,7 @@ The [README](../README.md#webdav-feature-comparison) separates **what a WebDAV c
 | Byte ranges | Download just the requested part of a file and check the returned bytes and range. |
 | Custom properties | Save client-defined metadata and read back the same value. WsgiDAV offers this option but had it disabled in the test. |
 | Exclusive locks | Acquire and refresh an exclusive write lock, block a competing writer and restore write access on release. [Shared locks](../benchmarks/parity/README.md#capability-matrix) have separate results. |
-| Conflict detection | Reject both a duplicate create and five stale saves while preserving the current file. Mixed means only one type of conflict was caught. |
+| Conflict detection | Reject a duplicate create and five stale saves while preserving the current file. |
 
 [WebDAV](https://www.rfc-editor.org/rfc/rfc4918.html#section-9) defines collection management, properties and locking. [Class 2](https://www.rfc-editor.org/rfc/rfc4918.html#section-18.2) adds locking to the base requirements. [Conditional writes](https://www.rfc-editor.org/rfc/rfc9110.html#section-13.1) and [byte ranges](https://www.rfc-editor.org/rfc/rfc9110.html#section-14) come from HTTP.
 
@@ -26,16 +26,16 @@ The [M4 comparison](../benchmarks/parity/README.md#capability-matrix) used anony
 
 The [M4 results](../benchmarks/parity/m4-3299ba8.jsonl) used blood-dav at `3299ba8`. [That build](../benchmarks/parity/m1-3299ba8.jsonl), [v0.1.0](../benchmarks/parity/m1-v0.1.0.jsonl) and [v0.2.0](../benchmarks/parity/m1-v0.2.0.jsonl) each passed all 19 trials on an M1 Pro. See the [test client](../benchmarks/parity/check.py) and [server settings](../benchmarks/m4/servers.py). The [hosted Linux benchmark](../benchmarks/hosted/README.md) used different versions of Apache and rclone.
 
-For larger transfers, see the separate [4 MiB runs](../benchmarks/m4/6a0db19/README.md). They do not establish maximum file sizes. For blood-dav, see the [storage limits](../README.md#try-it), [client workflows](clients.md) and [standards review](conformance.md).
+For larger transfers, see the separate [4 MiB runs](../benchmarks/m4/6a0db19/README.md). Blood-dav limits files to 16 MiB in memory and 8 GiB on disk, including [resumed uploads](partial-uploads.md). See also [client workflows](clients.md) and the [standards review](conformance.md).
 
 ## Documented deployment options
 
-The second table covers the releases listed below, including optional bundled modules. Third-party DAV extensions and external reverse proxies are outside its scope. The rclone **Helper** cell identifies a feature that requires a separate program.
+This comparison covers the [releases listed below](#versions-and-sources), including optional bundled modules. It excludes third-party DAV extensions and external reverse proxies.
 
 - **Password login and HTTPS** mean a server can use password authentication and can offer an HTTPS endpoint. Supported challenges, TLS implementations and client behavior differ. In particular, [Swift URLSession](clients.md#swift-and-authentication) used Basic over trusted HTTPS and did not negotiate blood-dav’s Digest-only HTTP challenge.
 - **Read-only DAV** means a client can list a folder through WebDAV and download files with writes disabled. Stock nginx can serve read-only HTTP downloads but lacks DAV directory discovery.
 - **LAN access** means listening on a non-loopback interface. **Per-user folders** means different accounts can access different directories or shares. This does not imply support for client-managed [WebDAV ACLs](https://www.rfc-editor.org/rfc/rfc3744.html).
-- **Browser CORS** means a built-in setting for cross-origin web apps. The available settings differ, especially for requests with credentials. Manual means administrators must configure response headers and preflight handling themselves.
+- **Browser CORS** means a built-in setting for cross-origin web apps. The [available settings](#cors-settings) differ, especially for requests with credentials.
 - **Persistent locks** survive a server restart through disk storage. Apache uses a [lock database](https://httpd.apache.org/docs/2.4/mod/mod_dav_fs.html#davlockdb). WsgiDAV offers [optional persistent storage](https://github.com/mar10/wsgidav/blob/v4.4.1/sample_wsgidav.yaml#L289-L303). The client trials tested live locks within one server session.
 - A **browser upload form** lets users select and upload a local file from the built-in folder page. [Dufs includes a file picker](https://github.com/sigoden/dufs/blob/v0.49.0/assets/index.html#L41-L50). Uploads from external WebDAV clients, custom pages or separate web apps do not count.
 
@@ -81,8 +81,8 @@ The [server options](https://github.com/rclone/rclone/blob/v1.76.1/docs/content/
 
 [**4.4.1**](https://github.com/mar10/wsgidav/blob/v4.4.1/sample_wsgidav.yaml) supports [TLS via Cheroot](https://github.com/mar10/wsgidav/blob/v4.4.1/wsgidav/server/server_cli.py#L449-L458), [password authentication](https://github.com/mar10/wsgidav/blob/v4.4.1/sample_wsgidav.yaml#L162-L169), [per-share users](https://github.com/mar10/wsgidav/blob/v4.4.1/sample_wsgidav.yaml#L185-L199), a [directory browser with Office links](https://github.com/mar10/wsgidav/blob/v4.4.1/sample_wsgidav.yaml#L342-L375) and [request logs](https://github.com/mar10/wsgidav/blob/v4.4.1/wsgidav/wsgidav_app.py#L547-L596). Its optional [property manager](https://github.com/mar10/wsgidav/blob/v4.4.1/sample_wsgidav.yaml#L255-L266) and [lock store](https://github.com/mar10/wsgidav/blob/v4.4.1/sample_wsgidav.yaml#L289-L303) can use memory or disk. The [filesystem provider](https://github.com/mar10/wsgidav/blob/v4.4.1/sample_wsgidav.yaml#L117-L145) stores file contents on disk. The server [rejects partial uploads](https://github.com/mar10/wsgidav/blob/v4.4.1/wsgidav/request_server.py#L758-L763).
 
-## Column order
+## Server order
 
-After blood-dav, the README lists projects by GitHub stars on 2026-12-29. The [GitHub API](https://docs.github.com/en/rest/repos/repos#get-a-repository) reported 62,038 for rclone, 34,746 for nginx, 11,392 for dufs, 6,073 for hacdias/webdav, 4,057 for Apache httpd and 1,262 for WsgiDAV.
+After blood-dav, the [server notes](#versions-and-sources) list projects by GitHub stars on 2026-12-29. The [GitHub API](https://docs.github.com/en/rest/repos/repos#get-a-repository) reported 62,038 for rclone, 34,746 for nginx, 11,392 for dufs, 6,073 for hacdias/webdav, 4,057 for Apache httpd and 1,262 for WsgiDAV.
 
 Stars measure interest in the whole project. WebDAV usage may differ. [Apache httpd](https://httpd.apache.org/dev/devnotes.html) and [nginx](https://blog.nginx.org/blog/nginx-open-source-moves-to-github) both began development outside GitHub.
