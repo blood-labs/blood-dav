@@ -51,6 +51,20 @@ python3 tests/litmus_matrix.py ./build/blood-dav --json build/litmus.json
 
 The [driver](../tests/litmus_matrix.py) validates the Litmus version and runs each group against a fresh, writable loopback instance with the default class settings. Preserve the JSON with the server digest, configuration and suite output. Record [client checks](clients.md) separately.
 
+## Release check for v0.3.0
+
+The [v0.3.0 preview](https://github.com/blood-labs/blood-dav/releases/tag/v0.3.0) passed [106/106 default Litmus tests](litmus-v0.3.0.json) on each store and [19/19 disk trials](../benchmarks/parity/m1-v0.3.0.jsonl) on an M1 Pro with macOS 27.2.1. The M1 Pro and M4 independently built identical macOS executables with Blood 0.0.26.
+
+Each extracted binary passed 197 HTTP and 11 HTTPS tests. The [combined flag test](../tests/request_log.py) checks that `--omit-etags --log-compact` preserves conditional writes, returns the saved bytes and logs only methods and status codes. The [TLS tests](../tests/tls.py) also check the startup diagnostic for explicit EC parameters. The static Linux packages ran in an isolated Arm64 guest with QEMU for x86-64. See the [client results](clients.md#what-worked-on-macos) for interoperability limits.
+
+These SHA-256 digests identify the executables after extraction. Use the release’s `SHA256SUMS` for the archives.
+
+| Target | Executable bytes | SHA-256 |
+| --- | ---: | --- |
+| aarch64-linux-musl | 1,974,920 | `f4703224ebd0aab4bc90d1e36598e0d973dee34376056a30650b95244479e82b` |
+| macos-arm64 | 1,979,670 | `4f72cd64b148b98adc1c1f841048553a57738f26f16c2ea41539d6c401f8588a` |
+| x86_64-linux-musl | 2,182,712 | `4fa4dc859ee7453a68ad157f36dbbd7f14d6b0a9bb4760a557cf6b1bbaf85f4d` |
+
 ## Release check for v0.2.0
 
 The [v0.2.0 preview](https://github.com/blood-labs/blood-dav/releases/tag/v0.2.0) passed **106/106 default Litmus tests on each backend** and **19/19 disk trials** on an M1 Pro running macOS 27.2.1. The [Litmus output](litmus-v0.2.0.json) and [HTTP trials](../benchmarks/parity/m1-v0.2.0.jsonl) record the SHA-256 of the macOS arm64 executable. It matched the packaged binary byte for byte. Every disk trial reproduced the v0.1.0 result.
