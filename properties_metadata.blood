@@ -142,9 +142,9 @@ priv fn apply_header(mut s: Store, path: str, local: str, value: str) {
     if !props.is_empty() { s.records.insert(path.clone(), props) }
 }
 
-priv fn write_body(mut files: dav.storage.Store, path: str, r: dav.Request) -> u16 needs { std.sys.Fs, std.sys.Clock } {
-    if r.staged.is_empty() { return dav.storage.put(mut files, path, r.body) }
-    dav.storage.commit(mut files, path, r.staged)
+priv fn write_body(mut files: dav.storage.Store, path: str, r: dav.Request, modified: Option<u64>) -> u16 needs { std.sys.Fs, std.sys.Clock } {
+    if r.staged.is_empty() { return dav.storage.put(mut files, path, r.body, modified) }
+    dav.storage.commit(mut files, path, r.staged, modified)
 }
 
 pub fn valid_put_headers(r: dav.Request) -> bool {
@@ -154,19 +154,19 @@ pub fn valid_put_headers(r: dav.Request) -> bool {
     true
 }
 
-pub fn put(mut files: dav.storage.Store, mut s: Store, path: str, r: dav.Request, mut blocked: bool) -> u16
+pub fn put(mut files: dav.storage.Store, mut s: Store, path: str, r: dav.Request, mut blocked: bool, modified: Option<u64>) -> u16
     needs { std.sys.Fs, std.sys.Clock } {
     let media = r.headers.get("content-type") ?? ""
     let lang = r.headers.get("content-language") ?? ""
     let update_type = !media.is_empty() && media != header(s, path, "getcontenttype")
     let update_lang = !lang.is_empty() && lang != header(s, path, "getcontentlanguage")
-    if !update_type && !update_lang { return write_body(mut files, path, r) }
+    if !update_type && !update_lang { return write_body(mut files, path, r, modified) }
 
     let next = s.clone()
     if update_type { apply_header(mut next, path, "getcontenttype", media) }
     if update_lang { apply_header(mut next, path, "getcontentlanguage", lang) }
     if !prepare(s, next, files.root) { return 507 }
-    let code = write_body(mut files, path, r)
+    let code = write_body(mut files, path, r, modified)
     if !finish(files.root, code < 300) {
         blocked = true
         return 507
