@@ -132,7 +132,7 @@ The release build of [6a0db19](https://github.com/blood-labs/blood-dav/commit/6a
 
 ### Reproduce the anonymous HTTP checks
 
-Use `--classes enabled` or `--classes disabled` with the [client driver](../tests/clients.py) to force a setting. The macOS mount check suppresses dialogs, creates a fresh non-browsable mount and requires permission to mount user filesystems. These checks cover the command-line clients and filesystem used by Finder. No GUI, authenticated filesystem mount or HTTPS filesystem mount was tested.
+Use `--classes enabled` or `--classes disabled` with the [client driver](../tests/clients.py) to force a setting. The macOS mount check suppresses dialogs, creates a fresh non-browsable mount and requires permission to mount user filesystems. These checks cover the command-line clients and filesystem used by Finder. These anonymous checks did not exercise a GUI or HTTPS filesystem mounts.
 
 ```sh
 make release
@@ -140,6 +140,26 @@ python3 tests/clients.py build/blood-dav --rclone "$(command -v rclone)"
 python3 tests/clients.py build/blood-dav --duck "$(command -v duck)"
 python3 tests/clients.py build/blood-dav --mount-webdav
 python3 tests/files.py build/blood-dav
+```
+
+## Desktop filesystem checks
+
+The [desktop driver](../tests/desktop_clients.py) starts a new loopback process per store. A writable check lists files, creates, edits and renames a binary file, reconnects, compares bytes and deletes it. Independent HTTP reads check the writes. Add `--read-only` to test listing and refusal of writes. Exit 1 reports a failed client operation and 77 an unavailable client. Exit 78 records a specific read-only mount refusal after OPTIONS, with successful independent HTTP listing and write-denial controls.
+
+On macOS 27.2.1 with WebDAVFS 3.0.0, anonymous writable HTTP passed on disk and memory. Digest HTTP stopped after OPTIONS 401, and anonymous read-only stopped after OPTIONS 200 without DAV discovery. Both exited 19 before mounting. The Digest HTTP control succeeded with the same disposable account. The mount uses [Apple’s URLMount descriptor](https://github.com/apple-oss-distributions/webdavfs/blob/main/mount.tproj/webdav_agent.c) and suppresses prompts. No Keychain accounts or certificate trust changes are needed.
+
+```sh
+python3 -B tests/desktop_clients.py build/blood-dav webdavfs
+python3 -B tests/desktop_clients.py build/blood-dav webdavfs --digest
+python3 -B tests/desktop_clients.py build/blood-dav webdavfs --read-only
+```
+
+Use a **fresh disposable VM** for the other clients. The [hosted checks](../.github/workflows/desktop-clients.yml) run Linux in a private loopback namespace and first check for an existing [Windows WebDAV redirector](https://learn.microsoft.com/en-us/iis/publish/using-webdav/using-the-webdav-redirector). Linux needs GVfs backends, gio, D-Bus and davfs2 with noninteractive sudo for its mount helpers. Windows needs a local Windows build and WebClient. No drive letter is assigned.
+
+```sh
+dbus-run-session -- python3 -B tests/desktop_clients.py build/blood-dav gvfs --disposable
+python3 -B tests/desktop_clients.py build/blood-dav davfs2 --disposable
+python -B tests/desktop_clients.py blood-dav.exe windows --disposable
 ```
 
 ## Test a client without ETags
