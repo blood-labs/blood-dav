@@ -2,6 +2,7 @@ Package {
     name: "blood_dav"
     version: "0.7.0"
     entry: "dav.main"
+    ffi: Ffi {}
     deps: [
         Dep { name: "xml", source: .Blood, caps: [] },
         Dep { name: "tls", source: .Blood, caps: [.Fs] },

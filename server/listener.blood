@@ -198,8 +198,16 @@ priv fn worker(listener: std.sync.Mutex<Listener>, app: std.sync.Mutex<dav.app.S
     }
 }
 
+// Plain HTTP clients send first. On Linux the listener can wait for
+// request bytes instead of waking a worker just for the TCP handshake.
+// This is a best-effort hint. Leave virtual sockets and other hosts alone.
+priv fn defer_accept(fd: std.os.Fd) needs { std.sys.Net, std.os.Libc } {
+    if !(std.os.target() is .Linux) || std.sys.Net.native_fd(fd).is_none() { return }
+    std.os.set_option(fd, std.os.IPPROTO_TCP, std.os.TCP_DEFER_ACCEPT, 1) ?? ()
+}
+
 pub fn run(ip: std.sys.Ipv4Addr, port: u16, root: str, prefix: str, options: Options) -> u8
-    needs { std.sys.Poll, std.sys.Net, std.sys.Stdio, std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks, std.sys.Env, std.sys.Signals }
+    needs { std.sys.Poll, std.sys.Net, std.sys.Stdio, std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks, std.sys.Env, std.sys.Signals, std.os.Libc }
     fails { std.sys.IoError } {
     // Diagnose startup before binding. Never print file paths or input bytes.
     let config = try { load_tls(root)? } catch {
@@ -227,6 +235,7 @@ pub fn run(ip: std.sys.Ipv4Addr, port: u16, root: str, prefix: str, options: Opt
     let app = std.sync.Mutex.new(move initial)
     defer { let _ = std.sync.Mutex.into_inner(move app) }
     let socket = std.sys.Net.listen(address, std.sys.ListenOptions { backlog: 64 })?
+    if config.is_none() { defer_accept(socket) }
     let listener = std.sync.Mutex.new(Listener { fd: move socket, config: std.Option.take(mut config) })
     defer { close_listener(move std.sync.Mutex.into_inner(move listener)) }
     let bound = listener.with { mut socket => try std.sys.Net.local_port(socket.fd) }?

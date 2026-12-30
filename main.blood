@@ -99,7 +99,7 @@ priv fn command(args: [str]) -> Command {
 pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Poll, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Signals } fails { std.sys.IoError } {
     let args = std.os.args()
     match command(args) {
-        .Serve { root, ip, port, prefix, quota, persist_locks, read_only, logging, index, tags } => provide { std.tasks.PoolTasks } {
+        .Serve { root, ip, port, prefix, quota, persist_locks, read_only, logging, index, tags } => provide { std.tasks.PoolTasks, std.os.Libc } {
             return dav.server.run(ip, port, root, prefix, dav.server.Options { read_only, logging, index, tags, quota, persist_locks })?
         },
         .Version => std.sys.Stdio.write_out(VERSION)?,

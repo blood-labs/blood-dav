@@ -19,6 +19,12 @@ BLOOD_OFFLINE=1 make BLOOD='blood --frozen' release
 
 The last command prints an ephemeral loopback URL. Use disposable data and stop with Ctrl-C. For routine builds, `make release` can fetch packages automatically.
 
+## Linux listener
+
+On Linux, the plain HTTP listener asks for [TCP_DEFER_ACCEPT](https://man7.org/linux/man-pages/man7/tcp.7.html) so a worker can wake when request bytes arrive. The kernel controls how long it defers an idle connection. The 30-second application deadline starts at acceptance. An unsupported option leaves the normal listener in place. TLS, macOS and simulated sockets skip the hint.
+
+The root package declares `ffi: Ffi {}` for Blood’s standard `std.os.set_option` via `std.os.Libc`. This adds no custom C code, foreign symbols or third-party libraries. The [listener](server/listener.blood) checks for a native socket first.
+
 ## Find the code
 
 Start at [main.blood](main.blood) for the CLI. Follow a request from the [listener](server/listener.blood) through the [HTTP exchange](server/stream.blood) to [DAV dispatch](app/dispatch.blood). The [request and response types](model.blood) live at the package root.
