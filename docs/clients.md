@@ -35,7 +35,11 @@ For a replacement, supply a time later than the current file date. Otherwise the
 
 With rclone 1.76.1, set `--webdav-vendor rclone` for this extension. In a local sync test, the second run skipped an unchanged file and a same-size edit with a later timestamp transferred once.
 
+## Creation dates
+
 [DAV:creationdate](https://www.rfc-editor.org/rfc/rfc4918.html#section-15.1) records when the server created a file or collection in UTC. Edits and MOVE preserve it. COPY and path reuse start a new date. The property is protected and survives a disk restart. Existing disk paths without a recorded date return a 404 property status. Changing the upload time never sets the creation date.
+
+Before an upgrade, [back up the disk root](property-recovery.md#upgrading-a-prerelease-disk-root). Releases before v0.6.0 cannot load property snapshots containing creation dates.
 
 ## Serve under a URL prefix
 
@@ -65,7 +69,7 @@ Without the flag, GET and HEAD on collections still return `405`. With it, HEAD 
 
 ## Upload from the browser
 
-Combine `--browse` and `--upload` on a disposable disk folder or in memory. Run this example from the extracted [v0.5.0 preview](https://github.com/blood-labs/blood-dav/releases/tag/v0.5.0) folder.
+Combine `--browse` and `--upload` on a disposable disk folder or in memory. Run this example from the extracted [v0.6.0 preview](https://github.com/blood-labs/blood-dav/releases/tag/v0.6.0) folder.
 
 ```sh
 ./blood-dav --memory --browse --upload --port 0
@@ -86,6 +90,8 @@ On v0.2.0, macOS WebKit completed 13 requests on each backend. A page on another
 With CORS disabled or a different origin configured, the browser stopped at the initial `PROPFIND`. See the [origin settings](authentication.md#browser-access-with-cors) and the [automated HTTP checks](../tests/cors.py).
 
 ## What worked on macOS
+
+On an M4 with macOS 27.2.1, the [v0.6.0 release build](conformance.md#release-check-for-v060) passed **24/24 HTTPS and 14/16 HTTP workflows** across disk and memory. curl passed 14/14, Python Requests 10/10, rclone 6/6 and Swift URLSession 8/10. [Swift Digest-only HTTP](#swift-and-authentication) still stopped at OPTIONS 401 on both stores. The rclone resync case changed the file length. See [same-size edits](#same-size-edits-with-rclone) for the distinction.
 
 On an M4, [v0.5.0](conformance.md#release-check-for-v050) passed **24/24 HTTPS and 14/16 HTTP workflows**. Both failures were [Swift URLSession with Digest-only HTTP](#swift-and-authentication). All 12 WebKit scenarios passed. In a separate check, a saved disk lock blocked a browser upload after restart. After unlocking and restarting again, the upload succeeded and the downloaded bytes matched.
 
@@ -166,7 +172,7 @@ python -B tests/desktop_clients.py blood-dav.exe windows --disposable
 
 ## Test a client without ETags
 
-Run this example from the extracted [v0.5.0 preview](https://github.com/blood-labs/blood-dav/releases/tag/v0.5.0) folder to test how a client reopens a saved file when the server returns no ETag. Replace `--memory` with a temporary folder for the disk backend.
+Run this example from the extracted [v0.6.0 preview](https://github.com/blood-labs/blood-dav/releases/tag/v0.6.0) folder to test how a client reopens a saved file when the server returns no ETag. Replace `--memory` with a temporary folder for the disk backend.
 
 ```sh
 ./blood-dav --memory --port 0 --omit-etags --log-compact

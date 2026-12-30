@@ -51,6 +51,20 @@ python3 tests/litmus_matrix.py ./build/blood-dav --json build/litmus.json
 
 The [driver](../tests/litmus_matrix.py) validates the Litmus version and runs each group against a fresh, writable loopback instance with the default class settings. Preserve the JSON with the server digest, configuration and suite output. Record [client checks](clients.md) separately.
 
+## Release check for v0.6.0
+
+The [v0.6.0 preview](https://github.com/blood-labs/blood-dav/releases/tag/v0.6.0) passed [106/106 Litmus checks](litmus-v0.6.0.json) on each store and [19/19 disk trials](../benchmarks/parity/m1-v0.6.0.jsonl) on an M1 Pro running macOS 27.2.1. Frozen Blood 0.0.26 builds on the M1 Pro and M4 produced identical executables. The [M4 client matrix](clients.md#what-worked-on-macos) passed 38 of 40 workflows, including all 24 HTTPS cases.
+
+All three extracted binaries passed 279 HTTP and 11 HTTPS tests each. These include [collection sync](../tests/collection_sync.py), [creation dates](../tests/creation_dates.py), [compact responses](../tests/prefer.py) and [folder metadata](../tests/browse.py). Both static Linux binaries also passed a private listener test in an isolated Arm64 VM. The x86-64 binary ran under QEMU in that guest.
+
+Use the release’s `SHA256SUMS` for the archives. These SHA-256 digests identify the executables after extraction.
+
+| Target | Executable bytes | SHA-256 |
+| --- | ---: | --- |
+| macOS Arm64 | 2,095,974 | `97342b333fb2753187f48b7602218b0fda5b3f431ba72aafd30e481ad716946e` |
+| Linux Arm64 (musl) | 2,086,600 | `5c05e89cafed14f91a6ecc8c628f7ede7bf403c06843f6d1e6b7cdef21e12af5` |
+| Linux x86-64 (musl) | 2,293,304 | `81282abbee814028671508ebb28284981d689051a80be80c33aef0d37edb3665` |
+
 ## Release check for v0.5.0
 
 The [v0.5.0 preview](https://github.com/blood-labs/blood-dav/releases/tag/v0.5.0) passed [106/106 default Litmus tests](litmus-v0.5.0.json) on each store and [19/19 disk trials](../benchmarks/parity/m1-v0.5.0.jsonl) on an M1 Pro with macOS 27.2.1. Independent M1 Pro and M4 builds with Blood 0.0.26 produced identical macOS executables.
