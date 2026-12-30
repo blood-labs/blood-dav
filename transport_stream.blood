@@ -50,7 +50,8 @@ priv fn exchange(mut conn: Connection, mut buf: std.bytes.Bytes, app: std.sync.M
     target.method = if head.request.method == "OPTIONS" { .Options }
         else if head.request.method == "HEAD" { .Head } else { .Other }
     let is_put = head.request.method == "PUT"
-    let needs_stage = head.request.method == "PATCH" || (is_put && (head.chunked || head.length > 1048576))
+    let needs_stage = head.request.method == "PATCH" ||
+        (is_put && (head.chunked || head.length > 1048576 || head.request.headers.contains("x-oc-mtime")))
     let (early, root): (Option<dav.Response>, str) = app.with { mut state =>
         let code = dav.cors.evaluate(state.origins, state.read_only, head, mut target.cors)
         if code != 0 {

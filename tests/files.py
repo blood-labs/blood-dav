@@ -4,7 +4,7 @@ from prop_client import serve
 import concurrent.futures
 from contextlib import closing
 import http.client
-from email.utils import parsedate_to_datetime
+from email.utils import formatdate, parsedate_to_datetime
 import socket
 import sys
 import tempfile
@@ -38,6 +38,42 @@ class Server(unittest.TestCase):
 
 
 class Contract:
+    def test_upload_time_and_replacement(self):
+        tag = None
+        for i, (data, stamp) in enumerate([(b"abc", 0), (b"def", 1680000000),
+                                           (b"a" * 1048577, 1680000010)]):
+            before = tag
+            h, _ = self.expect(204 if i else 201, "PUT", "/sync", data,
+                               **{"X-OC-Mtime": str(stamp), "Content-Type": "text/plain"})
+            self.assertEqual(h.get_all("X-OC-Mtime"), ["accepted"])
+            tag = h["ETag"]
+            self.assertTrue(tag and tag != before)
+            date = formatdate(stamp, usegmt=True)
+            self.assertEqual(h["Last-Modified"], date)
+            h, result = self.expect(200, "GET", "/sync")
+            self.assertEqual((result, h["Last-Modified"], h["ETag"]), (data, date, tag))
+            _, xml = self.expect(207, "PROPFIND", "/sync", Depth="0")
+            self.assertEqual(ET.fromstring(xml).findtext(".//{DAV:}getlastmodified"), date)
+        # An older time cannot move the validator backwards on replacement.
+        h, _ = self.expect(204, "PUT", "/sync", b"new", **{"X-OC-Mtime": "42"})
+        self.assertNotIn("X-OC-Mtime", h)
+        self.assertGreater(parsedate_to_datetime(h["Last-Modified"]).timestamp(), stamp)
+
+    def test_rejected_upload_time_keeps_original_resource(self):
+        h, _ = self.expect(201, "PUT", "/sync", iter([b"a", b"bc"]), **{"X-OC-Mtime": "10"})
+        self.assertEqual(h["Last-Modified"], formatdate(10, usegmt=True))
+        for raw in ("", "-1", "+1", "12.5", "1 2", "9999999999", "18446744073709551616"):
+            self.expect(400, "PUT", "/sync", b"bad", **{"X-OC-Mtime": raw})
+        self.expect(400, "PUT", "/sync", b"bad", **{"X-OC-Mtime": "20", "x-oc-mtime": "30"})
+        failed, _ = self.expect(412, "PUT", "/sync", b"bad",
+                                **{"X-OC-Mtime": "20", "If-Match": '"old"', "Content-Type": "text/plain"})
+        self.assertNotIn("X-OC-Mtime", failed)
+        after, data = self.expect(200, "GET", "/sync")
+        self.assertEqual(data, b"abc")
+        self.assertEqual(after["ETag"], h["ETag"])
+        self.assertEqual(after["Last-Modified"], h["Last-Modified"])
+        self.assertNotEqual(after["Content-Type"], "text/plain")
+
     def test_discovery_per_resource(self):
         self.expect(201, "MKCOL", "/dir")
         self.expect(201, "PUT", "/dir/file", b"abc")
@@ -285,6 +321,21 @@ class Contract:
 
 class Memory(Contract, Server):
     pass
+
+
+class Restart(Server):
+    def setUp(self):
+        # Each server lifetime is managed by serve below.
+        pass
+
+    def test_upload_time_persists_after_restart(self):
+        with tempfile.TemporaryDirectory() as root:
+            with serve(root) as self.port:
+                self.expect(201, "PUT", "/file", b"x", **{"X-OC-Mtime": "1234567890"})
+            self.assertEqual((Path(root) / "file").stat().st_mtime_ns, 1234567890000000000)
+            with serve(root) as self.port:
+                h, _ = self.expect(200, "HEAD", "/file")
+                self.assertEqual(h["Last-Modified"], formatdate(1234567890, usegmt=True))
 
 
 class Disk(Contract, Server):

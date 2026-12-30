@@ -30,6 +30,14 @@ The [v0.3.0 preview](conformance.md#release-check-for-v030) passed **24/24 HTTPS
 
 Swift URLSession also passed four verified HTTPS tests with `--log-compact`, covering disk and memory with ETags enabled and omitted. Conditional saves returned 201, 412, 204 and 412 in order. A new client process read back the saved bytes in all four cases.
 
+### Preserving upload times (source build)
+
+Send [`X-OC-Mtime`](https://docs.nextcloud.com/server/latest/developer_manual/client_apis/WebDAV/basic.html#special-headers) with a PUT on either store. Use whole Unix seconds from 0 through the current second. Invalid or future values return 400. A successful response with `X-OC-Mtime: accepted` confirms that `Last-Modified` and `DAV:getlastmodified` use the supplied time.
+
+For a replacement, supply a time later than the current file date. Otherwise the write uses server time and omits the acknowledgement to [keep dates advancing](https://www.rfc-editor.org/rfc/rfc4918.html#section-8.8). COPY and MOVE still refresh destination dates. Use ETags for conflict checks.
+
+With rclone 1.76.1, set `--webdav-vendor rclone` for this extension. In a local sync test, the second run skipped an unchanged file and a same-size edit with a later timestamp transferred once.
+
 ### Same-size edits with rclone
 
 The rclone resync test changes the file length. In a separate M4 test, rclone 1.76.1 with WebDAV vendor `other` skipped four same-size edits without sending a PUT, even though it reported success. The old bytes remained on the server. Adding `--checksum` also skipped these edits. For disposable fixtures, `--ignore-times` forced all four edits through with both `rclone sync` and `rclone copy`. This also transfers unchanged files.

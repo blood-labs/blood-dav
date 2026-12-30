@@ -1,5 +1,26 @@
 namespace dav.dates
 
+// Wall time is already bounded by the signed nanosecond timestamp.
+pub fn upload_time(raw: str, now: std.time.Timestamp) -> Option<u64> {
+    if raw.is_empty() || now.ns < 0 { return .None }
+    for c in raw.chars() {
+        if c < 48 || c > 57 { return .None }
+    }
+    let parsed: Option<u64> = try std.num.parse_u64(raw)
+    let .Some(n) = parsed else { return .None }
+    if n > (now.ns / 1000000000).to_u64() { return .None }
+    .Some(n)
+}
+
+test "upload times are unsigned whole seconds through the current second" {
+    let now = std.time.Timestamp { ns: 2999999999 }
+    assert upload_time("0", now) == .Some(0u64)
+    assert upload_time("2", now) == .Some(2u64)
+    for raw in ["", "3", "2.5", "-1", "+1", "18446744073709551616"] {
+        assert upload_time(raw, now).is_none()
+    }
+}
+
 pub fn format(seconds: u64) -> str {
     let value = std.num.min(seconds, 9223372036u64)
     let time = std.time.Timestamp { ns: value.to_i64() * 1000000000 }
