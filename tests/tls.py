@@ -27,7 +27,7 @@ KEY = "BLOOD_DAV_TLS_KEY"
 ENV = {k: v for k, v in os.environ.items() if not k.startswith("BLOOD_DAV_")}
 
 
-def certificate(folder, name, *, ip="127.0.0.1"):
+def certificate(folder, name, *, ip="127.0.0.1", encoding="named_curve"):
     folder.mkdir(exist_ok=True)
     config = folder / "request.cnf"
     config.write_text(f"""[req]
@@ -45,7 +45,8 @@ subjectAltName = DNS:localhost,IP:{ip}
     cert = folder / (name + ".crt")
     key = folder / (name + ".key")
     subprocess.run(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt",
-                    "ec_paramgen_curve:prime256v1", "-nodes", "-days", "1",
+                    "ec_paramgen_curve:prime256v1", "-pkeyopt", f"ec_param_enc:{encoding}",
+                    "-nodes", "-days", "1",
                     "-config", config, "-keyout", key, "-out", cert],
                    check=True, capture_output=True, cwd=folder, timeout=TIMEOUT,
                    env=dict(ENV, HOME=str(folder), TMPDIR=str(folder)))
@@ -105,6 +106,7 @@ class HTTPS(unittest.TestCase):
             ({CERT: str(self.cert)}, "--memory"),
             ({KEY: str(self.key)}, "--memory"),
             ({CERT: "", KEY: ""}, "--memory"),
+            ({CERT: str(self.cert), KEY: str(self.folder / "missing.key")}, "--memory"),
             ({CERT: str(other_cert), KEY: str(bad)}, "--memory"),
             ({CERT: str(self.cert), KEY: str(other_key)}, "--memory"),
             (self.env, self.folder),
@@ -115,6 +117,23 @@ class HTTPS(unittest.TestCase):
                                    env={**ENV, **env}, capture_output=True, timeout=TIMEOUT)
                 self.assertNotEqual(p.returncode, 0)
                 self.assertEqual(p.stdout, b"")
+                self.assertIn(b"could not load TLS identity", p.stderr)
+                self.assertNotIn(os.fsencode(self.folder), p.stderr)
+
+    def test_explicit_ec_parameters_report_a_safe_hint_before_listening(self):
+        cert, key = certificate(self.folder, "explicit", encoding="explicit")
+        env = {**ENV, CERT: str(cert), KEY: str(key), "BLOOD_DAV_AUTH": "tester:private-fixture"}
+        expected = (b"blood-dav: could not load TLS identity. Check the PEM certificate and "
+                    b"matching unencrypted key. For P-256 on macOS, try "
+                    b"-pkeyopt ec_param_enc:named_curve.\n")
+        with tempfile.TemporaryDirectory() as disk:
+            for root in ("--memory", disk):
+                with self.subTest(memory=root == "--memory"):
+                    proc = subprocess.run([sys.argv[1], root, "--port", "0", "--log"],
+                                          env=env, capture_output=True, timeout=TIMEOUT)
+                    self.assertEqual(proc.returncode, 1)
+                    self.assertEqual(proc.stdout, b"")
+                    self.assertEqual(proc.stderr, expected)
 
     def test_memory_session(self):
         with server(sys.argv[1], self.env) as (_, port):

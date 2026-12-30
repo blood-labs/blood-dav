@@ -182,10 +182,20 @@ priv fn worker(listener: std.sync.Mutex<Listener>, app: std.sync.Mutex<dav.app.S
     }
 }
 
-pub fn run(ip: std.sys.Ipv4Addr, port: u16, root: str, options: Options)
+pub fn run(ip: std.sys.Ipv4Addr, port: u16, root: str, options: Options) -> u8
     needs { std.sys.Poll, std.sys.Net, std.sys.Stdio, std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks, std.sys.Env, std.sys.Signals }
     fails { std.sys.IoError } {
-    let config = load_tls(root)?
+    // Diagnose startup before binding. Never print file paths or input bytes.
+    let config = try { load_tls(root)? } catch {
+        InvalidIdentity {} => {
+            std.sys.Stdio.write_err_bytes("blood-dav: could not load TLS identity. Check the PEM certificate and matching unencrypted key. For P-256 on macOS, try -pkeyopt ec_param_enc:named_curve.\n")?
+            return 1
+        },
+        std.sys.IoError { .. } => {
+            std.sys.Stdio.write_err_bytes("blood-dav: could not load TLS identity. Check BLOOD_DAV_TLS_CERT and BLOOD_DAV_TLS_KEY and keep the key outside the served folder.\n")?
+            return 1
+        },
+    }
     defer { if move config is .Some(server) { tls.TlsServer.close(move server) } }
     let scheme = if config.is_some() { "https" } else { "http" }
     let auth = dav.auth.config(config.is_some())?
@@ -211,4 +221,5 @@ pub fn run(ip: std.sys.Ipv4Addr, port: u16, root: str, options: Options)
         std.tasks.Task.cancel(move workers)
         let _ = signal?
     }
+    0
 }

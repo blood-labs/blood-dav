@@ -66,7 +66,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Poll, std.sys.Ne
     let args = std.os.args()
     match command(args) {
         .Serve { root, ip, port, read_only, logging, index } => provide { std.tasks.PoolTasks } {
-            dav.server.run(ip, port, root, dav.server.Options { read_only, logging, index })?
+            return dav.server.run(ip, port, root, dav.server.Options { read_only, logging, index })?
         },
         .Version => std.sys.Stdio.write_out(VERSION)?,
         .Help => std.sys.Stdio.write_out(USAGE)?,
