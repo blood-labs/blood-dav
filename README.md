@@ -15,7 +15,7 @@
 > [!WARNING]
 > **Experimental developer preview.** Use disposable data on an isolated machine. With no arguments, blood-dav lets any local process read and write your current directory over anonymous HTTP. [TLS is experimental and unaudited.](SECURITY.md)
 >
-> **Upgrading a disk root?** Start fresh or [back up the whole folder](docs/property-recovery.md#upgrading-a-prerelease-disk-root), including `.blood-dav`. v0.5.0 can’t read creation dates. v0.6.0 can’t read the [incremental records](docs/property-recovery.md#incremental-file-changes-in-v070) written by v0.7.0.
+> For disk storage, [back up the entire folder](docs/property-recovery.md), including `.blood-dav`.
 
 **Contents** · [Features](#features) · [Benchmark](#benchmark) · [Why blood-dav?](#why-blood-dav) · [Try it](#try-it)
 
@@ -43,7 +43,7 @@ In this [GitHub Actions benchmark](https://github.com/blood-labs/blood-dav/actio
 
 Median of 36 runs per server on each architecture using native Ubuntu builds. Each run included startup, 42 local HTTP requests against disk storage, shutdown and cleanup.
 
-[Full results and methodology](benchmarks/hosted/README.md) · [Compare with v0.5.0 and v0.6.0](benchmarks/hosted/52747807145/README.md) · [Interactive charts](https://blood-labs.github.io/blood-dav/#benchmarks)
+[Full results and methodology](benchmarks/hosted/README.md) · [Interactive charts](https://blood-labs.github.io/blood-dav/#benchmarks)
 
 ## Why blood-dav?
 
