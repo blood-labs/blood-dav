@@ -47,7 +47,15 @@ Median of 36 runs per server on each architecture using native Ubuntu builds. Ea
 
 ## Why blood-dav?
 
-Our sync tests depended on Apache and its WebDAV modules. We wanted each test to start its own server. [Blood](https://github.com/anomalyco/blood) let us build one without a garbage collector or a third-party runtime.
+**Code is getting cheaper to write. Running it still costs time and resources.**
+
+In the agentic era, software is written, tested and executed around the clock. We believe the infrastructure supporting it should be as lightweight and efficient as possible.
+
+We built blood-dav from scratch in pure [Blood](https://github.com/anomalyco/blood), aiming for WebDAV feature parity with Apache, the simplicity of rclone and a fraction of the footprint.
+
+In our [Ubuntu benchmarks](https://github.com/blood-labs/blood-dav/tree/main/benchmarks/hosted), blood-dav was **96% smaller than rclone**, used **30% less server CPU time than Apache** and was ready to serve files in **under 2 milliseconds**.
+
+One binary. Zero external dependencies. Built for speed. 🩸
 
 <img src="docs/assets/potion.png" align="left" width="46" alt="">
 
