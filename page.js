@@ -41,17 +41,31 @@ stars.forEach(([x,y],n) => {
   sky.append(point);
 });
 
-// Medians from blood-labs/blood-dav/benchmarks/hosted, v0.6.0.
-// Each row is ordered blood-dav, Apache, rclone.
-const medians = {
-  x86: { total:[21.85,24.42,78.64], ready:[1.82,5.91,53.93], rss:[4.52,5.59,46.56] },
-  arm: { total:[28.18,26.95,78.06], ready:[2.06,5.37,46.63], rss:[3.84,5.14,44.32] }
+// benchmarks/hosted/52751184289, ordered blood-dav v0.7.0, Apache, rclone.
+// Medians except full-run p95. Times in ms, peak RSS in MiB.
+const measurements = {
+  x86: {
+    total: [17.05, 25.07, 80.19],
+    p95:   [18.29, 28.49, 87.64],
+    cpu:   [10.86, 15.52, 86.52],
+    ready: [1.99, 6.12, 54.27],
+    rss:   [4.84, 5.59, 46.52]
+  },
+  arm: {
+    total: [16.31, 23.76, 67.82],
+    p95:   [17.38, 24.77, 99.58],
+    cpu:   [9.19, 13.15, 69.13],
+    ready: [1.71, 4.82, 44.20],
+    rss:   [4.10, 5.14, 44.25]
+  }
 };
 let architecture = "x86";
 const metric = document.querySelector("#metric");
+const statistic = document.querySelector("#statistic");
 const rows = document.querySelectorAll(".bars li");
 function renderChart() {
-  const values = medians[architecture][metric.value];
+  const values = measurements[architecture][metric.value];
+  statistic.textContent = metric.value === "p95" ? "95th percentile" : "Median";
   const units = metric.value === "rss" ? " MiB" : " ms";
   const max = Math.max(...values);
   rows.forEach((row, i) => {

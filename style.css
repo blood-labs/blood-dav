@@ -97,6 +97,9 @@ h2 {font-size:clamp(3.5rem,5.2vw,5rem);line-height:.95}
 .benchmarks {display:grid;grid-template-columns:2fr 3fr;gap:7%;align-items:center;border-top:1px solid var(--line);padding-block:clamp(4.25rem,7.5vw,7.5rem)}
 .bench-copy p,.notice,.mode p {color:var(--secondary);line-height:1.65;text-wrap:pretty}
 .bench-copy p {max-width:26rem;margin:1.35rem 0 1.05rem;font-size:1.065rem}
+.bench-copy p+p {margin-top:0}
+.bench-copy strong,.mode strong {color:var(--paper);font-weight:560}
+.bench-links {display:flex;gap:.6rem 1.4rem;flex-wrap:wrap}
 .text-link {color:#ff4058;text-decoration:underline;text-underline-offset:.26em;text-decoration-color:#a72237;font-weight:500}
 .text-link:hover {color:#ff94a3;text-decoration-color:currentColor}
 .selectors,.switch,.setup-options {display:flex;align-items:center}
@@ -122,6 +125,7 @@ h2 {font-size:clamp(3.5rem,5.2vw,5rem);line-height:.95}
 .ornament {gap:1.5rem;color:#ee1737;margin-bottom:clamp(2.75rem,4.6vw,4.75rem)}
 .ornament svg {width:3.5rem;height:1.75rem;shape-rendering:crispEdges}
 .notice {margin:1.1rem auto 2.2rem}
+.notice code {font:400 .92em var(--mono)}
 .setup {max-width:49rem;margin:auto;background:#101012;border:1px solid #343136;border-radius:10px;text-align:left}
 .setup-options {gap:1.8rem;padding-inline:1.85rem;border-bottom:1px solid var(--line)}
 .setup-options button {color:#aaa7af;padding:1.05rem 0;position:relative;font-size:.96rem;white-space:nowrap;font-weight:500;display:flex;align-items:center;gap:.4rem}
@@ -132,7 +136,7 @@ h2 {font-size:clamp(3.5rem,5.2vw,5rem);line-height:.95}
 .mode kbd {border-radius:3px;border:1px solid #39373c;padding:.035rem .27rem;font-size:.85rem;background:#1d1b20}
 .snippet {display:flex;align-items:flex-start;gap:.8rem;background:#060608;border:1px solid #2d2a31;border-radius:6px;padding:1rem;margin:1.2rem 0}
 .snippet code {flex:1;min-width:0;overflow-wrap:anywhere;user-select:all}
-.architecture,.command span {white-space:nowrap}
+.nowrap,.command span {white-space:nowrap}
 .command::before {content:"$";display:inline-block;margin-right:.7rem;color:var(--ruby);font-weight:600}
 .copy {display:inline-flex;align-items:center;justify-content:center;gap:.4rem;height:2.2rem;padding-inline:.63rem;line-height:1.4;color:#d2d0d6;border-radius:4px;font-weight:500;font-size:.875rem;border:1px solid #3e3941;background-color:#18161a;margin:-.32rem -.35rem -.32rem 0}
 .copy .icon {width:1rem;height:1rem}
@@ -225,8 +229,8 @@ footer div a {font-size:.92rem;color:var(--secondary)}
   .selectors {margin-bottom:1.8rem}
   .bars {gap:1rem}
   .track {mask-image:repeating-linear-gradient(to right,black 0,black 4px,transparent 4px,transparent 6px)}
-  .notice br {display:none}
-  .notice {margin:1rem auto 1.6rem}
+  .notice {margin:1rem auto 1.6rem;text-wrap:balance}
+  .notice p+p {margin-top:.5rem}
   .setup-options {padding:0 1.1rem;gap:1.55rem}
   .setup-options button {font-size:.875rem;padding:.9rem 0}
   .snippet {padding:.9rem .9rem 1rem;flex-direction:column;align-items:stretch}
@@ -239,7 +243,6 @@ footer div a {font-size:.92rem;color:var(--secondary)}
 @media(max-width:27.5rem) {
   .setup-options {justify-content:space-between;gap:.4rem;padding:0 .9rem}
   .setup-options .icon {display:none}
-  .notice .text-link {display:inline-block}
   .switch button {padding-inline:.6rem}
   .measure select {font-size:.875rem;padding-inline:.7rem 1.9rem}
   .measure .icon {right:.5rem}

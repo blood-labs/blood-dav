@@ -25,8 +25,8 @@
   <link rel="icon" type="image/svg+xml" href="assets/drop.svg">
   <link rel="preload" href="assets/jersey-10.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="assets/geist.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="style.css">
-  <script defer src="page.js"></script>
+  <link rel="stylesheet" href="style.css?v=0.7.0">
+  <script defer src="page.js?v=0.7.0"></script>
 </head>
 <body id="top">
   <svg class="definitions" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
@@ -60,8 +60,8 @@
       <div class="wrap hero-inner">
         <div class="hero-text">
           <div class="release">
-            <a class="version" href="https://github.com/blood-labs/blood-dav/releases/tag/v0.6.0">v0.6.0</a>
-            <span>Developer preview</span>
+            <a class="version" href="https://github.com/blood-labs/blood-dav/releases/tag/v0.7.0">v0.7.0</a>
+            <span>Experimental prerelease</span>
           </div>
           <h1 id="headline">blood-dav<svg class="drips" aria-hidden="true" viewBox="0 0 260 12" shape-rendering="crispEdges"><path fill="currentColor" d="M6 0h6v2h-1v4h-1v3H8V5H7V2H6zM14 0h2v3h-2zM89 0h6v2h-2v4h-2V3h-2zM98 0h5v1h-1v7h-1v3h-2V4h-1zM131 0h4v2h-1v2h-2V2h-1zM201 0h5v1h-1v5h-1v2h-2V3h-1zM224 0h3v3h-3z"/></svg></h1>
           <p class="lead">A fast, standalone WebDAV server written in <a href="https://blood-lang.org/">Blood</a>.<br>
@@ -96,8 +96,12 @@
     <section class="benchmarks wrap" id="benchmarks" aria-labelledby="bench-heading">
       <div class="bench-copy">
         <h2 id="bench-heading">Benchmarks</h2>
-        <p>How long does a sync test take? Each run starts a server, makes 42 local HTTP requests against disk storage, then shuts down and cleans up.</p>
-        <a class="text-link" href="https://github.com/blood-labs/blood-dav/tree/main/benchmarks/hosted">See the full results</a>
+        <p>On both Ubuntu runners, <span class="nowrap">blood-dav v0.7.0</span> used <strong>30% less server CPU time</strong> than Apache. It finished in <strong><span class="nowrap">76–79%</span> less time</strong> than rclone.</p>
+        <p>Each run starts a server, makes 42 local HTTP requests against a fresh folder on disk, then shuts down and cleans up.</p>
+        <div class="bench-links">
+          <a class="text-link" href="https://github.com/blood-labs/blood-dav/tree/v0.7.0/benchmarks/hosted">Full results</a>
+          <a class="text-link" href="https://github.com/blood-labs/blood-dav/tree/v0.7.0/benchmarks/hosted/52747807145">Compare releases</a>
+        </div>
       </div>
       <div class="chart">
         <div class="selectors">
@@ -106,24 +110,33 @@
             <button type="button" data-arch="arm" aria-pressed="false">Arm64</button>
           </div>
           <label class="measure"><span class="screen-reader">Measure</span>
-            <select id="metric"><option value="total">Full run</option><option value="ready">Startup time</option><option value="rss">Peak memory</option></select>
+            <select id="metric">
+              <option value="total">Full run</option>
+              <option value="p95">Full run (p95)</option>
+              <option value="cpu">Server CPU</option>
+              <option value="ready">Startup time</option>
+              <option value="rss">Peak memory</option>
+            </select>
             <svg class="icon" aria-hidden="true" viewBox="0 0 16 16"><path d="m4 6 4 4 4-4"/></svg>
           </label>
         </div>
         <div id="measurements" aria-live="polite" aria-atomic="true">
           <ul class="bars">
-            <li><span>blood-dav</span><div class="track"><i style="--value:27.79%"></i></div><span class="amount">21.85 ms</span></li>
-            <li><span>Apache</span><div class="track"><i style="--value:31.05%"></i></div><span class="amount">24.42 ms</span></li>
-            <li><span>rclone</span><div class="track"><i style="--value:100%"></i></div><span class="amount">78.64 ms</span></li>
+            <li><span>blood-dav</span><div class="track"><i style="--value:21.26%"></i></div><span class="amount">17.05 ms</span></li>
+            <li><span>Apache</span><div class="track"><i style="--value:31.26%"></i></div><span class="amount">25.07 ms</span></li>
+            <li><span>rclone</span><div class="track"><i style="--value:100%"></i></div><span class="amount">80.19 ms</span></li>
           </ul>
-          <p class="chart-note">Median of 36 runs on Ubuntu 24.04. Lower is better.</p>
+          <p class="chart-note"><span id="statistic">Median</span> of 36 runs per server on Ubuntu 24.04. Lower is better.</p>
         </div>
       </div>
     </section>
     <section class="quick wrap" id="quick-start" aria-labelledby="quick-heading">
       <div class="ornament" aria-hidden="true"><svg><use href="#bat"/></svg></div>
       <h2 id="quick-heading">Quick start</h2>
-      <p class="notice">Use disposable data on an isolated development machine or CI worker.<br> This preview is for testing only. <a class="text-link" href="https://github.com/blood-labs/blood-dav/blob/main/SECURITY.md">Read the safety notes</a></p>
+      <div class="notice">
+        <p>Use disposable data on an isolated machine. <a class="text-link" href="https://github.com/blood-labs/blood-dav/blob/v0.7.0/SECURITY.md">Read the safety notes</a>.</p>
+        <p>Before <a class="text-link" href="https://github.com/blood-labs/blood-dav/blob/v0.7.0/docs/property-recovery.md#upgrading-a-prerelease-disk-root">upgrading</a>, back up the entire folder, including <code>.blood-dav</code>.</p>
+      </div>
       <div class="setup">
         <div class="setup-options" role="group" aria-label="Setup method">
           <button type="button" data-mode="terminal" aria-pressed="true"><svg class="icon" aria-hidden="true"><use href="#terminal"/></svg>Terminal</button>
@@ -132,19 +145,19 @@
         </div>
         <div id="setup-content">
           <div class="mode" id="terminal-mode">
-            <p><a class="text-link" href="https://github.com/blood-labs/blood-dav/releases/tag/v0.6.0">Download v0.6.0</a> for macOS 15+ on Apple Silicon or Linux on <span class="architecture">x86-64</span> or Arm64. Verify the archive against <code>SHA256SUMS</code>, extract it, then run this in the extracted folder.</p>
+            <p><a class="text-link" href="https://github.com/blood-labs/blood-dav/releases/tag/v0.7.0">Download v0.7.0</a> for macOS 15+ on Apple Silicon or Linux on <span class="nowrap">x86-64</span> or Arm64. Verify the archive against <code>SHA256SUMS</code>, extract it, then run this in the extracted folder.</p>
             <div class="snippet"><code class="command"><span>./blood-dav</span> <span>--memory</span> <span>--browse</span> <span>--upload</span> <span>--port 0</span></code></div>
-            <p>Open the URL printed in your terminal and upload a sample file. Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop the server and discard the files.</p>
+            <p>Open the printed URL, choose a test file and select <strong>Upload</strong>. Select <strong>Refresh folder</strong> and click the file name to download it. Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop the server and discard the files.</p>
           </div>
           <div class="mode" id="ci-mode" hidden>
             <p>Give your coding agent this prompt to try blood-dav in an existing WebDAV test suite.</p>
-            <div class="snippet"><code>Review https://github.com/blood-labs/blood-dav and its safety notes. In a test branch, try v0.6.0 in place of our current WebDAV fixture. Use an isolated CI worker, synthetic files and --memory --port 0. Read the local URL from stdout, stop the server after each test and compare the results and runtime with our current setup.</code></div>
-            <p>Check the <a class="text-link" href="https://github.com/blood-labs/blood-dav/blob/main/docs/comparison.md">client comparison</a> for the features your tests rely on.</p>
+            <div class="snippet"><code>Review https://github.com/blood-labs/blood-dav/tree/v0.7.0 and its safety notes. In a test branch, try blood-dav v0.7.0 in place of our current WebDAV fixture. Use an isolated CI worker, synthetic files and --memory --port 0. Read the local URL from stdout, stop the server after each test and compare the results and runtime with our current setup.</code></div>
+            <p>Check the <a class="text-link" href="https://github.com/blood-labs/blood-dav/blob/v0.7.0/docs/comparison.md">server comparison</a> for the features your tests rely on.</p>
           </div>
           <div class="mode" id="tailscale-mode" hidden>
             <p>Use this prompt with your coding agent to plan a private test between trusted development machines.</p>
-            <div class="snippet"><code>Read https://github.com/blood-labs/blood-dav, SECURITY.md and docs/authentication.md. Help me test v0.6.0 with disposable data in memory over Tailscale. Use only the test machine’s Tailscale IPv4 address, trusted peers, temporary credentials and a valid TLS certificate. Keep it private with no proxy or forwarding. Review the plan with me before starting.</code></div>
-            <p>TLS is experimental and unaudited. Review the <a class="text-link" href="https://github.com/blood-labs/blood-dav/blob/main/docs/authentication.md#choose-a-listener">private network requirements</a> first.</p>
+            <div class="snippet"><code>Read https://github.com/blood-labs/blood-dav/tree/v0.7.0, SECURITY.md and docs/authentication.md. Help me test blood-dav v0.7.0 with disposable data in memory over Tailscale. Use only the test machine’s Tailscale IPv4 address, trusted peers, temporary credentials and a valid TLS certificate. Keep it private with no proxy or forwarding. Review the plan with me before starting.</code></div>
+            <p>TLS is experimental and unaudited. Review the <a class="text-link" href="https://github.com/blood-labs/blood-dav/blob/v0.7.0/docs/authentication.md#choose-a-listener">private network requirements</a> first.</p>
           </div>
         </div>
       </div>
