@@ -37,7 +37,7 @@ priv fn check_patch(r: dav.Request) -> Option<dav.Response> {
 // Dispatch runs twice for PATCH, once before accepting the body and once
 // immediately before publication. Both passes validate permissions, the
 // DAV If header, locks and HTTP validators. The transport owns the stage.
-priv fn append_file(mut files: dav.storage.Store, item: dav.Entry, r: dav.Request) -> dav.Response
+priv fn append_file(mut files: dav.storage.Store, item: dav.Entry, r: dav.Request, tags: EntityTags) -> dav.Response
     needs { std.sys.Fs, std.sys.Clock } {
     if item.etag.is_empty() { return status(500) }
     if r.patch_base.is_empty() {
@@ -68,7 +68,7 @@ priv fn append_file(mut files: dav.storage.Store, item: dav.Entry, r: dav.Reques
         dav.storage.commit(mut files, item.path, r.staged)
     }
     if result == 204 && dav.storage.stat(files, item.path) is .Some(current) {
-        return dav.Response { status: result, headers: validators(current) }
+        return dav.Response { status: result, headers: validators(current, tags) }
     }
     status(result)
 }

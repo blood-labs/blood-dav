@@ -4,7 +4,7 @@ Request logging is off by default. Choose either `--log` or `--log-compact` once
 
 ## Method and status only
 
-Use `--log-compact` to check outcomes without recording filenames.
+Use `--log-compact` in the [source build](../CONTRIBUTING.md#build-from-source) to check outcomes without recording filenames. The v0.2.0 download supports only the full `--log` format.
 
 ```sh
 ./build/blood-dav --memory --port 0 --log-compact 2>requests.log
