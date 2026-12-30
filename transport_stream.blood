@@ -54,7 +54,11 @@ priv fn exchange(mut conn: Connection, mut buf: std.bytes.Bytes, app: std.sync.M
         (is_put && (head.chunked || head.length > 1048576 || head.request.headers.contains("x-oc-mtime")))
     let (early, root): (Option<dav.Response>, str) = app.with { mut state =>
         let code = dav.cors.evaluate(state.origins, state.read_only, head, mut target.cors)
-        if code != 0 {
+        if code == 204 && !state.prefix.is_empty() &&
+            (!dav.paths.route(mut head.request) || !dav.paths.matches(head.request.target, state.prefix)) {
+            target.cors = dav.cors.VARY_OPTIONS.clone()
+            (.Some(dav.Response { status: 404 }), "")
+        } else if code != 0 {
             (.Some(dav.Response { status: code }), "")
         } else {
             let response = dav.app.authorize(mut state, mut head.request, mut target.selected)

@@ -186,7 +186,7 @@ priv fn worker(listener: std.sync.Mutex<Listener>, app: std.sync.Mutex<dav.app.S
     }
 }
 
-pub fn run(ip: std.sys.Ipv4Addr, port: u16, root: str, options: Options) -> u8
+pub fn run(ip: std.sys.Ipv4Addr, port: u16, root: str, prefix: str, options: Options) -> u8
     needs { std.sys.Poll, std.sys.Net, std.sys.Stdio, std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks, std.sys.Env, std.sys.Signals }
     fails { std.sys.IoError } {
     // Diagnose startup before binding. Never print file paths or input bytes.
@@ -205,7 +205,7 @@ pub fn run(ip: std.sys.Ipv4Addr, port: u16, root: str, options: Options) -> u8
     let auth = dav.auth.config(config.is_some())?
     let active: Vec<std.sys.Ipv4Addr> = if loopback(ip) { [] } else { std.sys.Net.local_addrs()? }
     let address = endpoint(ip, port, auth, active)?
-    let app = std.sync.Mutex.new(dav.app.init(root, options.read_only, options.index, options.tags, move auth)?)
+    let app = std.sync.Mutex.new(dav.app.init(root, options.read_only, options.index, options.tags, move auth, prefix)?)
     defer { let _ = std.sync.Mutex.into_inner(move app) }
     let socket = std.sys.Net.listen(address, std.sys.ListenOptions { backlog: 64 })?
     let listener = std.sync.Mutex.new(Listener { fd: move socket, config: std.Option.take(mut config) })
@@ -213,7 +213,7 @@ pub fn run(ip: std.sys.Ipv4Addr, port: u16, root: str, options: Options) -> u8
     let bound = listener.with { mut socket => try std.sys.Net.local_port(socket.fd) }?
     let signals = std.sys.Signals.open([.Int, .Term])?
     defer { std.sys.Signals.close(move signals) ?? () }
-    std.sys.Stdio.write_out("${scheme}://${address.with_port(bound).text()}/\n")?
+    std.sys.Stdio.write_out("${scheme}://${address.with_port(bound).text()}${prefix}/\n")?
     scope {
         let workers = fork {
             scope {

@@ -5,6 +5,8 @@ namespace dav
 pub struct Request {
     pub method: str,
     pub target: str,
+    // Matched after authentication. Storage paths exclude this URL prefix.
+    pub prefix: str = "",
     pub headers: Map<str, str>,
     pub body: Vec<u8>,
     pub staged: str = "",

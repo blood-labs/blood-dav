@@ -1,6 +1,7 @@
 """Black-box checks for the native process. Only the test driver uses Python."""
 import http.client
 import os
+import re
 import select
 import socket
 import subprocess
@@ -24,8 +25,9 @@ class Loopback(unittest.TestCase):
         self.assertTrue(select.select([self.process.stdout], [], [], TIMEOUT)[0],
                         "server did not announce a URL")
         url = self.process.stdout.readline().strip()
-        self.assertRegex(url, r"^http://127\.0\.0\.1:[0-9]+/$")
-        self.port = int(url.split(":")[-1][:-1])
+        prefix = getattr(self, "prefix", "")
+        self.assertRegex(url, r"^http://127\.0\.0\.1:[0-9]+" + re.escape(prefix) + "/$")
+        self.port = int(url.split(":")[-1].split("/")[0])
         self.assertIn(self.port, range(1, 65536))
 
     def stop(self):

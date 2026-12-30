@@ -72,7 +72,7 @@ priv fn plan(s: Store, entry: dav.Entry, body: [u8]) -> Option<Changes> {
     .Some(edits)
 }
 
-priv fn patch_result(entry: dav.Entry, edits: Changes, saved: bool) -> dav.Response {
+priv fn patch_result(entry: dav.Entry, edits: Changes, saved: bool, prefix: str) -> dav.Response {
     let ok = ""
     let denied = ""
     let invalid = ""
@@ -84,7 +84,7 @@ priv fn patch_result(entry: dav.Entry, edits: Changes, saved: bool) -> dav.Respo
         else if item.code == 409 { invalid.push(tag) }
         else { ok.push(tag) }
     }
-    let out = "${BEGIN}<D:response>${href(entry)}"
+    let out = "${BEGIN}<D:response>${href(entry, prefix)}"
     if !denied.is_empty() {
         out.push("<D:propstat><D:prop>${denied}</D:prop><D:status>HTTP/1.1 403 Forbidden</D:status><D:error><D:cannot-modify-protected-property/></D:error></D:propstat>")
     }
@@ -100,22 +100,22 @@ priv fn publish(mut s: Store, path: str, items: Vec<Property>) {
     else { s.records.insert(path.clone(), items.clone()) }
 }
 
-pub fn patch(mut s: Store, entry: dav.Entry, body: [u8]) -> dav.Response {
+pub fn patch(mut s: Store, entry: dav.Entry, body: [u8], prefix: str = "") -> dav.Response {
     let .Some(edits) = plan(s, entry, body) else { return dav.Response { status: 400 } }
     if !edits.failed { publish(mut s, entry.path, edits.items) }
-    patch_result(entry, edits, true)
+    patch_result(entry, edits, true, prefix)
 }
 
 // Reject protected or invalid changes without touching the sidecar. If the
 // single snapshot cannot be persisted, none of its properties can be saved.
-pub fn patch_saved(mut s: Store, entry: dav.Entry, body: [u8], root: str) -> dav.Response needs { std.sys.Fs } {
-    if root.is_empty() { return patch(mut s, entry, body) }
+pub fn patch_saved(mut s: Store, entry: dav.Entry, body: [u8], root: str, prefix: str = "") -> dav.Response needs { std.sys.Fs } {
+    if root.is_empty() { return patch(mut s, entry, body, prefix) }
     let .Some(edits) = plan(s, entry, body) else { return dav.Response { status: 400 } }
     if !edits.failed {
         let next = s.clone()
         publish(mut next, entry.path, edits.items)
-        if !save(next, root) { return patch_result(entry, edits, false) }
+        if !save(next, root) { return patch_result(entry, edits, false, prefix) }
         s = next
     }
-    patch_result(entry, edits, true)
+    patch_result(entry, edits, true, prefix)
 }
