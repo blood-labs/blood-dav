@@ -1,0 +1,6 @@
+name: Check setup-blood-dav cleanup
+description: Test fixture checking that both post hooks ran on GitHub Actions.
+runs:
+  using: node24
+  main: before.js
+  post: after.js

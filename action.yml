@@ -1,0 +1,16 @@
+name: Setup blood-dav
+description: Start a disposable loopback WebDAV server for sync tests and stop it at the end of the job.
+author: Blood Labs
+branding:
+  icon: hard-drive
+  color: red
+outputs:
+  url:
+    description: The ready HTTP loopback URL, including a trailing slash.
+  version:
+    description: The blood-dav release tag.
+runs:
+  using: node24
+  main: main.js
+  post: post.js
+  post-if: always()
