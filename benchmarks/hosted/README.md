@@ -1,11 +1,11 @@
 # Hosted Linux results
 
-[Run 52658186267](https://github.com/blood-labs/blood-dav/actions/runs/52658186267) tested the [v0.5.0 source at 02ddcaa](https://github.com/blood-labs/blood-dav/commit/02ddcaa2b5c07342ddc1cfb947bf57d647e756ed). All **216 timed trials** passed. The workflow built blood-dav with Blood 0.0.26 on each runner. These measurements cover native Ubuntu builds. The downloadable Linux archives use static musl builds.
+[Run 52671075160](https://github.com/blood-labs/blood-dav/actions/runs/52671075160) tested the [v0.6.0 source at d7bfe59](https://github.com/blood-labs/blood-dav/commit/d7bfe5928843cac51dba12362bad05e7b5b155d1). All **216 timed trials** passed. The workflow built blood-dav with Blood 0.0.26 on each runner. These measurements cover native Ubuntu builds. The downloadable Linux archives use static musl builds.
 
 | Ubuntu runner | CPU model | Guest RAM | Job and data |
 | --- | --- | ---: | --- |
-| ubuntu-24.04 | AMD EPYC 9V74 80-Core Processor | 15.61 GiB | [x86-64](https://github.com/blood-labs/blood-dav/actions/runs/52658186267/job/162959642275) · [hardware](52658186267/x86_64-runner.json) · [samples](52658186267/x86_64.json) |
-| ubuntu-24.04-arm | Neoverse-V3 | 15.57 GiB | [Arm64](https://github.com/blood-labs/blood-dav/actions/runs/52658186267/job/162959642891) · [hardware](52658186267/arm64-runner.json) · [samples](52658186267/arm64.json) |
+| ubuntu-24.04 | AMD EPYC 7763 64-Core Processor | 15.61 GiB | [x86-64](https://github.com/blood-labs/blood-dav/actions/runs/52671075160/job/163002279506) · [hardware](52671075160/x86_64-runner.json) · [samples](52671075160/x86_64.json) |
+| ubuntu-24.04-arm | Neoverse-N2 | 15.57 GiB | [Arm64](https://github.com/blood-labs/blood-dav/actions/runs/52671075160/job/163002279934) · [hardware](52671075160/arm64-runner.json) · [samples](52671075160/arm64.json) |
 
 Each VM exposed four logical CPUs and ran Ubuntu 24.04.5 LTS, kernel `7.0.0-1020-azure`, with ext4. The [runner report](../runner.py) records the CPU model and total memory visible to Linux. The reference servers were Ubuntu Apache 2.4.58 with mod_dav_fs and prefork `-X`, and Ubuntu rclone v1.60.1-DEV with `serve webdav`. The sample files include binary hashes. Both downloaded ZIP digests matched GitHub’s artifact metadata.
 
@@ -19,12 +19,12 @@ All times are median milliseconds except total p95. Total includes temporary set
 
 | Benchmark | 🩸 **blood-dav** | Apache | rclone |
 | :--- | ---: | ---: | ---: |
-| Full run (ms) | **13.79** | 20.43 | 63.33 |
-| Full run, p95 (ms) | **16.54** | 35.40 | 71.16 |
-| Ready (ms) | **1.79** | 5.79 | 43.15 |
-| Server CPU (ms) | **10.72** | 13.30 | 68.20 |
-| Ready RSS (MiB) | **4.35** | 4.24 | 44.36 |
-| Peak RSS (MiB) | **4.64** | 5.65 | 46.60 |
+| Full run (ms) | **21.85** | 24.42 | 78.64 |
+| Full run, p95 (ms) | **23.51** | 29.48 | 94.40 |
+| Ready (ms) | **1.82** | 5.91 | 53.93 |
+| Server CPU (ms) | **16.91** | 15.02 | 85.67 |
+| Ready RSS (MiB) | **4.09** | 4.17 | 44.18 |
+| Peak RSS (MiB) | **4.52** | 5.59 | 46.56 |
 | Runs passed | **36/36** | 36/36 | 36/36 |
 
 Untimed conditional writes · blood-dav pass · rclone fail · apache incomplete
@@ -33,17 +33,17 @@ Untimed conditional writes · blood-dav pass · rclone fail · apache incomplete
 
 | Benchmark | 🩸 **blood-dav** | Apache | rclone |
 | :--- | ---: | ---: | ---: |
-| Full run (ms) | **7.01** | 10.14 | 48.30 |
-| Full run, p95 (ms) | **7.64** | 15.04 | 53.10 |
-| Ready (ms) | **1.12** | 3.25 | 36.72 |
-| Server CPU (ms) | **5.49** | 6.52 | 50.99 |
-| Ready RSS (MiB) | **3.65** | 3.80 | 41.93 |
-| Peak RSS (MiB) | **3.89** | 5.14 | 44.12 |
+| Full run (ms) | **28.18** | 26.95 | 78.06 |
+| Full run, p95 (ms) | **32.87** | 28.49 | 83.15 |
+| Ready (ms) | **2.06** | 5.37 | 46.63 |
+| Server CPU (ms) | **17.77** | 14.96 | 77.10 |
+| Ready RSS (MiB) | **3.55** | 3.80 | 41.85 |
+| Peak RSS (MiB) | **3.84** | 5.14 | 44.32 |
 | Runs passed | **36/36** | 36/36 | 36/36 |
 
 Untimed conditional writes · blood-dav pass · rclone fail · apache incomplete
 
-On x86-64 and Arm64 respectively, blood-dav used **19% and 16% less median server CPU time than Apache**. Median elapsed time was **33% and 31% lower than Apache** and **78% and 85% lower than rclone**. Apache used less memory at readiness on x86-64. Percentages use unrounded medians. With 36 trials the nearest-rank p95 is the second-slowest observation.
+Compared with Apache, blood-dav used **19% less peak RSS on x86-64 and 25% less on Arm64**. It used **13% and 19% more server CPU time**, respectively. Median elapsed time was 11% lower on x86-64 and 5% higher on Arm64. Compared with rclone, elapsed time was 72% lower on x86-64 and 64% lower on Arm64. Percentages use unrounded medians. With 36 trials the nearest-rank p95 is the second-slowest observation.
 
 These numbers describe fresh, sequential fixtures on two runners. A test suite that starts a server once pays the startup cost once. Long-lived workloads, other versions, concurrency, authentication and TLS can change the result. Each client sent and retrieved the same file payload. This run measured neither external network traffic nor savings on a bill. It excludes package installation, compilation, job scheduling and unrelated tests.
 
@@ -54,6 +54,10 @@ Separate untimed processes checked duplicate creation and an unmatched If-Match.
 - Blood-dav returned 412 for both invalid writes, 204 for the current tag, then 412 for the stale one. The final bytes matched the valid write.
 - Apache returned 412 for both invalid writes. Its fresh ETag was weak, so the current and stale strong-tag checks were skipped. Incomplete indicates a missing observation.
 - This rclone build returned 201 to both invalid writes and the stale edit, replacing the previous bytes. Do not generalize these server results to other releases or to rclone as a client.
+
+## v0.5.0
+
+[Run 52658186267](https://github.com/blood-labs/blood-dav/actions/runs/52658186267) tested [02ddcaa](https://github.com/blood-labs/blood-dav/commit/02ddcaa2b5c07342ddc1cfb947bf57d647e756ed). See the [original report](https://github.com/blood-labs/blood-dav/blob/v0.5.0/benchmarks/hosted/README.md) and raw samples for [x86-64](52658186267/x86_64.json) and [Arm64](52658186267/arm64.json). The CPU models differed from the v0.6.0 run, so these figures do not isolate the effect of upgrading.
 
 ## v0.3.0
 
@@ -145,6 +149,7 @@ Each affected Apache process completed all 42 requests, then exited with signal 
 Run from the repository root. The [script](../ci_table.py) checks the driver digest, completeness, port cleanup and every percentile against the raw measurements.
 
 ```sh
+python3 benchmarks/ci_table.py --columns benchmarks/hosted/52671075160/x86_64.json benchmarks/hosted/52671075160/arm64.json
 python3 benchmarks/ci_table.py --columns benchmarks/hosted/52658186267/x86_64.json benchmarks/hosted/52658186267/arm64.json
 python3 benchmarks/ci_table.py --columns benchmarks/hosted/52649526188/x86_64.json benchmarks/hosted/52649526188/arm64.json
 python3 benchmarks/ci_table.py --columns benchmarks/hosted/52640329397/x86_64.json benchmarks/hosted/52640329397/arm64.json

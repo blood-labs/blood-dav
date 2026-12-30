@@ -1,6 +1,6 @@
 # Keep disk locks across restarts
 
-By default a restart ends every lock. To keep unexpired locks, start the same disk folder with `--persist-locks` each time. Run this example from the extracted [v0.5.0 preview](https://github.com/blood-labs/blood-dav/releases/tag/v0.5.0) folder.
+By default a restart ends every lock. To keep unexpired locks, start the same disk folder with `--persist-locks` each time. Run this example from the extracted [v0.6.0 preview](https://github.com/blood-labs/blood-dav/releases/tag/v0.6.0) folder.
 
 ```sh
 root=$(mktemp -d)
