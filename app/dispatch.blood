@@ -119,6 +119,9 @@ priv fn download(state: State, item: dav.Entry, r: dav.Request) -> dav.Response 
         headers.push("Content-Length: ${item.size}\r\n")
         return dav.Response { status: code, headers }
     }
+    if item.content is .Some(bytes) {
+        return dav.Response { status: code, headers, body: .Buffered { bytes: bytes.view_of()[first..limit].to_vec() } }
+    }
     if !state.files.root.is_empty() {
         let .Some(path) = dav.storage.stream_path(state.files, item.path) else { return status(500) }
         return dav.Response {
@@ -140,7 +143,12 @@ pub fn handle(mut state: State, request: dav.Request) -> dav.Response needs { st
     if method == "OPTIONS" && request.target == "*" { return options(mut state, "*", .None, request) }
     let .Some(raw) = dav.paths.decode(request.target, request.prefix) else { return status(400) }
     let .Some(path) = dav.storage.canonical(mut state.files, raw) else { return status(403) }
-    let existing = dav.storage.stat(state.files, path)
+    let lookup: dav.storage.Lookup = if method == "GET" { .Download }
+        else if method == "DELETE" && !request.headers.contains("if") &&
+            !request.headers.contains("if-match") && !request.headers.contains("if-none-match") &&
+            !request.headers.contains("if-unmodified-since") { .Metadata }
+        else { .Validators }
+    let existing = dav.storage.stat(state.files, path, lookup)
     let dir = existing is .Some(item) && item.dir
     let trailing = dav.paths.trailing(request.target)
     if trailing && !dir {

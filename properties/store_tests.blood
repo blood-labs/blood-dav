@@ -201,3 +201,11 @@ test "a shallow copy replaces destination properties without copying descendants
     assert text(find(s, [item("/b/old")], ASK)).contains("404 Not Found")
     assert text(find(s, [item("/a/file")], ASK)).contains("200 OK")
 }
+
+test "property selections request file hashes only when ETags may appear" {
+    assert needs_tags(Selection { all: true })
+    assert needs_tags(Selection { names: true })
+    assert needs_tags(Selection { requested: [dav_name("getetag")] })
+    assert !needs_tags(Selection { requested: [dav_name("resourcetype"), dav_name("getcontentlength")] })
+    assert !needs_tags(Selection { requested: [Name { ns: "x", local: "getetag" }] })
+}

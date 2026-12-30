@@ -293,3 +293,24 @@ test "a small range borrows the memory file until the response takes its slice" 
         assert memory_bytes(s, "/absent").is_none()
     }
 }
+
+test "small downloads and buffered publishes use the same bytes as disk validators" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer { std.r#test.TempDir.close(move dir) ?? () }
+        let files = open(dir.path())?
+        for size in [0u64, 4096, 16384, 16385] {
+            let data = Vec.filled<u8>(size, 97)
+            let code = put(mut files, "/bytes", data)
+            assert code == 201 || code == 204
+            let .Some(saved) = published(files, "/bytes", .Buffered { bytes: data.clone() }) else { fail std.sys.IoError { kind: .Invalid, path: "/bytes" } }
+            let .Some(item) = stat(files, "/bytes", .Download) else { fail std.sys.IoError { kind: .Invalid, path: "/bytes" } }
+            assert saved.etag == item.etag && !saved.etag.is_empty()
+            assert stat(files, "/bytes") is .Some(read) && read.etag == saved.etag
+            assert stat(files, "/bytes", .Metadata) is .Some(bare) && bare.etag.is_empty()
+            if size <= 16384 {
+                assert item.content is .Some(bytes) && bytes.view_of().eq(data)
+            } else { assert item.content.is_none() }
+        }
+    }
+}

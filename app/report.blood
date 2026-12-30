@@ -25,7 +25,7 @@ priv fn report(mut state: State, item: dav.Entry, r: dav.Request, now: u64) -> d
         entries.push(item.clone())
         first = 1
         let depth = if query.deep { "infinity" } else { "1" }
-        let error = expand(state.files, mut entries, depth, query.limit + 1)
+        let error = expand(state.files, mut entries, depth, query.limit + 1, query.query)
         if error == 507 { return too_many() }
         if error != 0 { return status(error) }
         // Even a 404 while enumerating is a failure, never a tombstone.

@@ -1,10 +1,12 @@
 namespace dav.app
 
-priv fn expand(files: dav.storage.Store, mut entries: Vec<dav.Entry>, depth: str, limit: u64) -> u16 needs { std.sys.Fs } {
+priv fn expand(files: dav.storage.Store, mut entries: Vec<dav.Entry>, depth: str, limit: u64,
+    query: dav.properties.Selection) -> u16 needs { std.sys.Fs } {
+    let tags = dav.properties.needs_tags(query)
     let i: u64 = 0
     while i < entries.len() && depth != "0" {
         if entries[i].dir {
-            match try dav.storage.list(files, entries[i].path) {
+            match try dav.storage.list(files, entries[i].path, tags) {
                 .Ok(children) => {
                     for child in move children {
                         if entries.len() >= limit { return 507 }
@@ -31,7 +33,7 @@ priv fn discover(mut state: State, item: dav.Entry, r: dav.Request, now: u64) ->
     let depth = (r.headers.get("depth") ?? "infinity").lower()
     let entries = Vec.new<dav.Entry>()
     entries.push(item.clone())
-    let error = expand(state.files, mut entries, depth, 50000)
+    let error = expand(state.files, mut entries, depth, 50000, query)
     if error != 0 { return status(error) }
     let prefs = dav.properties.preferences(r)
     let first: u64 = if prefs.no_root { 1 } else { 0 }

@@ -254,7 +254,28 @@ priv fn file_tag(s: Store, path: str, info: std.sys.Stat) -> str needs { std.sys
     validator("disk-${info.inode}-${info.changed.ns}", bytes)
 }
 
-pub fn stat(s: Store, path: str) -> Option<dav.Entry> needs { std.sys.Fs } {
+// After a successful atomic publish, the buffered body is still the exact
+// content of the destination. Keep the normal disk version and timestamp.
+pub fn published(s: Store, path: str, body: dav.Upload) -> Option<dav.Entry> needs { std.sys.Fs } {
+    if !s.root.is_empty() && body is .Buffered { bytes } {
+        let .Ok(info) = try disk_stat(s, path) else { return .None }
+        if info.kind != .File || info.len != bytes.len() { return .None }
+        return .Some(known_file(path, info, bytes))
+    }
+    stat(s, path)
+}
+
+priv fn known_file(path: str, info: std.sys.Stat, data: [u8]) -> dav.Entry {
+    dav.Entry {
+        path: path.clone(), dir: false, size: info.len, modified: seconds(info.modified),
+        etag: validator("disk-${info.inode}-${info.changed.ns}", std.crypto.sha256(data)),
+    }
+}
+
+@derive(Copy)
+pub enum Lookup { Validators, Metadata, Download }
+
+pub fn stat(s: Store, path: str, mode: Lookup = .Validators) -> Option<dav.Entry> needs { std.sys.Fs } {
     if !allowed(path) { return .None }
     if s.root.is_empty() {
         let .Some(n) = s.nodes.get_view(path) else { return .None }
@@ -264,7 +285,18 @@ pub fn stat(s: Store, path: str) -> Option<dav.Entry> needs { std.sys.Fs } {
         })
     }
     let .Ok(info) = try disk_stat(s, path) else { return .None }
-    disk_entry(s, path, info)
+    // A small GET can return the same verified bytes that supplied its ETag.
+    // No cached body crosses request boundaries. Large files keep streaming.
+    if mode is .Download && info.kind == .File && info.len <= 16384 {
+        let file = local(s, path)
+        if (try std.sys.Fs.read_regular_bounded_nofollow(file, info.len)) is .Ok(bytes) &&
+            bytes.len() == info.len && (try std.sys.Fs.stat(file)) is .Ok(after) && after == info {
+            let entry = known_file(path, info, bytes)
+            entry.content = .Some(std.bytes.Bytes.into_vec(move bytes))
+            return .Some(move entry)
+        }
+    }
+    disk_entry(s, path, info, !(mode is .Metadata))
 }
 
 priv fn disk_entry(s: Store, path: str, info: std.sys.Stat, validators: bool = true) -> Option<dav.Entry> needs { std.sys.Fs } {
@@ -291,11 +323,14 @@ pub fn list(s: Store, path: str, validators: bool = true) -> Vec<dav.Entry> need
         }
     } else {
         if disk_stat(s, path)?.kind != .Dir { fail std.sys.IoError { kind: .NotDir, path: path.clone() } }
-        for item in std.sys.Fs.list(local(s, path))? {
+        let directory = local(s, path)
+        for item in std.sys.Fs.list(directory)? {
             let key = std.path.join(path, item.name)
             if !allowed(key) { continue }
             // The directory may allow listing names but deny looking them up.
-            let info = disk_stat(s, key)?
+            // The directory and all its ancestors were checked above.
+            // Each result contributes exactly one name. Still lstat the leaf.
+            let info = std.sys.Fs.stat(std.path.join(directory, item.name))?
             if disk_entry(s, key, info, validators) is .Some(entry) { result.push(entry) }
         }
     }
