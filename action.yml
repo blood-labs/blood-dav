@@ -4,9 +4,19 @@ author: Blood Labs
 branding:
   icon: hard-drive
   color: red
+inputs:
+  auth:
+    description: Use anonymous HTTP (anonymous) or Basic over verified HTTPS (basic).
+    default: anonymous
+  username:
+    description: Disposable username for basic mode.
+  password:
+    description: Disposable password for basic mode. Never reuse a real password.
 outputs:
+  ca-file:
+    description: Path to this server's public test CA certificate in basic mode.
   url:
-    description: The ready HTTP loopback URL, including a trailing slash.
+    description: The ready HTTP or HTTPS loopback URL, including a trailing slash.
   version:
     description: The blood-dav release tag.
 runs:

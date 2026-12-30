@@ -38,3 +38,20 @@ jobs:
           LEFT_VERSION: ${{ steps.left.outputs.version }}
           RIGHT_VERSION: ${{ steps.right.outputs.version }}
         run: node test/observer/check.js
+      - name: Start an authenticated server
+        id: protected
+        uses: ./
+        with:
+          auth: basic
+          username: fixture
+          password: disposable
+      - name: Verify job-local trust and authentication
+        env:
+          URL: ${{ steps.protected.outputs.url }}
+          CA: ${{ steps.protected.outputs.ca-file }}
+        run: |
+          node <<'JS'
+          const { checkRoot } = require('./server');
+          const tls = { ca: process.env.CA, account: 'fixture:disposable' };
+          checkRoot(process.env.URL, tls, true).then(() => checkRoot(process.env.URL, tls));
+          JS
