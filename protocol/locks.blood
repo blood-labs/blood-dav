@@ -92,7 +92,7 @@ priv fn granted(book: Book, lock: Lock, path: str, now: u64, status: u16, refres
         }
     }
     xml.push("</D:lockdiscovery></D:prop>")
-    dav.Response { status, headers, body: std.bytes.of_str(xml) }
+    dav.Response { status, headers, body: .Buffered { bytes: std.bytes.of_str(xml) } }
 }
 
 priv fn failure(code: u16) -> dav.Response {
@@ -107,7 +107,7 @@ pub enum Denied {
 priv fn forbidden(code: u16, condition: str, uri: str) -> dav.Response {
     let ref_xml = if uri.is_empty() { "" } else { "<D:href>${uri}</D:href>" }
     let xml = "<D:error xmlns:D=\"DAV:\"><D:${condition}>${ref_xml}</D:${condition}></D:error>"
-    dav.Response { status: code, headers: "Content-Type: application/xml; charset=utf-8\r\n", body: std.bytes.of_str(xml) }
+    dav.Response { status: code, headers: "Content-Type: application/xml; charset=utf-8\r\n", body: .Buffered { bytes: std.bytes.of_str(xml) } }
 }
 
 // For a deep LOCK, identify the failed member and its dependent root. For
@@ -120,7 +120,7 @@ priv fn conflict(uri: str, condition: str, dependency: str) -> dav.Response {
         xml.push("<D:response><D:href>${dependency}</D:href><D:status>HTTP/1.1 424 Failed Dependency</D:status></D:response>")
     }
     xml.push("</D:multistatus>")
-    dav.Response { status: 207, headers: "Content-Type: application/xml; charset=utf-8\r\n", body: std.bytes.of_str(xml) }
+    dav.Response { status: 207, headers: "Content-Type: application/xml; charset=utf-8\r\n", body: .Buffered { bytes: std.bytes.of_str(xml) } }
 }
 
 pub fn denied(reason: Denied, multistatus: bool, prefix: str) -> dav.Response {
@@ -160,7 +160,7 @@ pub fn failed_refresh(book: Book, path: str, mapped: bool, tokens: Vec<str>) -> 
 priv fn acquire(mut book: Book, mut files: dav.storage.Store, r: dav.Request, path: str, now: u64, tokens: Vec<str>) -> dav.Response
     needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
     let expiry = now + timeout(r) * 1000000000
-    if r.body.is_empty() {
+    if r.buffered().is_empty() {
         if tokens.len() != 1 { return failure(400) }
         // A tagged If can match the parent even if the Request-URI is unmapped.
         if !dav.storage.mapped(files, path, false) { return mismatch() }
@@ -176,7 +176,7 @@ priv fn acquire(mut book: Book, mut files: dav.storage.Store, r: dav.Request, pa
         return mismatch()
     }
 
-    let .Some(shared) = dav.properties.lock_info(r.body) else { return failure(400) }
+    let .Some(shared) = dav.properties.lock_info(r.buffered()) else { return failure(400) }
     let depth = (r.headers.get("depth") ?? "infinity").lower()
     if depth != "0" && depth != "infinity" { return failure(400) }
     let deep = depth == "infinity"
@@ -193,7 +193,7 @@ priv fn acquire(mut book: Book, mut files: dav.storage.Store, r: dav.Request, pa
     let .Ok(id) = try std.Uuid.v4() else { return failure(500) }
     let lock = Lock {
         path: path.clone(), token: "urn:uuid:${id.text()}",
-        deep, shared, collection, creator: r.principal.clone(), owner: dav.properties.lock_owner(r.body), until: expiry,
+        deep, shared, collection, creator: r.principal.clone(), owner: dav.properties.lock_owner(r.buffered()), until: expiry,
     }
     let code: u16 = 200
     if existing.is_none() {

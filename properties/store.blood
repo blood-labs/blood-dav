@@ -36,7 +36,7 @@ priv fn href(entry: dav.Entry, prefix: str) -> str {
 }
 
 priv fn result(xml: str) -> dav.Response {
-    dav.Response { status: 207, headers: CONTENT_TYPE, body: std.bytes.of_str("${xml}</D:multistatus>") }
+    dav.Response { status: 207, headers: CONTENT_TYPE, body: .Buffered { bytes: std.bytes.of_str("${xml}</D:multistatus>") } }
 }
 
 priv fn equal(left: Name, right: Name) -> bool {

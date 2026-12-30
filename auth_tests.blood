@@ -2,7 +2,7 @@ namespace dav.auth
 
 test "RFC 7616 section 3.9.1 with verified erratum 4495" {
     let ha1 = sha("Mufasa:http-auth@example.org:Circle of Life")
-    let request = dav.Request { method: "GET", target: "/dir/index.html", body: [], headers: Map.new<str, str>() }
+    let request = dav.Request { method: "GET", target: "/dir/index.html", headers: Map.new<str, str>() }
     let value = response(ha1, DigestFields {
         nonce: "7ypf/xlj9XXwfDPEoM4URrv/xwf94BcCAzFZH4GiTo0v",
         nonce_count: "00000001",
@@ -26,7 +26,7 @@ test "a valid response expires exactly at the challenge deadline" {
     let ha1 = sha("reader:blood-dav:fixture")
     config.users.push(User { name: "reader", ha1: ha1.clone(), userhash: "", basic: "" })
     config.recent.push(Challenge { nonce: "challenge", expires: 300 })
-    let r = dav.Request { method: "GET", target: "/doc", body: [], headers: Map.new<str,str>() }
+    let r = dav.Request { method: "GET", target: "/doc", headers: Map.new<str,str>() }
     let answer = response(ha1, DigestFields { nonce: "challenge", nonce_count: "00000001", client_nonce: "sample" }, r)
     let params = "username=\"reader\",realm=\"blood-dav\",nonce=\"challenge\",uri=\"/doc\",algorithm=SHA-256,qop=auth,nc=00000001,cnonce=\"sample\",response=\"${answer}\""
     assert digest(mut config, params, r, 300) is .Stale

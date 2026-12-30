@@ -105,7 +105,7 @@ pub fn parse_head(raw: [u8]) -> Head fails { Rejected } {
         fail Rejected { status: 417 }
     }
     let close = wants_close(headers.get("connection") ?? "")
-    let request = dav.Request { method: line[0].clone(), target: line[1].clone(), headers, body: [] }
+    let request = dav.Request { method: line[0].clone(), target: line[1].clone(), headers }
     Head { request, length, chunked, expect_continue, close }
 }
 

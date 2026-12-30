@@ -142,8 +142,10 @@ priv fn apply_header(mut s: Store, path: str, local: str, value: str) {
 }
 
 priv fn write_body(mut files: dav.storage.Store, path: str, r: dav.Request, modified: Option<u64>) -> u16 needs { std.sys.Fs, std.sys.Clock } {
-    if r.staged.is_empty() { return dav.storage.put(mut files, path, r.body, modified) }
-    dav.storage.commit(mut files, path, r.staged, modified)
+    match r.body {
+        .Buffered { bytes } => dav.storage.put(mut files, path, bytes, modified),
+        .Staged { path: file } => dav.storage.commit(mut files, path, file, modified),
+    }
 }
 
 pub fn valid_put_headers(r: dav.Request) -> bool {

@@ -71,18 +71,16 @@ priv fn copy_prefix(source: std.os.Fd, target: std.os.Fd, size: u64, stop: std.t
 }
 
 priv fn body_of(mut conn: Connection, mut buf: std.bytes.Bytes, head: dav.protocol.Head, stop: std.tasks.CancelToken,
-    prefix: Option<std.os.Fd>, offset: u64)
+    prefix: Option<std.os.Fd>, offset: u64, stage: Option<str>)
     -> Vec<u8> needs { std.sys.Poll, std.sys.Net, std.sys.Fs, std.tasks.Tasks } fails { std.sys.IoError, dav.protocol.Rejected } {
-    let limit = if head.request.staged.is_empty() { dav.protocol.MAX_BODY } else { dav.protocol.MAX_DISK }
+    let limit = if stage.is_none() { dav.protocol.MAX_BODY } else { dav.protocol.MAX_DISK }
     if offset > limit || head.length > limit - offset { fail dav.protocol.Rejected { status: 413 } }
-    let sink: Option<std.os.Fd> = if head.request.staged.is_empty() {
-        .None
-    } else {
-        let .Ok(file) = try std.sys.Fs.open(head.request.staged, .WriteOnlyNoFollow) else {
+    let sink: Option<std.os.Fd> = if stage is .Some(path) {
+        let .Ok(file) = try std.sys.Fs.open(path, .WriteOnlyNoFollow) else {
             fail dav.protocol.Rejected { status: 507 }
         }
         .Some(move file)
-    }
+    } else { .None }
     defer { if move sink is .Some(file) { std.sys.Fs.close_quiet(move file) } }
     if prefix is .Some(file) && sink is .Some(dest) {
         if !head.chunked && head.length == 0 { fail dav.protocol.Rejected { status: 400 } }

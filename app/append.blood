@@ -41,35 +41,41 @@ priv fn append_file(mut files: dav.storage.Store, item: dav.Entry, r: dav.Reques
     mut quota: Option<dav.Quota>) -> dav.Response
     needs { std.sys.Fs, std.sys.Clock } {
     if item.etag.is_empty() { return status(500) }
-    if r.patch_base.is_empty() {
+    let .Some(base) = r.patch_base else {
         let check = resume_offset(r.headers.get("x-update-range") ?? "", item.size)
         if check != 0 { return status(check) }
-        let path = dav.storage.stream_path(files, item.path)
-        if !files.root.is_empty() && path.is_empty() { return status(500) }
+        let body: dav.ResponseBody = if files.root.is_empty() {
+            .Empty
+        } else {
+            let .Some(path) = dav.storage.stream_path(files, item.path) else { return status(500) }
+            .File { path, offset: 0, length: item.size }
+        }
         return dav.Response {
-            status: 200, stream_path: path, stream_length: item.size, patch_base: item.etag.clone(),
+            status: 200, body, patch_base: .Some(dav.PatchBase { tag: item.etag.clone(), size: item.size }),
         }
     }
-    if r.patch_base != item.etag { return status(409) }
+    if base.tag != item.etag || base.size != item.size { return status(409) }
     let planned = quota
     // Patch media type and language describe the suffix, not the file.
     // Keep existing representation headers and all DAV properties intact.
-    let result = if files.root.is_empty() {
-        if item.size > dav.protocol.MAX_BODY || r.body.len() > dav.protocol.MAX_BODY - item.size {
+    let result = if r.body is .Buffered { bytes } {
+        if !files.root.is_empty() { return status(500) }
+        if item.size > dav.protocol.MAX_BODY || bytes.len() > dav.protocol.MAX_BODY - item.size {
             return status(413)
         }
-        if r.body.is_empty() { return status(400) }
-        if !replace_bytes(mut planned, 0, r.body.len()) { return quota_exceeded() }
+        if bytes.is_empty() { return status(400) }
+        if !replace_bytes(mut planned, 0, bytes.len()) { return quota_exceeded() }
         let .Ok(prefix) = try dav.storage.read(files, item.path) else { return status(500) }
         let data = std.bytes.Bytes.from_vec(move prefix)
-        data.push_bytes(r.body)
+        data.push_bytes(bytes)
         dav.storage.put(mut files, item.path, data)
     } else {
-        let .Ok(staged) = try std.sys.Fs.stat(r.staged) else { return status(507) }
+        let .Staged { path } = r.body else { return status(500) }
+        let .Ok(staged) = try std.sys.Fs.stat(path) else { return status(507) }
         if staged.len <= item.size { return status(400) }
         if staged.len > dav.protocol.MAX_DISK { return status(413) }
         if !replace_bytes(mut planned, item.size, staged.len) { return quota_exceeded() }
-        dav.storage.commit(mut files, item.path, r.staged)
+        dav.storage.commit(mut files, item.path, path)
     }
     if result == 204 { quota = planned }
     if result == 204 && dav.storage.stat(files, item.path) is .Some(current) {

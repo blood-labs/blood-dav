@@ -273,9 +273,9 @@ priv fn parse(body: [u8]) -> Option<Vec<Node>> {
 // Only these methods interpret a nonempty request body as a DAV XML
 // document. PUT data stays opaque even when its media type is XML.
 pub fn malformed_request_xml(req: dav.Request) -> bool {
-    if req.body.is_empty() { return false }
+    if req.buffered().is_empty() { return false }
     if req.method != "PROPFIND" && req.method != "PROPPATCH" && req.method != "LOCK" { return false }
-    parse(req.body).is_none()
+    parse(req.buffered()).is_none()
 }
 
 // A stored property may use namespaces inherited from propertyupdate or prop.

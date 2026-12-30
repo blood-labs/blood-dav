@@ -1,5 +1,22 @@
 namespace dav
 
+// Only PUT and PATCH may be staged. The transport owns the temporary file.
+pub enum Upload {
+    Buffered { bytes: Vec<u8> },
+    Staged { path: str },
+}
+
+pub enum ResponseBody {
+    Empty,
+    Buffered { bytes: Vec<u8> },
+    File { path: str, offset: u64, length: u64 },
+}
+
+pub struct PatchBase {
+    pub tag: str,
+    pub size: u64,
+}
+
 // The transport normalizes header names to lowercase and decodes framing.
 // The application resolves the original request target against the root.
 pub struct Request {
@@ -8,12 +25,17 @@ pub struct Request {
     // Matched after authentication. Storage paths exclude this URL prefix.
     pub prefix: str = "",
     pub headers: Map<str, str>,
-    pub body: Vec<u8>,
-    pub staged: str = "",
+    pub body: Upload = .Buffered { bytes: [] },
     // Captured before receiving a PATCH body, checked again at commit.
-    pub patch_base: str = "",
+    pub patch_base: Option<PatchBase> = .None,
     pub principal: str = "",
     pub secure: bool = false,
+}
+
+// DAV XML is always buffered. Borrow it without copying the payload.
+pub fn Request.buffered(r: Request) -> [u8] {
+    if r.body is .Buffered { bytes } { return bytes }
+    b""
 }
 
 // Headers are complete CRLF-terminated lines. The transport supplies framing.
@@ -22,12 +44,14 @@ pub struct Response {
     // A 207 may also describe a rolled-back PROPPATCH.
     pub properties_saved: bool = false,
     pub headers: str = "",
-    pub body: Vec<u8> = [],
-    pub stream_path: str = "",
-    pub stream_offset: u64 = 0,
-    pub stream_length: u64 = 0,
+    pub body: ResponseBody = .Empty,
     // Internal snapshot from the first PATCH pass. Never sent on the wire.
-    pub patch_base: str = "",
+    pub patch_base: Option<PatchBase> = .None,
+}
+
+pub fn Response.buffered(r: Response) -> [u8] {
+    if r.body is .Buffered { bytes } { return bytes }
+    b""
 }
 
 // A MOVE always includes descendants. Only COPY can have Depth: 0.

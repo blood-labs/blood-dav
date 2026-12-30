@@ -120,17 +120,15 @@ priv fn download(state: State, item: dav.Entry, r: dav.Request) -> dav.Response 
         return dav.Response { status: code, headers }
     }
     if !state.files.root.is_empty() {
-        let path = dav.storage.stream_path(state.files, item.path)
-        if path.is_empty() { return status(500) }
+        let .Some(path) = dav.storage.stream_path(state.files, item.path) else { return status(500) }
         return dav.Response {
-            status: code, headers, stream_path: path,
-            stream_offset: first, stream_length: limit - first,
+            status: code, headers, body: .File { path, offset: first, length: limit - first },
         }
     }
     let .Ok(bytes) = try dav.storage.read(state.files, item.path) else { return status(500) }
     if bytes.len() != item.size { return status(409) }
-    if code == 206 { return dav.Response { status: code, headers, body: bytes.slice(first, limit) } }
-    dav.Response { status: code, headers, body: bytes }
+    if code == 206 { return dav.Response { status: code, headers, body: .Buffered { bytes: bytes.slice(first, limit) } } }
+    dav.Response { status: code, headers, body: .Buffered { bytes } }
 }
 
 priv fn expand(files: dav.storage.Store, mut entries: Vec<dav.Entry>, depth: str, limit: u64) -> u16 needs { std.sys.Fs } {
@@ -159,7 +157,7 @@ priv fn expand(files: dav.storage.Store, mut entries: Vec<dav.Entry>, depth: str
 
 priv fn discover(mut state: State, item: dav.Entry, r: dav.Request, now: u64) -> dav.Response
     needs { std.sys.Fs, std.sys.Random } {
-    let .Some(query) = dav.properties.selection(r.body) else { return status(400) }
+    let .Some(query) = dav.properties.selection(r.buffered()) else { return status(400) }
     if dav.properties.needs_token(query) && !dav.sync.start(mut state.history) { return status(500) }
     let depth = (r.headers.get("depth") ?? "infinity").lower()
     let entries = Vec.new<dav.Entry>()
@@ -347,7 +345,7 @@ priv fn dispatch(mut state: State, request: dav.Request, path: str, existing: Op
     if method == "DELETE" && path == "/" { return status(403) }
     let dir = existing is .Some(item) && item.dir
     if method == "PROPFIND" || (method == "DELETE" && dir) ||
-        (method == "LOCK" && !request.body.is_empty()) {
+        (method == "LOCK" && !request.buffered().is_empty()) {
         let depth = (request.headers.get("depth") ?? "infinity").lower()
         if depth != "infinity" && !(depth == "0" && method != "DELETE") &&
             !(depth == "1" && method == "PROPFIND") { return status(400) }
@@ -368,7 +366,7 @@ priv fn dispatch(mut state: State, request: dav.Request, path: str, existing: Op
         }
     }
     if existing.is_none() && (method == "PUT" || method == "MKCOL" ||
-        (method == "LOCK" && !request.body.is_empty())) &&
+        (method == "LOCK" && !request.buffered().is_empty())) &&
         !dav.storage.mapped(state.files, std.path.parent(path) ?? "/", true) {
         return status(409)
     }
@@ -384,7 +382,7 @@ priv fn dispatch(mut state: State, request: dav.Request, path: str, existing: Op
     let submitted = Vec.new<str>()
     let mode = view_mode(state)
     let check = dav.locks.evaluate(state.locks, mut state.files, path, request, mut submitted, mode, state.history)
-    if check == 412 && method == "LOCK" && request.body.is_empty() {
+    if check == 412 && method == "LOCK" && request.buffered().is_empty() {
         return dav.locks.failed_refresh(state.locks, path, existing.is_some(), submitted)
     }
     if check != 0 { return status(check) }
@@ -404,7 +402,7 @@ priv fn dispatch(mut state: State, request: dav.Request, path: str, existing: Op
         let result = dav.conditions.check(request, false, "", 0)
         if result != 0 { return status(result) }
     }
-    let creating_lock = method == "LOCK" && existing.is_none() && !request.body.is_empty()
+    let creating_lock = method == "LOCK" && existing.is_none() && !request.buffered().is_empty()
     if !creating_lock && (method == "LOCK" || method == "UNLOCK") {
         return dav.locks.change(mut state.locks, mut state.files, request, path, now, submitted,
             existing, mut state.blocked)
@@ -422,7 +420,7 @@ priv fn dispatch(mut state: State, request: dav.Request, path: str, existing: Op
         }
     }
     if method == "MKCOL" || creating_lock {
-        if method == "MKCOL" && !request.body.is_empty() { return status(415) }
+        if method == "MKCOL" && !request.buffered().is_empty() { return status(415) }
         let pending = dav.properties.init()
         dav.properties.created(mut pending, path)
         if !dav.properties.prepare_addition(state.props, state.files.root, pending) { return status(507) }
@@ -443,16 +441,18 @@ priv fn dispatch(mut state: State, request: dav.Request, path: str, existing: Op
     if method == "PROPPATCH" && existing is .Some(item) {
         let entry = item.clone()
         if entry.dir { entry.quota = state.quota }
-        return dav.properties.patch_saved(mut state.props, entry, request.body, state.files.root, request.prefix, dav.properties.preferences(request))
+        return dav.properties.patch_saved(mut state.props, entry, request.buffered(), state.files.root, request.prefix, dav.properties.preferences(request))
     }
     if method == "PUT" {
         let planned = state.quota
         if planned.is_some() {
             let old = if existing is .Some(item) { item.size } else { 0 }
-            let size = request.body.len()
-            if !request.staged.is_empty() {
-                let .Ok(info) = try std.sys.Fs.stat(request.staged) else { return status(507) }
-                size = info.len
+            let size = match request.body {
+                .Buffered { bytes } => bytes.len(),
+                .Staged { path: file } => {
+                    let .Ok(info) = try std.sys.Fs.stat(file) else { return status(507) }
+                    info.len
+                },
             }
             if !replace_bytes(mut planned, old, size) { return quota_exceeded() }
         }
