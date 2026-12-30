@@ -35,6 +35,10 @@ Run `make lint` for a quick check. Both `make check` and Linux CI run this targe
 
 The [Linux workflow](.github/workflows/linux.yml) tests pull requests into both `integration` and `main`, including drafts and retargeted PRs. It also checks that the Ubuntu release builds require only `libc.so.6` as a direct shared library. The [static Linux snapshots](scripts/README.md), [Litmus matrix](docs/conformance.md) and [client checks](docs/clients.md) have separate procedures.
 
+## Reproduce generated cases
+
+Native tests check path round trips and equivalent byte ranges across a bounded set of inputs. Run `python3 -B tests/generated.py ./build/blood-dav` to replay a deterministic sequence of file operations on both backends. Each step checks the collection listing and all file bytes against a Python dictionary. Failures include the seed and operation index. Run with the same Python version to replay a sequence.
+
 ## Test a private listener on disposable Linux
 
 The x86-64 hosted Linux job separately runs [the private listener test](tests/lan.py) against the release build. To reproduce it, use a fresh disposable Ubuntu 24.04 VM with Python 3, OpenSSL, iproute2, util-linux and noninteractive sudo. Run as an unprivileged user after `make check-release`. Keep this test off personal devices and shared runners.
