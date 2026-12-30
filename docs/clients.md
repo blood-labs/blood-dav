@@ -42,10 +42,10 @@ Without the flag, GET and HEAD on collections still return `405`. With it, HEAD 
 
 ## Upload from the browser
 
-In a [source build](../CONTRIBUTING.md#build-from-source), combine `--browse` and `--upload` on a disposable disk folder or in memory.
+Combine `--browse` and `--upload` on a disposable disk folder or in memory. Run this example from the extracted [v0.5.0 preview](https://github.com/blood-labs/blood-dav/releases/tag/v0.5.0) folder.
 
 ```sh
-./build/blood-dav --memory --browse --upload --port 0
+./blood-dav --memory --browse --upload --port 0
 ```
 
 Open the printed URL, navigate to a folder, choose one file and select **Upload**. The page shows progress and a **Cancel** button. Select **Refresh folder** to see the result. A late cancellation or lost connection can follow a completed write, so check the folder before retrying.
@@ -63,6 +63,8 @@ On v0.2.0, macOS WebKit completed 13 requests on each backend. A page on another
 With CORS disabled or a different origin configured, the browser stopped at the initial `PROPFIND`. See the [origin settings](authentication.md#browser-access-with-cors) and the [automated HTTP checks](../tests/cors.py).
 
 ## What worked on macOS
+
+On an M4, [v0.5.0](conformance.md#release-check-for-v050) passed **24/24 HTTPS and 14/16 HTTP workflows**. Both failures were [Swift URLSession with Digest-only HTTP](#swift-and-authentication). All 12 WebKit scenarios passed. In a separate check, a saved disk lock blocked a browser upload after restart. After unlocking and restarting again, the upload succeeded and the downloaded bytes matched.
 
 The [v0.3.0 preview](conformance.md#release-check-for-v030) passed **24/24 HTTPS and 14/16 HTTP workflows** on an M4 with macOS 27.2.1. The two failures were [Swift URLSession with Digest-only HTTP](#swift-and-authentication). Anonymous WebDAVFS mounts and remounts passed on both stores. On an M1 Pro, rclone and Cyberduck CLI passed their anonymous HTTP checks with the extracted macOS binary on disk and in memory.
 
@@ -119,7 +121,7 @@ python3 tests/files.py build/blood-dav
 
 ## Test a client without ETags
 
-Run this example from the extracted [v0.4.0 preview](https://github.com/blood-labs/blood-dav/releases/tag/v0.4.0) folder to test how a client reopens a saved file when the server returns no ETag. Replace `--memory` with a temporary folder for the disk backend.
+Run this example from the extracted [v0.5.0 preview](https://github.com/blood-labs/blood-dav/releases/tag/v0.5.0) folder to test how a client reopens a saved file when the server returns no ETag. Replace `--memory` with a temporary folder for the disk backend.
 
 ```sh
 ./blood-dav --memory --port 0 --omit-etags --log-compact

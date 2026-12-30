@@ -51,6 +51,20 @@ python3 tests/litmus_matrix.py ./build/blood-dav --json build/litmus.json
 
 The [driver](../tests/litmus_matrix.py) validates the Litmus version and runs each group against a fresh, writable loopback instance with the default class settings. Preserve the JSON with the server digest, configuration and suite output. Record [client checks](clients.md) separately.
 
+## Release check for v0.5.0
+
+The [v0.5.0 preview](https://github.com/blood-labs/blood-dav/releases/tag/v0.5.0) passed [106/106 default Litmus tests](litmus-v0.5.0.json) on each store and [19/19 disk trials](../benchmarks/parity/m1-v0.5.0.jsonl) on an M1 Pro with macOS 27.2.1. Independent M1 Pro and M4 builds with Blood 0.0.26 produced identical macOS executables.
+
+Each extracted executable passed 236 HTTP and 11 HTTPS tests, including the [persistent lock](../tests/persistent_locks.py) and [browser upload](../tests/browser_upload.py) suites. The static Linux builds ran in an isolated Arm64 guest with QEMU for x86-64. The [M4 client tests](clients.md#what-worked-on-macos) also covered WebKit uploads across server restarts and the known Swift Digest limitation.
+
+Use the release’s `SHA256SUMS` for the archives. These SHA-256 digests identify the executables after extraction.
+
+| Target | Executable bytes | SHA-256 |
+| --- | ---: | --- |
+| macOS Arm64 | 2,029,238 | `88cf4d279526b31fa3a884a87da96fb6f01c742cdba383a465488634d6a5b54b` |
+| Linux Arm64 (musl) | 2,013,576 | `8f0d6ed930141de70236107cd7ed1418ca67d5f678b2810b2fc093f012a2e73a` |
+| Linux x86-64 (musl) | 2,232,184 | `0b1d2f4561a3dbf22d194686e84938edf58894fe8b8d9462b043ed7d18863e03` |
+
 ## Release check for v0.3.0
 
 The [v0.3.0 preview](https://github.com/blood-labs/blood-dav/releases/tag/v0.3.0) passed [106/106 default Litmus tests](litmus-v0.3.0.json) on each store and [19/19 disk trials](../benchmarks/parity/m1-v0.3.0.jsonl) on an M1 Pro with macOS 27.2.1. The M1 Pro and M4 independently built identical macOS executables with Blood 0.0.26.
