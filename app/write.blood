@@ -1,0 +1,44 @@
+namespace dav.app
+
+// Both MKCOL and a LOCK on an unmapped URL add a new resource.
+priv fn create_resource(mut state: State, request: dav.Request, path: str, existing: Option<dav.Entry>,
+    now: u64, submitted: Vec<str>) -> dav.Response needs { std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    if request.method == "MKCOL" && !request.buffered().is_empty() { return status(415) }
+    let pending = dav.properties.init()
+    dav.properties.created(mut pending, path)
+    if !dav.properties.prepare_addition(state.props, state.files.root, pending) { return status(507) }
+    let reply = if request.method == "MKCOL" {
+        status(dav.storage.mkdir(mut state.files, path))
+    } else {
+        dav.locks.change(mut state.locks, mut state.files, request, path, now, submitted, existing, mut state.blocked)
+    }
+    if !dav.properties.finish_addition(mut state.props, state.files.root, move pending, reply.status == 201) {
+        state.blocked = true
+        return status(507)
+    }
+    reply
+}
+
+priv fn put_file(mut state: State, request: dav.Request, path: str, existing: Option<dav.Entry>,
+    modified: Option<u64>) -> dav.Response needs { std.sys.Fs, std.sys.Clock } {
+    let planned = state.quota
+    if planned.is_some() {
+        let old = if existing is .Some(item) { item.size } else { 0 }
+        let size = match request.body {
+            .Buffered { bytes } => bytes.len(),
+            .Staged { path: file } => {
+                let .Ok(info) = try std.sys.Fs.stat(file) else { return status(507) }
+                info.len
+            },
+        }
+        if !replace_bytes(mut planned, old, size) { return quota_exceeded() }
+    }
+    let result = dav.properties.put(mut state.files, mut state.props, path, request, mut state.blocked, modified)
+    if result < 300 { state.quota = planned }
+    if result < 300 && dav.storage.stat(state.files, path) is .Some(new_file) {
+        let headers = validators(new_file, state.tags)
+        if modified is .Some(t) && new_file.modified == t { headers.push("X-OC-Mtime: accepted\r\n") }
+        return dav.Response { status: result, headers }
+    }
+    status(result)
+}

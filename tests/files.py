@@ -38,6 +38,28 @@ class Server(unittest.TestCase):
 
 
 class Contract:
+    def test_method_errors_precede_dav_and_http_conditions(self):
+        self.expect(201, "MKCOL", "/folder")
+        created, _ = self.expect(201, "PUT", "/file", b"initial")
+        conditions = {"If": '(["not-current"])', "If-Match": '"stale"'}
+        for code, method, path, fields in (
+            (405, "GET", "/folder", {}),
+            (405, "MKCOL", "/folder", {}),
+            (405, "PUT", "/folder", {}),
+            (404, "COPY", "/missing", {}),
+            (409, "PUT", "/missing/child", {}),
+            (409, "MOVE", "/file", {"Destination": "/missing/child"}),
+            (400, "COPY", "/file", {"Destination": "/new", "Overwrite": "invalid"}),
+            (400, "PROPFIND", "/file", {"Depth": "3"}),
+            (415, "PATCH", "/file", {"Content-Type": "application/octet-stream"}),
+            (412, "PUT", "/file", {}),
+        ):
+            with self.subTest(method=method, path=path):
+                self.expect(code, method, path, **conditions, **fields)
+        current, data = self.expect(200, "GET", "/file")
+        self.assertEqual((current["ETag"], data), (created["ETag"], b"initial"))
+        self.expect(404, "GET", "/new")
+
     def test_upload_time_and_replacement(self):
         tag = None
         for i, (data, stamp) in enumerate([(b"abc", 0), (b"def", 1680000000),
