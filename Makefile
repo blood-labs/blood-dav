@@ -30,6 +30,7 @@ check-http:
 	python3 tests/quota.py ./build/blood-dav
 	python3 tests/partial_uploads.py ./build/blood-dav
 	python3 tests/auth.py ./build/blood-dav
+	python3 benchmarks/test_clients.py ./build/blood-dav
 	python3 tests/user_roots.py ./build/blood-dav
 	python3 tests/cors.py ./build/blood-dav
 	python3 tests/bind.py ./build/blood-dav
