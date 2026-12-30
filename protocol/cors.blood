@@ -65,7 +65,7 @@ priv const ALLOWED: str = "accept, accept-language, authorization, cache-control
 priv const EXPOSED: str = "Accept-Patch, Accept-Ranges, Allow, Content-Location, Content-Range, DAV, ETag, Last-Modified, Location, Lock-Token, Preference-Applied, Time-Out, Timeout, WWW-Authenticate, X-OC-Mtime"
 
 priv fn permitted(method: str, read_only: bool) -> bool {
-    if method == "GET" || method == "HEAD" || method == "OPTIONS" || method == "PROPFIND" { return true }
+    if method == "GET" || method == "HEAD" || method == "OPTIONS" || method == "PROPFIND" || method == "REPORT" { return true }
     !read_only && (method == "PUT" || method == "PATCH" || method == "DELETE" || method == "MKCOL" || method == "PROPPATCH" ||
         method == "COPY" || method == "MOVE" || method == "LOCK" || method == "UNLOCK")
 }

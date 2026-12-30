@@ -41,6 +41,7 @@ check-http:
 	python3 tests/persistent_locks.py ./build/blood-dav
 	python3 tests/creation_dates.py ./build/blood-dav
 	python3 tests/prefer.py ./build/blood-dav
+	python3 tests/collection_sync.py ./build/blood-dav
 	python3 tests/aliases.py ./build/blood-dav
 
 release:

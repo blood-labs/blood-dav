@@ -1,0 +1,35 @@
+namespace dav.sync
+
+test "history is lazy and bounded, retains recent tokens and rejects gaps" {
+    let h = init()
+    changed(mut h, "/untracked", false, .Disabled)
+    assert h.log.is_empty()
+    h.epoch = "first"
+    let old = token(h, "/")
+    for i in 0u64..CAPACITY {
+        changed(mut h, "/item-${i}", false, .Disabled)
+    }
+    let recent = token(h, "/")
+    assert since(h, "/", old).is_some()
+    changed(mut h, "/extra", false, .Disabled)
+    assert h.log.len() <= CAPACITY
+    assert since(h, "/", old).is_none()
+    assert since(h, "/", recent).is_some()
+    assert !current(h, "/", recent)
+    let updated = token(h, "/")
+    assert current(h, "/", updated)
+    publish(mut h, Batch { incomplete: true }, .Removed, .Disabled)
+    assert since(h, "/", updated).is_none()
+    assert h.log.is_empty()
+}
+
+test "tokens follow collection boundaries and expire when an ancestor disappears" {
+    let h = History { epoch: "one" }
+    let t = token(h, "/d/e")
+    changed(mut h, "/d/elsewhere", false, .Disabled)
+    assert current(h, "/d/e", t)
+    assert since(h, "/d/other", t).is_none()
+    record(mut h, Change { path: "/d", dir: true, removed: true })
+    changed(mut h, "/d/e", true, .Disabled)
+    assert since(h, "/d/e", t).is_none()
+}

@@ -16,6 +16,7 @@ pub struct State {
     access: Access = .Anonymous,
     blocked: bool = false,
     props: dav.properties.Store,
+    history: dav.sync.History = dav.sync.init(),
     locks: dav.locks.Book = dav.locks.Book {},
 }
 
@@ -50,6 +51,7 @@ priv fn methods(state: State, path: str, existing: Option<dav.Entry>) -> str {
     let base = "Allow: OPTIONS"
     if all || (existing is .Some(item) && (!item.dir || state.index is .Html | .Upload)) { base.push(", GET, HEAD") }
     if all || existing.is_some() { base.push(", PROPFIND") }
+    if all || (existing is .Some(item) && item.dir) { base.push(", REPORT") }
     if !state.read_only {
         if all || existing.is_none() || (existing is .Some(item) && !item.dir) { base.push(", PUT") }
         if all || (existing is .Some(item) && !item.dir) { base.push(", PATCH") }
@@ -72,7 +74,7 @@ priv fn options(mut state: State, path: str, existing: Option<dav.Entry>, r: dav
         dav.locks.prune(mut state.locks, std.sys.Clock.now())
         let tokens = Vec.new<str>()
         let mode = view_mode(state)
-        let code = dav.locks.evaluate(state.locks, mut state.files, path, r, mut tokens, mode)
+        let code = dav.locks.evaluate(state.locks, mut state.files, path, r, mut tokens, mode, state.history)
         if code != 0 { return status(code) }
     }
     dav.Response { status: 200, headers: methods(state, path, existing) }
@@ -131,25 +133,20 @@ priv fn download(state: State, item: dav.Entry, r: dav.Request) -> dav.Response 
     dav.Response { status: code, headers, body: bytes }
 }
 
-priv fn discover(state: State, item: dav.Entry, r: dav.Request, now: u64) -> dav.Response needs { std.sys.Fs } {
-    let .Some(query) = dav.properties.selection(r.body) else { return status(400) }
-    let listings = dav.properties.needs_listing(query)
-    let depth = (r.headers.get("depth") ?? "infinity").lower()
-    let entries = Vec.new<dav.Entry>()
-    entries.push(item.clone())
+priv fn expand(files: dav.storage.Store, mut entries: Vec<dav.Entry>, depth: str, limit: u64) -> u16 needs { std.sys.Fs } {
     let i: u64 = 0
     while i < entries.len() && depth != "0" {
         if entries[i].dir {
-            match try dav.storage.list(state.files, entries[i].path) {
+            match try dav.storage.list(files, entries[i].path) {
                 .Ok(children) => {
                     for child in move children {
-                        if entries.len() >= 50000 { return status(507) }
+                        if entries.len() >= limit { return 507 }
                         entries.push(child)
                     }
                 },
                 .Err(err) => {
                     let code = dav.storage.status(err)
-                    if i == 0 { return status(code) }
+                    if i == 0 { return code }
                     entries[i].listing_error = code
                 },
             }
@@ -157,23 +154,49 @@ priv fn discover(state: State, item: dav.Entry, r: dav.Request, now: u64) -> dav
         if depth == "1" { break }
         i += 1
     }
+    0
+}
+
+priv fn discover(mut state: State, item: dav.Entry, r: dav.Request, now: u64) -> dav.Response
+    needs { std.sys.Fs, std.sys.Random } {
+    let .Some(query) = dav.properties.selection(r.body) else { return status(400) }
+    if dav.properties.needs_token(query) && !dav.sync.start(mut state.history) { return status(500) }
+    let depth = (r.headers.get("depth") ?? "infinity").lower()
+    let entries = Vec.new<dav.Entry>()
+    entries.push(item.clone())
+    let error = expand(state.files, mut entries, depth, 50000)
+    if error != 0 { return status(error) }
     let prefs = dav.properties.preferences(r)
     let first: u64 = if prefs.no_root { 1 } else { 0 }
+    return describe(state, mut entries, first, query, r, now, "")
+}
+
+priv fn describe(state: State, mut entries: Vec<dav.Entry>, first: u64, query: dav.properties.Selection,
+    r: dav.Request, now: u64, token: str) -> dav.Response needs { std.sys.Fs } {
+    let listings = dav.properties.needs_listing(query)
+    let tokens = dav.properties.needs_token(query)
     let index = first
     while index < entries.len() {
+        if entries[index].listing_error != 0 {
+            if r.method == "REPORT" && entries[index].listing_error != 404 { return status(entries[index].listing_error) }
+            index += 1
+            continue
+        }
+        if tokens && entries[index].dir { entries[index].sync_token = dav.sync.token(state.history, entries[index].path) }
         if listings && entries[index].dir && entries[index].listing_error == 0 {
             let error = listing_metadata(state.files, mut entries[index], r.prefix, view_mode(state))
+            if error != 0 && r.method == "REPORT" { return status(error) }
             if error != 0 { entries[index].listing_error = error }
         }
         let xml = dav.locks.discover(state.locks, entries[index].path, now, r.prefix)
-        // Only the PROPFIND response entries are copies. Preserve stored tags.
+        // Only change the response copies. Preserve stored tags.
         if state.tags is .Omit { entries[index].etag = "" }
         if entries[index].dir { entries[index].quota = state.quota }
         entries[index].lock_xml = xml
         entries[index].lockable = !state.read_only
         index += 1
     }
-    dav.properties.selected(state.props, entries.view_of()[first..], query, r.prefix, prefs)
+    dav.properties.selected(state.props, entries.view_of()[first..], query, r.prefix, dav.properties.preferences(r), token)
 }
 
 priv struct Relocation { dst: str, operation: dav.Transfer, overwrite: dav.Overwrite }
@@ -244,6 +267,8 @@ priv fn relocate(mut state: State, path: str, dir: bool, target: Relocation, r: 
         state.blocked = true
         return status(507)
     }
+    let replaced = dav.sync.capture(state.history, state.files, dst)
+    let source = if is_move { dav.sync.capture(state.history, state.files, path) } else { dav.sync.empty() }
     let outcome = dav.storage.transfer(mut state.files, path, dst, target.operation, target.overwrite)
     let code = outcome.code
     if outcome.uncertain || !dav.properties.finish(state.files.root, code < 300) ||
@@ -253,6 +278,10 @@ priv fn relocate(mut state: State, path: str, dir: bool, target: Relocation, r: 
     }
     if code < 300 {
         state.quota = planned
+        let added = dav.sync.capture(state.history, state.files, dst)
+        dav.sync.publish(mut state.history, move replaced, .Removed, state.index)
+        dav.sync.publish(mut state.history, move source, .Removed, state.index)
+        dav.sync.publish(mut state.history, move added, .Added, state.index)
         if is_move { dav.locks.discard(mut state.locks, path) }
         if code == 204 { dav.locks.discard(mut state.locks, dst) }
         state.props = pending
@@ -282,6 +311,12 @@ pub fn handle(mut state: State, request: dav.Request) -> dav.Response needs { st
         if existing.is_some() { return status(404) }
     }
     let reply = dispatch(mut state, request, path, existing)
+    if reply.properties_saved {
+        dav.sync.changed(mut state.history, path, dir, .Disabled)
+    } else if (reply.status == 201 || reply.status == 204) &&
+        (method == "PUT" || method == "PATCH" || method == "MKCOL" || method == "LOCK") {
+        dav.sync.changed(mut state.history, path, method == "MKCOL", state.index)
+    }
     let collection = dir || (method == "MKCOL" && reply.status == 201)
     if reply.status < 400 && ((collection && !trailing) || raw != path) {
         let location = if collection { dav.paths.collection(path) } else { path.clone() }
@@ -295,7 +330,7 @@ priv fn dispatch(mut state: State, request: dav.Request, path: str, existing: Op
     let method = request.method
     if method == "OPTIONS" { return options(mut state, path, existing, request) }
     let read = method == "GET" || method == "HEAD"
-    if state.read_only && !read && method != "PROPFIND" { return status(403) }
+    if state.read_only && !read && method != "PROPFIND" && method != "REPORT" { return status(403) }
     // RFC 9110 section 13.2.1 gives ordinary method errors precedence
     // over preconditions. A conditional GET cannot turn a 405 into a 304.
     if (read && state.index is .Disabled && existing is .Some(item) && item.dir) ||
@@ -303,11 +338,11 @@ priv fn dispatch(mut state: State, request: dav.Request, path: str, existing: Op
         return disallowed(state, path, existing)
     }
     if !read && method != "PUT" && method != "PATCH" && method != "MKCOL" && method != "DELETE" &&
-        method != "COPY" && method != "MOVE" && method != "PROPFIND" &&
+        method != "COPY" && method != "MOVE" && method != "PROPFIND" && method != "REPORT" &&
         method != "PROPPATCH" && method != "LOCK" && method != "UNLOCK" {
         return status(501)
     }
-    if existing.is_none() && (read || method == "PATCH" || method == "PROPFIND" || method == "PROPPATCH" ||
+    if existing.is_none() && (read || method == "REPORT" || method == "PATCH" || method == "PROPFIND" || method == "PROPPATCH" ||
         method == "MOVE" || method == "COPY" || method == "DELETE") { return status(404) }
     if method == "DELETE" && path == "/" { return status(403) }
     let dir = existing is .Some(item) && item.dir
@@ -348,7 +383,7 @@ priv fn dispatch(mut state: State, request: dav.Request, path: str, existing: Op
     dav.locks.prune(mut state.locks, now)
     let submitted = Vec.new<str>()
     let mode = view_mode(state)
-    let check = dav.locks.evaluate(state.locks, mut state.files, path, request, mut submitted, mode)
+    let check = dav.locks.evaluate(state.locks, mut state.files, path, request, mut submitted, mode, state.history)
     if check == 412 && method == "LOCK" && request.body.is_empty() {
         return dav.locks.failed_refresh(state.locks, path, existing.is_some(), submitted)
     }
@@ -363,7 +398,8 @@ priv fn dispatch(mut state: State, request: dav.Request, path: str, existing: Op
         let result = dav.conditions.check(request, true, item.etag, item.modified)
         if result != 0 { return dav.Response { status: result, headers: validators(item, state.tags) } }
         if read { return download(state, item, request) }
-        if method == "PROPFIND" { return discover(state, item, request, now) }
+        if method == "PROPFIND" { return discover(mut state, item, request, now) }
+        if method == "REPORT" { return report(mut state, item, request, now) }
     } else {
         let result = dav.conditions.check(request, false, "", 0)
         if result != 0 { return status(result) }
@@ -443,6 +479,7 @@ priv fn dispatch(mut state: State, request: dav.Request, path: str, existing: Op
             state.blocked = true
             return status(507)
         }
+        let removed = dav.sync.capture(state.history, state.files, path)
         let outcome = dav.storage.remove(mut state.files, path)
         let code = outcome.code
         if !dav.properties.finish(state.files.root, code < 300) ||
@@ -453,6 +490,7 @@ priv fn dispatch(mut state: State, request: dav.Request, path: str, existing: Op
         if code < 300 {
             state.quota = planned
             dav.locks.discard(mut state.locks, path)
+            dav.sync.publish(mut state.history, move removed, .Removed, state.index)
             state.props = pending
         }
         return dav.tree_response(code, outcome.member, "", request.prefix)

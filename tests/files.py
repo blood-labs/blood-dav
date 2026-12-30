@@ -444,7 +444,7 @@ class ReadOnly(Server):
         self.expect(401, "GET", "/", Authorization="Basic bWlzc2luZw==")
         self.expect(207, "PROPFIND", "/", Authorization=auth, Depth="0")
         opts = self.expect(200, "OPTIONS", "/", Authorization=auth)[0]
-        self.assertEqual(set(opts["Allow"].split(", ")), {"OPTIONS", "PROPFIND"})
+        self.assertEqual(set(opts["Allow"].split(", ")), {"OPTIONS", "PROPFIND", "REPORT"})
         self.assertIsNone(opts.get("DAV"))
         _, body = self.expect(207, "PROPFIND", "/", Authorization=auth, Depth="0")
         prop = ET.fromstring(body).find(".//{DAV:}supportedlock")

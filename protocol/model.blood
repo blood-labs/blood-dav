@@ -19,6 +19,8 @@ pub struct Request {
 // Headers are complete CRLF-terminated lines. The transport supplies framing.
 pub struct Response {
     pub status: u16,
+    // A 207 may also describe a rolled-back PROPPATCH.
+    pub properties_saved: bool = false,
     pub headers: str = "",
     pub body: Vec<u8> = [],
     pub stream_path: str = "",
@@ -51,6 +53,7 @@ pub struct Entry {
     pub etag: str = "",
     pub modified: u64 = 0,
     pub lock_xml: str = "",
+    pub sync_token: str = "",
     pub lockable: bool = true,
     pub listing_error: u16 = 0,
     pub html: bool = false,
