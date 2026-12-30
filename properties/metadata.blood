@@ -155,13 +155,13 @@ pub fn valid_put_headers(r: dav.Request) -> bool {
     true
 }
 
-pub fn put(mut files: dav.storage.Store, mut s: Store, path: str, r: dav.Request, mut blocked: bool, modified: Option<u64>) -> u16
+pub fn put(mut files: dav.storage.Store, mut s: Store, path: str, r: dav.Request, mut blocked: bool, modified: Option<u64>, existing: Option<dav.Entry>) -> u16
     needs { std.sys.Fs, std.sys.Clock } {
     let media = r.headers.get_view("content-type") ?? ""
     let lang = r.headers.get_view("content-language") ?? ""
     let update_type = !media.is_empty() && media != (header(s, path, "getcontenttype") ?? DEFAULT_TYPE)
     let update_lang = !lang.is_empty() && lang != (header(s, path, "getcontentlanguage") ?? "")
-    let new_file = !dav.storage.mapped(files, path, false)
+    let new_file = existing.is_none()
     if !new_file && !update_type && !update_lang { return write_body(mut files, path, r, modified) }
 
     // A plain disk create needs only the exact protected creation instant.

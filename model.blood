@@ -75,6 +75,7 @@ pub struct Entry {
     pub dir: bool,
     pub size: u64 = 0,
     pub etag: str = "",
+    pub content: Option<Vec<u8>> = .None,
     pub modified: u64 = 0,
     pub lock_xml: str = "",
     pub sync_token: str = "",
