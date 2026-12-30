@@ -14,6 +14,8 @@ For a replacement, supply a time later than the current file date. Otherwise the
 
 With rclone 1.76.1, set `--webdav-vendor rclone` for this extension. In a local sync test, the second run skipped an unchanged file and a same-size edit with a later timestamp transferred once.
 
+[DAV:creationdate](https://www.rfc-editor.org/rfc/rfc4918.html#section-15.1) records when the server created a file or collection in UTC. Edits and MOVE preserve it. COPY and path reuse start a new date. The property is protected and survives a disk restart. Existing disk paths without a recorded date return a 404 property status. Changing the upload time never sets the creation date.
+
 ## Serve under a URL prefix
 
 Run `./blood-dav --memory --port 0 --prefix /dav/files` and give the client the printed URL, including the trailing slash. The default is `/`. The same option works on disk and with per-user roots. The prefix changes the URL only. For example, a PUT to `/dav/files/note.txt` creates `note.txt` directly in the selected root.

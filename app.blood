@@ -232,6 +232,9 @@ priv fn relocate(mut state: State, path: str, dir: bool, target: Relocation, r: 
     }
     let pending = state.props.clone()
     dav.properties.transfer(mut pending, path, dst, target.operation)
+    if !is_move && (try dav.properties.copied(mut pending, state.files, path, dst, dir && target.operation is .Copy)) is .Err(err) {
+        return status(dav.storage.status(err))
+    }
     if !dav.properties.prepare(state.props, pending, state.files.root) { return status(507) }
     let removed = if is_move { path.clone() } else { "" }
     let .Ok(staged) = try dav.locks.stage(state.locks, removed, dst) else {
@@ -363,11 +366,12 @@ priv fn dispatch(mut state: State, request: dav.Request, path: str, existing: Op
         let result = dav.conditions.check(request, false, "", 0)
         if result != 0 { return status(result) }
     }
-    if method == "LOCK" || method == "UNLOCK" {
+    let creating_lock = method == "LOCK" && existing.is_none() && !request.body.is_empty()
+    if !creating_lock && (method == "LOCK" || method == "UNLOCK") {
         return dav.locks.change(mut state.locks, mut state.files, request, path, now, submitted,
             existing, mut state.blocked)
     }
-    if method != "COPY" {
+    if !creating_lock && method != "COPY" {
         let scope: dav.locks.ChangeScope = if method == "DELETE" || method == "MOVE" {
             .Tree
         } else if existing.is_none() {
@@ -378,6 +382,22 @@ priv fn dispatch(mut state: State, request: dav.Request, path: str, existing: Op
         if dav.locks.blocker(state.locks, state.files, path, submitted, request.principal, scope) is .Some(member) {
             return dav.locks.denied(member, method == "MOVE", request.prefix)
         }
+    }
+    if method == "MKCOL" || creating_lock {
+        if method == "MKCOL" && !request.body.is_empty() { return status(415) }
+        let pending = dav.properties.init()
+        dav.properties.created(mut pending, path)
+        if !dav.properties.prepare_addition(state.props, state.files.root, pending) { return status(507) }
+        let reply = if method == "MKCOL" {
+            status(dav.storage.mkdir(mut state.files, path))
+        } else {
+            dav.locks.change(mut state.locks, mut state.files, request, path, now, submitted, existing, mut state.blocked)
+        }
+        if !dav.properties.finish_addition(mut state.props, state.files.root, move pending, reply.status == 201) {
+            state.blocked = true
+            return status(507)
+        }
+        return reply
     }
     if method == "PATCH" && existing is .Some(entry) {
         return append_file(mut state.files, entry, request, state.tags, mut state.quota)
@@ -406,10 +426,6 @@ priv fn dispatch(mut state: State, request: dav.Request, path: str, existing: Op
             return dav.Response { status: result, headers }
         }
         return status(result)
-    }
-    if method == "MKCOL" {
-        if !request.body.is_empty() { return status(415) }
-        return status(dav.storage.mkdir(mut state.files, path))
     }
     if method == "DELETE" {
         if existing is .Some(dir) && dir.dir && dav.storage.check_members(state.files, path, request, view_mode(state)) is .Some(failure) {

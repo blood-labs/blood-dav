@@ -9,7 +9,9 @@ priv const EVIDENCE: str = "properties.before"
 
 priv fn journal_active(dir: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
     std.sys.Fs.exists(std.path.join(dir, PENDING))? ||
-        std.sys.Fs.exists(std.path.join(dir, COMMITTED))?
+        std.sys.Fs.exists(std.path.join(dir, COMMITTED))? ||
+        std.sys.Fs.exists(std.path.join(dir, ADDING))? ||
+        std.sys.Fs.exists(std.path.join(dir, ADDED))?
 }
 
 priv fn read_snapshot(path: str) -> Store needs { std.sys.Fs } fails { std.sys.IoError } {
