@@ -12,6 +12,7 @@ priv struct Property {
 pub struct Store {
     priv records: Map<str, Vec<Property>>,
     priv history_bytes: u64 = 0,
+    priv checked_dir: Option<std.sys.Stat> = .None,
 }
 
 pub fn init() -> Store {

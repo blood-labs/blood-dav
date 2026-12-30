@@ -64,8 +64,7 @@ priv fn replay(mut s: Store, mut input: std.bytes.Reader, mut pending: Option<In
     if adding {
         if s.records.contains(path) { return false }
         let instant = std.text.from_utf8_slice(value) ?? ""
-        let .Ok(t) = try std.time.parse_rfc3339(instant) else { return false }
-        if std.time.format_rfc3339(t) != instant { return false }
+        if !valid_date(instant) { return false }
         if applied { stamp(mut s, path, instant) }
         else { pending = .Some(Interrupted { path, proof: [] }) }
     } else {
@@ -109,17 +108,37 @@ priv fn compact(mut s: Store, root: str) needs { std.sys.Fs } fails { std.sys.Io
     s.history_bytes = 0
 }
 
-priv fn start_change(mut s: Store, root: str, frame: [u8]) -> Option<Journal>
-    needs { std.sys.Fs } fails { std.sys.IoError } {
-    let dir = std.path.join(root, ".blood-dav")
-    if !ensure_directory(dir)? || journal_active(dir)? { fail invalid_addition(dir) }
-    let file = std.path.join(dir, "properties.v1")
-    if s.history_bytes >= MIN_WINDOW && s.history_bytes > 128 * s.records.len() {
-        compact(mut s, root)?
+// The single owner holds the root mutex. Remember the absence of other
+// journals only while the full, high-resolution directory stamp matches.
+// A new marker or replacement changes the directory. Coarse providers
+// always use the full check. The open file itself is verified on every use.
+priv fn check_directory(mut s: Store, dir: str, file: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let info = match try std.sys.Fs.stat(dir) {
+        .Ok(existing) => existing,
+        .Err(err) => {
+            if err.kind != .NotFound || !ensure_directory(dir)? { fail invalid_addition(dir) }
+            std.sys.Fs.stat(dir)?
+        },
     }
+    if info.kind != .Dir { fail invalid_addition(dir) }
+    let exact = info.inode != 0 && info.changed.ns % 1000000 != 0 && info.modified.ns % 1000000 != 0
+    if exact && s.checked_dir is .Some(saved) && saved == info { return }
+    if journal_active(dir)? { fail invalid_addition(dir) }
     if !std.sys.Fs.exists(file)? {
         if s.records.len() != 0 { fail invalid_addition(file) }
         std.sys.Fs.write_atomic(file, MAGIC)?
+    } else if exact {
+        s.checked_dir = .Some(info)
+    }
+}
+
+priv fn start_change(mut s: Store, root: str, frame: [u8]) -> Option<Journal>
+    needs { std.sys.Fs } fails { std.sys.IoError } {
+    let dir = std.path.join(root, ".blood-dav")
+    let file = std.path.join(dir, "properties.v1")
+    check_directory(mut s, dir, file)?
+    if s.history_bytes >= MIN_WINDOW && s.history_bytes > 128 * s.records.len() {
+        compact(mut s, root)?
     }
     let fd = std.sys.Fs.open(file, .ReadWriteNoFollow)?
     let info = match try std.sys.Fs.stat_fd(fd) {
@@ -142,7 +161,6 @@ priv fn start_change(mut s: Store, root: str, frame: [u8]) -> Option<Journal>
         std.sys.Fs.close_quiet(move fd)
         fail invalid_addition(file)
     }
-    s.history_bytes += frame.len
     .Some(Journal { fd: move fd, offset: info.len, size: frame.len })
 }
 
@@ -153,11 +171,13 @@ pub fn begin_delete(mut s: Store, root: str, path: str) -> Option<Journal>
     start_change(mut s, root, frame)?
 }
 
-pub fn resolve(move change: Journal, success: bool) -> bool needs { std.sys.Fs } {
+pub fn resolve(mut s: Store, move change: Journal, success: bool) -> bool needs { std.sys.Fs } {
     let Journal { fd, offset, size } = move change
     defer { std.sys.Fs.close_quiet(move fd) }
     if !success { return (try std.sys.Fs.truncate(fd, offset)).is_ok() }
-    (std.sys.Fs.write_at(fd, offset + size - 1, "Y") ?? 0) == 1
+    if (std.sys.Fs.write_at(fd, offset + size - 1, "Y") ?? 0) != 1 { return false }
+    s.history_bytes += size
+    true
 }
 
 pub fn leave_pending(move change: Journal) needs { std.sys.Fs } {

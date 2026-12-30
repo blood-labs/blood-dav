@@ -10,7 +10,7 @@ priv fn invalid_addition(path: str) -> std.sys.IoError {
     std.sys.IoError { kind: .Invalid, path: path.clone() }
 }
 
-priv fn stage_addition(s: Store, root: str, fields: Store) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+priv fn stage_addition(mut s: Store, root: str, fields: Store) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
     if root.is_empty() { return true }
     let dir = std.path.join(root, ".blood-dav")
     if !ensure_directory(dir)? || journal_active(dir)? { return false }
@@ -26,6 +26,7 @@ priv fn stage_addition(s: Store, root: str, fields: Store) -> bool needs { std.s
         offset = live.len()
         if offset + record.len() - MAGIC.len() > MAX_STORE { return false }
         std.sys.Fs.write_atomic(file, live)?
+        s.history_bytes = 0
     }
     let pending = std.bytes.Bytes.new()
     pending.push_u64_le(offset)
@@ -34,12 +35,12 @@ priv fn stage_addition(s: Store, root: str, fields: Store) -> bool needs { std.s
     true
 }
 
-pub fn prepare_addition(s: Store, root: str, fields: Store) -> bool needs { std.sys.Fs } {
+pub fn prepare_addition(mut s: Store, root: str, fields: Store) -> bool needs { std.sys.Fs } {
     if fields.records.len() != 1 { return false }
     for path in fields.records.keys_view() {
         if path == "/" || s.records.contains(path) { return false }
     }
-    stage_addition(s, root, fields) ?? false
+    stage_addition(mut s, root, fields) ?? false
 }
 
 priv fn append_record(file: str, offset: u64, data: [u8]) needs { std.sys.Fs } fails { std.sys.IoError } {

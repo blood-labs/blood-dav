@@ -118,6 +118,7 @@ pub fn patch_saved(mut s: Store, entry: dav.Entry, body: [u8], root: str, prefix
         let next = s.clone()
         publish(mut next, entry.path, edits.items)
         if !save(next, root) { return patch_result(entry, edits, false, prefix, prefs) }
+        next.history_bytes = 0
         s = next
     }
     patch_result(entry, edits, true, prefix, prefs)
