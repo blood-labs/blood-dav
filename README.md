@@ -5,7 +5,7 @@ A WebDAV server for testing sync clients on macOS and Linux. Written in [Blood](
 > [!WARNING]
 > **Experimental developer preview.** Use disposable data on an isolated machine. With no arguments, blood-dav lets any local process read and write your current directory over anonymous HTTP. [TLS is experimental and unaudited.](SECURITY.md)
 >
-> **Upgrading from v0.5.0 or earlier?** Start with a fresh folder or [back up the entire disk root](docs/property-recovery.md#upgrading-a-prerelease-disk-root), including `.blood-dav`. Older releases can’t read snapshots containing creation dates.
+> **Upgrading a disk root?** Start fresh or [back up the whole folder](docs/property-recovery.md#upgrading-a-prerelease-disk-root), including `.blood-dav`. v0.5.0 can’t read creation dates. v0.6.0 can’t read the [incremental records](docs/property-recovery.md#incremental-file-changes-source-builds) written by v0.7.0 source builds.
 
 **Contents** · [Features](#features) · [Benchmark](#benchmark) · [Why blood-dav?](#why-blood-dav) · [Try it](#try-it)
 
