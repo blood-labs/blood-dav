@@ -3,6 +3,7 @@ import itertools
 import unittest
 from unittest.mock import patch
 
+import large_roots
 import paired
 
 
@@ -57,6 +58,29 @@ class Comparison(unittest.TestCase):
                            ("total_ms", -1), ("cpu_ms", float("nan")), ("methods_ms", {})):
             with self.subTest(key=key), self.assertRaises(ValueError):
                 paired.summarize([{**sample(1), key: value}])
+
+
+def pairs(small, large, count=12):
+    return [{"empty": {"edit_ms": small}, "large": {"edit_ms": large}} for _ in range(count)]
+
+
+class Scaling(unittest.TestCase):
+    def test_only_flag_sustained_additional_cost(self):
+        baseline = pairs(1, 2)
+        for rows in (pairs(1, 2.01), pairs(2, 3), pairs(1, 2, 11) + pairs(1, 99, 1)):
+            self.assertFalse(large_roots.compare(baseline, rows, "edit_ms")["review"])
+        result = large_roots.compare(baseline, pairs(1, 4), "edit_ms")
+        self.assertTrue(result["review"])
+        self.assertEqual(result["hits"], 12)
+        self.assertEqual(result["extra_growth_ms"]["p50"], 2)
+
+    def test_require_enough_complete_pairs(self):
+        short = large_roots.compare(pairs(1, 2, 6), pairs(1, 4, 6), "edit_ms")
+        self.assertFalse(short["review"])
+        with self.assertRaises(ValueError):
+            large_roots.summarize({"candidate": []}, 12)
+        with self.assertRaises(ValueError):
+            large_roots.summarize({"candidate": [{"empty": {"result": "failed"}}]}, 1)
 
 
 if __name__ == "__main__":

@@ -95,6 +95,12 @@ jobs:
           run_comparison typed-disk --typed || status=1
           run_comparison typed-memory --storage memory --typed || status=1
           exit "$status"
+      - name: Check a single file with zero and 1,000 neighbors
+        run: |
+          python3 -B candidate/benchmarks/large_roots.py \
+            --baseline baseline/build/blood-dav --previous previous/build/blood-dav \
+            --candidate candidate/build/blood-dav --cycles 36 \
+            --output reports/large-roots.json >> "$GITHUB_STEP_SUMMARY"
       - name: Retain raw samples including failures
         if: always() && hashFiles('reports/*.json') != ''
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
