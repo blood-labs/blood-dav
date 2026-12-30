@@ -58,3 +58,14 @@ test "pairs of legal path components round trip under each mount" {
         }
     }
 }
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn measured_within(path: str, root: str) -> bool {
+    within(path, root)
+}
+
+test "subtree checks stay allocation and copy free" {
+    let root = "/collections/2026/december"
+    assert measured_within("/collections/2026/december/notes", root)
+    assert !measured_within("/collections/2026/december-saved", root)
+}

@@ -43,3 +43,14 @@ test "equivalent suffix and explicit ranges select the same bytes" {
         size += 1
     }
 }
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn measured_match(header: str, tag: str) -> bool {
+    matches(header, tag, true, false)
+}
+
+test "conditional tag matching stays allocation and copy free" {
+    let tags = "\"a,b\", W/\"weak\", \"0123456789abcdef0123456789abcdef\""
+    assert measured_match(tags, "\"0123456789abcdef0123456789abcdef\"")
+    assert !measured_match(tags, "\"weak\"")
+}
