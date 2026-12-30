@@ -1,7 +1,7 @@
 namespace dav
 
 priv const VERSION: str = "blood-dav 0.4.0\n"
-priv const USAGE: str = "Usage: blood-dav [DIRECTORY | --memory] [--bind IPV4] [--port PORT] [--prefix PATH] [--quota BYTES] [--persist-locks] [--read-only] [--browse] [--log | --log-compact] [--omit-etags]\n       blood-dav --help | --version\nServes the current directory on 127.0.0.1:8080 by default. Use port 0 for an ephemeral port.\nPrivate IPv4 binds require TLS and BLOOD_DAV_AUTH. Wildcard and public binds are disabled.\nUse --prefix /dav to serve the root at /dav/ instead of /.\nUse --quota BYTES to limit logical file bytes per root. The default is unlimited.\nUse --persist-locks on disk to keep unexpired locks across restarts.\nUse --browse for HTML folder listings. Request logging to stderr is off by default.\nUse --log for status, method, path and timing or --log-compact for method and status only.\nUse --omit-etags for client tests. Hides response ETags but keeps conditional checks.\n"
+priv const USAGE: str = "Usage: blood-dav [DIRECTORY | --memory] [--bind IPV4] [--port PORT] [--prefix PATH] [--quota BYTES] [--persist-locks] [--read-only] [--browse [--upload]] [--log | --log-compact] [--omit-etags]\n       blood-dav --help | --version\nServes the current directory on 127.0.0.1:8080 by default. Use port 0 for an ephemeral port.\nPrivate IPv4 binds require TLS and BLOOD_DAV_AUTH. Wildcard and public binds are disabled.\nUse --prefix /dav to serve the root at /dav/ instead of /.\nUse --quota BYTES to limit logical file bytes per root. The default is unlimited.\nUse --persist-locks on disk to keep unexpired locks across restarts.\nUse --browse for HTML folder listings. Add --upload to create new files from writable pages.\nRequest logging to stderr is off by default.\nUse --log for status, method, path and timing or --log-compact for method and status only.\nUse --omit-etags for client tests. Hides response ETags but keeps conditional checks.\n"
 
 priv enum Command {
     Help, Version, Invalid,
@@ -24,6 +24,7 @@ priv fn command(args: [str]) -> Command {
     let read_only = false
     let logging = dav.server.LogMode.Off
     let index = dav.app.DirectoryIndex.Disabled
+    let upload = false
     let tags = dav.app.EntityTags.Send
     let i: u64 = 0
     while i < args.len() {
@@ -63,6 +64,9 @@ priv fn command(args: [str]) -> Command {
         } else if flag == "--log" || flag == "--log-compact" {
             if !(logging is .Off) { return .Invalid }
             logging = if flag == "--log" { .Full } else { .Compact }
+        } else if flag == "--upload" {
+            if upload { return .Invalid }
+            upload = true
         } else if flag == "--persist-locks" {
             if persist_locks { return .Invalid }
             persist_locks = true
@@ -85,6 +89,10 @@ priv fn command(args: [str]) -> Command {
         i += 1
     }
     if root.is_empty() && persist_locks { return .Invalid }
+    if upload {
+        if index is .Disabled { return .Invalid }
+        index = .Upload
+    }
     .Serve { root, ip, port, prefix, quota, persist_locks, read_only, logging, index, tags }
 }
 
@@ -169,6 +177,14 @@ test "a quota is one unsigned decimal count of bytes" {
     for raw in ["", "-1", "+1", "1.5", "1G", " 42", "18446744073709551616"] {
         assert command(["--quota", raw.clone()]) is .Invalid
     }
+}
+
+test "browser uploads require explicit listings in either argument order" {
+    assert command(["--upload", "--memory"]) is .Invalid
+    assert command(["--browse", "--upload", "--upload"]) is .Invalid
+    assert command(["--upload", "--browse", "--browse"]) is .Invalid
+    assert command(["--browse", "--upload"]) is .Serve { index, .. } && index is .Upload
+    assert command(["--upload", "--memory", "--browse"]) is .Serve { index, .. } && index is .Upload
 }
 
 test "lock persistence is explicit and disk only" {

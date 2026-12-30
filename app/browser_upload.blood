@@ -1,0 +1,103 @@
+namespace dav.app
+
+// The script and style are constant. Keep every path out of executable text.
+priv const UPLOAD_STYLE: str = r#"
+form{margin:1.25rem 0;padding:1rem;border:1px solid #8887;border-radius:.65rem}
+label{display:block;font-weight:600;margin-bottom:.65rem}
+.controls{display:flex;align-items:center;gap:.65rem;flex-wrap:wrap}
+input,button{font:inherit;max-width:100%;box-sizing:border-box}
+input{min-width:0;flex:1 1 15rem}
+button,::file-selector-button{padding:.35rem .8rem;cursor:pointer}
+button:disabled{cursor:default}
+progress{width:100%;margin-top:.8rem}
+form p{margin:.65rem 0 0;font-size:.95rem;overflow-wrap:anywhere}
+"#
+
+priv const UPLOAD_SCRIPT: str = r#"
+(() => {
+    const byId = id => document.getElementById(id);
+    const form = byId('upload'), file = byId('file'), send = byId('send');
+    const cancel = byId('cancel'), bar = byId('progress'), result = byId('result');
+    const refresh = byId('refresh');
+    const hint = 'New files only. Existing files stay unchanged.';
+    const errors = {
+        400: 'Choose a different file name.',
+        401: 'Sign in again to upload.',
+        403: 'You cannot upload here.',
+        405: 'A folder already has that name. Rename the file and try again.',
+        409: 'Check that this folder still exists.',
+        412: 'That name is already in use. Rename the file and try again.',
+        413: 'This file exceeds the size limit.',
+        414: 'The file path is too long.',
+        423: 'This folder or file is locked.',
+        507: 'Insufficient storage. Check the quota and free space.'
+    };
+    function ready() {
+        send.disabled = !file.files.length;
+        result.textContent = hint;
+    }
+    file.onchange = ready;
+    form.onsubmit = event => {
+        event.preventDefault();
+        const item = file.files[0];
+        if (!item || file.disabled) return;
+        if (!item.name || item.name === '.' || item.name === '..' || /[\/\\]/.test(item.name)) {
+            result.textContent = errors[400];
+            return;
+        }
+        const request = new XMLHttpRequest();
+        function finish(message) {
+            file.disabled = false;
+            send.disabled = !file.files.length;
+            bar.hidden = cancel.disabled = cancel.hidden = true;
+            cancel.onclick = null;
+            result.textContent = message;
+            refresh.hidden = false;
+        }
+        file.disabled = send.disabled = refresh.hidden = true;
+        bar.hidden = cancel.disabled = cancel.hidden = false;
+        bar.removeAttribute('value');
+        result.textContent = 'Uploading…';
+        cancel.onclick = () => request.abort();
+        request.upload.onprogress = event => {
+            if (event.lengthComputable && event.total) {
+                bar.value = event.loaded / event.total;
+                result.textContent = bar.value === 1 ? 'Saving…' : 'Uploading ' + Math.floor(bar.value * 100) + '%';
+            }
+        };
+        request.onload = () => {
+            if (request.status === 201) {
+                byId('empty')?.remove();
+                file.value = '';
+                finish('Uploaded ' + item.name + '.');
+            } else {
+                finish(errors[request.status] || 'Upload failed (HTTP ' + request.status + '). Check the folder.');
+            }
+        };
+        request.onabort = () => finish('Upload cancelled. Refresh to check whether the file arrived.');
+        request.onerror = request.ontimeout = () => finish('Connection lost. Refresh before trying again.');
+        try {
+            request.open('PUT', form.dataset.folder + encodeURIComponent(item.name));
+            request.setRequestHeader('If-None-Match', '*');
+            request.setRequestHeader('Content-Type', 'application/octet-stream');
+            request.send(item);
+        } catch {
+            finish('Could not send this file. Check the name and try again.');
+        }
+    };
+    ready();
+    form.hidden = false;
+})();
+"#
+
+priv fn upload_form(mut page: std.bytes.Bytes, folder: str) {
+    page.push_str("<form hidden id=\"upload\" data-folder=\"${folder}\">")
+    page.push_str(r#"<label for="file">Add a file</label><div class="controls">
+<input type="file" id="file" required>
+<button type="submit" id="send" disabled>Upload</button>
+<button type="button" id="cancel" hidden disabled>Cancel</button></div>
+<progress id="progress" aria-label="Upload progress" hidden></progress>
+<p><span role="status" id="result"></span> "#)
+    page.push_str("<a id=\"refresh\" hidden href=\"${folder}\">Refresh folder</a></p></form>")
+    page.push_str("<noscript>Enable JavaScript to upload a file.</noscript><script>${UPLOAD_SCRIPT}</script>")
+}
