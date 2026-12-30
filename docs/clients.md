@@ -38,7 +38,7 @@ Add `--browse` to show an HTML index when you open a collection URL. For example
 
 The view also works with `--memory`. It lists direct children, folders first, with links to files, subfolders and the parent within the served root. It omits the reserved `.blood-dav` directory, symlinks and special files. Ordinary dotfiles are visible. With `--browse` alone the page has no scripts, external assets or upload controls. The server returns `507` if a listing reaches 50,000 children or exceeds 16 MiB of HTML.
 
-Without the flag, GET and HEAD on collections still return `405`. With it, HEAD reports the HTML length and the same ETag as GET. The tag tracks the rendered listing. Use the file's own ETag for edits. Authentication, DAV properties and write permissions are unchanged. Use `--read-only` to block writes from DAV clients.
+Without the flag, GET and HEAD on collections still return `405`. With it, HEAD reports the HTML length and the same ETag as GET. The tag tracks the rendered listing. PROPFIND returns that same tag, HTML content type and byte length. WebDAV If conditions also use the listing tag. Use the file's own ETag for edits. Authentication, DAV properties and write permissions are unchanged. Use `--read-only` to block writes from DAV clients.
 
 ## Upload from the browser
 

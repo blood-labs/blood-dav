@@ -344,7 +344,7 @@ priv fn skip(s: str, mut i: u64) {
 // RFC 4918 section 10.4. Conditions in a list are ANDed, lists and
 // tagged groups are ORed. Parse the entire header to collect tokens and
 // reject malformed trailing syntax even after a successful alternative.
-pub fn evaluate(book: Book, mut files: dav.storage.Store, path: str, r: dav.Request, mut submitted: Vec<str>) -> u16
+pub fn evaluate(book: Book, mut files: dav.storage.Store, path: str, r: dav.Request, mut submitted: Vec<str>, mode: dav.app.DirectoryIndex) -> u16
     needs { std.sys.Fs } {
     let .Some(s) = r.headers.get_view("if") else { return 0 }
     let host = r.headers.get("host") ?? ""
@@ -407,7 +407,10 @@ pub fn evaluate(book: Book, mut files: dav.storage.Store, path: str, r: dav.Requ
                     if !dav.paths.absolute_uri(value, false) { return 400 }
                     ok = mapped && active(book, resource, value)
                     if !submitted.contains(value) { submitted.push(value.clone()) }
-                } else if mapped && dav.storage.stat(files, resource) is .Some(item) {
+                } else if mapped && dav.storage.stat(files, resource) is .Some(current) {
+                    let item = current.clone()
+                    let code = dav.app.listing_metadata(files, mut item, r.prefix, mode)
+                    if code != 0 { return code }
                     ok = !item.etag.is_empty() && item.etag == value
                 }
                 if ok == negate { conjunction = false }

@@ -71,7 +71,8 @@ priv fn options(mut state: State, path: str, existing: Option<dav.Entry>, r: dav
     if r.headers.contains("if") {
         dav.locks.prune(mut state.locks, std.sys.Clock.now())
         let tokens = Vec.new<str>()
-        let code = dav.locks.evaluate(state.locks, mut state.files, path, r, mut tokens)
+        let mode = view_mode(state)
+        let code = dav.locks.evaluate(state.locks, mut state.files, path, r, mut tokens, mode)
         if code != 0 { return status(code) }
     }
     dav.Response { status: 200, headers: methods(state, path, existing) }
@@ -131,6 +132,8 @@ priv fn download(state: State, item: dav.Entry, r: dav.Request) -> dav.Response 
 }
 
 priv fn discover(state: State, item: dav.Entry, r: dav.Request, now: u64) -> dav.Response needs { std.sys.Fs } {
+    let .Some(query) = dav.properties.selection(r.body) else { return status(400) }
+    let listings = dav.properties.needs_listing(query)
     let depth = (r.headers.get("depth") ?? "infinity").lower()
     let entries = Vec.new<dav.Entry>()
     entries.push(item.clone())
@@ -156,6 +159,10 @@ priv fn discover(state: State, item: dav.Entry, r: dav.Request, now: u64) -> dav
     }
     let index: u64 = 0
     while index < entries.len() {
+        if listings && entries[index].dir && entries[index].listing_error == 0 {
+            let error = listing_metadata(state.files, mut entries[index], r.prefix, view_mode(state))
+            if error != 0 { entries[index].listing_error = error }
+        }
         let xml = dav.locks.discover(state.locks, entries[index].path, now, r.prefix)
         // Only the PROPFIND response entries are copies. Preserve stored tags.
         if state.tags is .Omit { entries[index].etag = "" }
@@ -164,7 +171,7 @@ priv fn discover(state: State, item: dav.Entry, r: dav.Request, now: u64) -> dav
         entries[index].lockable = !state.read_only
         index += 1
     }
-    dav.properties.find(state.props, entries, r.body, r.prefix)
+    dav.properties.selected(state.props, entries, query, r.prefix)
 }
 
 priv struct Relocation { dst: str, shallow: bool, overwrite: bool }
@@ -207,7 +214,7 @@ priv fn relocate(mut state: State, path: str, dir: bool, target: Relocation, r: 
     if dav.locks.blocker(state.locks, state.files, dst, submitted, r.principal, true, true) is .Some(member) {
         return dav.locks.denied(member, true, r.prefix)
     }
-    if dir && !target.shallow && dav.storage.check_members(state.files, path, r) is .Some(failure) {
+    if dir && !target.shallow && dav.storage.check_members(state.files, path, r, view_mode(state)) is .Some(failure) {
         return dav.tree_response(failure.code, failure.member, "", r.prefix)
     }
     let planned = state.quota
@@ -327,13 +334,19 @@ priv fn dispatch(mut state: State, request: dav.Request, path: str, existing: Op
     let now = std.sys.Clock.now()
     dav.locks.prune(mut state.locks, now)
     let submitted = Vec.new<str>()
-    let check = dav.locks.evaluate(state.locks, mut state.files, path, request, mut submitted)
+    let mode = view_mode(state)
+    let check = dav.locks.evaluate(state.locks, mut state.files, path, request, mut submitted, mode)
     if check == 412 && method == "LOCK" && request.body.is_empty() {
         return dav.locks.failed_refresh(state.locks, path, existing.is_some(), submitted)
     }
     if check != 0 { return status(check) }
-    if existing is .Some(item) {
+    if existing is .Some(current) {
+        let item = current.clone()
         if read && item.dir { return browse(state, path, request) }
+        if item.dir && (request.headers.contains("if-match") || request.headers.contains("if-none-match")) {
+            let error = listing_metadata(state.files, mut item, request.prefix, mode)
+            if error != 0 { return status(error) }
+        }
         let result = dav.conditions.check(request, true, item.etag, item.modified)
         if result != 0 { return dav.Response { status: result, headers: validators(item, state.tags) } }
         if read { return download(state, item, request) }
@@ -383,7 +396,7 @@ priv fn dispatch(mut state: State, request: dav.Request, path: str, existing: Op
         return status(dav.storage.mkdir(mut state.files, path))
     }
     if method == "DELETE" {
-        if existing is .Some(dir) && dir.dir && dav.storage.check_members(state.files, path, request) is .Some(failure) {
+        if existing is .Some(dir) && dir.dir && dav.storage.check_members(state.files, path, request, view_mode(state)) is .Some(failure) {
             return dav.tree_response(failure.code, failure.member, "", request.prefix)
         }
         let planned = state.quota

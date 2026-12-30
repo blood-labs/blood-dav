@@ -77,6 +77,14 @@ test "browse preserves directory listing errors and never substitutes an empty i
             assert handle(mut state, r).status == 404
             r.target = "/empty"
             assert handle(mut state, r).status == 200
+            r.method = "PROPFIND"
+            r.target = "/denied"
+            r.headers.insert("depth", "0")
+            let xml = std.text.from_utf8_slice(handle(mut state, r).body) ?? ""
+            assert xml.contains("403 Forbidden")
+            r.body = std.bytes.of_str("<propfind xmlns='DAV:'><prop><resourcetype/></prop></propfind>")
+            let selected = std.text.from_utf8_slice(handle(mut state, r).body) ?? ""
+            assert selected.contains("<D:collection/>")
         }
     }
 }

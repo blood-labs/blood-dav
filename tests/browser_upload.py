@@ -7,6 +7,7 @@ import socket
 import sys
 import tempfile
 import unittest
+import xml.etree.ElementTree as ET
 from urllib.parse import quote
 
 from browse import Index
@@ -53,6 +54,8 @@ class Upload:
         self.assertEqual(int(head["Content-Length"]), len(page))
         self.assertEqual(head["Content-Security-Policy"], policy)
         self.assertEqual(head["ETag"], h["ETag"])
+        _, xml = self.expect(207, "PROPFIND", folder, Depth="0", If=f'([{h["ETag"]}])')
+        self.assertEqual(ET.fromstring(xml).findtext(".//{DAV:}getetag"), h["ETag"])
         self.expect(304, "GET", folder, **{"If-None-Match": h["ETag"]})
         headers, _ = self.expect(200, "OPTIONS", folder)
         self.assertIn("GET", headers["Allow"])

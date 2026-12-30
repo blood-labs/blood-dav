@@ -46,5 +46,6 @@ pub struct Entry {
     pub lock_xml: str = "",
     pub lockable: bool = true,
     pub listing_error: u16 = 0,
+    pub html: bool = false,
     pub quota: Option<Quota> = .None,
 }

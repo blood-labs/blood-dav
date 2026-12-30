@@ -68,6 +68,29 @@ class Listing:
         self.assertEqual(child.links, ["/", path + path])
         self.assertEqual(self.expect(200, "GET", child.links[1])[1], b"nested")
 
+    def test_collection_properties_and_preconditions_use_the_rendered_page(self):
+        self.expect(201, "MKCOL", "/d")
+        h, body = self.expect(200, "GET", "/d/")
+        tag = h["ETag"]
+        expected = {"getetag": tag, "getcontenttype": h["Content-Type"], "getcontentlength": str(len(body))}
+        selected = "<prop>" + "".join(f"<{name}/>" for name in expected) + "</prop>"
+        for path, depth in (("/d/", "0"), ("/", "1")):
+            for selection in (selected, "<allprop/>", "<propname/>"):
+                query = f'<propfind xmlns="DAV:">{selection}</propfind>'
+                _, xml = self.expect(207, "PROPFIND", path, query, Depth=depth)
+                result = next(r for r in ET.fromstring(xml) if r.findtext("{DAV:}href") == "/d/")
+                for name, value in expected.items():
+                    actual = result.findtext("{DAV:}propstat/{DAV:}prop/{DAV:}" + name)
+                    self.assertEqual(actual, "" if selection == "<propname/>" else value)
+        for method, code in (("GET", 200), ("PROPFIND", 207), ("OPTIONS", 200)):
+            self.expect(code, method, "/d/", If=f"([{tag}])")
+        self.expect(207, "PROPFIND", "/d/", **{"If-Match": tag})
+        self.expect(201, "PUT", "/d/a", b"data", If=f"</d/> ([{tag}])")
+        self.expect(412, "GET", "/d/", If=f"([{tag}])")
+        self.expect(412, "PROPFIND", "/d/", **{"If-Match": tag})
+        self.expect(412, "PUT", "/d/b", b"data", If=f"</d/> ([{tag}])")
+        self.expect(404, "GET", "/d/b")
+
     def test_head_validators_and_dav(self):
         h, empty = self.expect(200, "GET", "/")
         self.assertEqual(Index(empty).links, [])
@@ -130,6 +153,8 @@ class Protected(Server):
         auth = Digest(h["WWW-Authenticate"], self.environment["BLOOD_DAV_AUTH"])
         _, root = self.expect(200, "GET", "/", Authorization=auth)
         self.assertEqual(Index(root).links, ["/document"])
+        _, xml = self.expect(207, "PROPFIND", "/", Depth="0", Authorization=auth)
+        self.assertEqual(ET.fromstring(xml).findtext(".//{DAV:}getcontentlength"), str(len(root)))
         for value in (b".blood-dav", b"internal-only", b"alias"):
             self.assertNotIn(value, root)
         self.expect(403, "PUT", "/document", b"change", Authorization=auth)
