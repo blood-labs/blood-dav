@@ -99,3 +99,9 @@ blood --frozen test --release -k 'allocation and copy free'
 The ordinary Make and Linux checks include these tests. Private test helpers use Blood’s `@budget` to enforce zero heap allocations and zero buffer copies while scanning a multi-value ETag header, parsing a chunk size and checking a subtree boundary. Inputs are prepared outside the measured calls. The limits cover those operations only. Time, socket I/O and the complete request have separate costs.
 
 To check a regression, substitute the owned `trim()` for the borrowed `trim_view()` in the ETag scanner in a disposable checkout. The long tag should exceed the heap limit. Restore the borrowed version before measuring again. If a new operation legitimately needs a different budget, measure it in both modes, isolate the work in a test helper and record the reason and before/after counts in the PR.
+
+## Measure file and property copies
+
+Run `python3 -B benchmarks/ownership.py /path/to/before /path/to/after` with two frozen release builds. The script alternates launch order over four pairs of disposable memory servers on loopback. It reports median client time through response read in milliseconds. It checks statuses, bytes and listing contents outside the timed interval. One warm-up per operation and process is excluded.
+
+Each server holds an 8 MiB file and 1,000 siblings with representation metadata in a collection. The driver reads a 4 KiB range, copies one child, moves and deletes the copy, and requests all child ETags with Depth 1 PROPFIND. The memory store borrows a file until the response owns its requested slice. A copied subtree needs independent properties. MOVE and DELETE can wait until storage succeeds before changing memory metadata. Disk recovery still needs complete before and after snapshots, so these measurements apply only to memory.

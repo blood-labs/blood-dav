@@ -195,37 +195,11 @@ pub fn needs_listing(query: Selection) -> bool {
 pub fn selected(s: Store, entries: [dav.Entry], query: Selection, prefix: str, prefs: Preferences = Preferences {}, sync_token: str = "") -> dav.Response {
     let out = BEGIN
     for entry in entries {
-        let dead = s.records.lookup(entry.path) ?? []
+        let dead: [Property] = if s.records.get_view(entry.path) is .Some(props) { props.view_of() } else { [] }
         out.push(describe(entry, dead, query, prefix, prefs.minimal))
     }
     if !sync_token.is_empty() { out.push("<D:sync-token>${escaped(sync_token)}</D:sync-token>") }
     let response = result(out)
     response.headers.push(applied(prefs))
     response
-}
-
-pub fn remove(mut s: Store, path: str) {
-    let doomed = Vec.new<str>()
-    for key in s.records.keys_view() {
-        if dav.paths.within(key, path) { doomed.push(key.clone()) }
-    }
-    for key in doomed {
-        let _ = s.records.remove(key)
-    }
-}
-
-pub fn transfer(mut s: Store, src: str, dst: str, operation: dav.Transfer) {
-    if src == dst { return }
-    remove(mut s, dst)
-    let keys = Vec.new<str>()
-    for key in s.records.keys_view() {
-        if key == src || (!(operation is .ShallowCopy) && dav.paths.within(key, src)) {
-            keys.push(key.clone())
-        }
-    }
-    for key in keys {
-        let name = "${dst}${key[src.len()..]}"
-        let value = if operation is .Move { s.records.remove(key) } else { s.records.lookup(key) }
-        if value is .Some(props) { s.records.insert(name, props) }
-    }
 }

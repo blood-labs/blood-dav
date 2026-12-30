@@ -43,14 +43,16 @@ priv fn plan_relocation(mut state: State, path: str, dir: bool, r: dav.Request)
 // Keep prospective metadata and quota private until the filesystem and
 // both journals agree. COPY retires the destination, MOVE also the source.
 priv struct TreeJournal {
-    props: dav.properties.Store,
+    props: dav.properties.TreeEdit,
     quota: Option<dav.Quota>,
     locks_staged: bool,
 }
 
-priv fn stage_tree(mut state: State, move pending: dav.properties.Store, quota: Option<dav.Quota>,
+priv fn stage_tree(mut state: State, move pending: dav.properties.TreeEdit, quota: Option<dav.Quota>,
     path: str, other: Option<view str> = .None) -> Option<TreeJournal> needs { std.sys.Fs, std.sys.Clock } {
-    if !dav.properties.prepare(state.props, pending, state.files.root) { return .None }
+    if pending is .Snapshot { next } && !dav.properties.prepare(state.props, next, state.files.root) {
+        return .None
+    }
     let .Ok(staged) = try dav.locks.stage(state.locks, path, other) else {
         // A failed lock flush can still leave a new snapshot on disk.
         // Roll back the untouched tree and require recovery in either case.
@@ -72,7 +74,7 @@ priv fn settle_tree(mut state: State, move journal: TreeJournal, outcome: dav.st
     }
     if committed {
         state.quota = journal.quota
-        state.props = move journal.props
+        dav.properties.apply_tree(mut state.props, move journal.props)
     }
     true
 }
@@ -93,10 +95,9 @@ priv fn relocate(mut state: State, path: str, dir: bool, target: Relocation, r: 
         let copied = if target.operation is .Copy { path.clone() } else { "" }
         if tree_quota(state.files, dst, copied, mut planned) is .Some(error) { return error }
     }
-    let pending = state.props.clone()
-    dav.properties.transfer(mut pending, path, dst, target.operation)
-    if !is_move && (try dav.properties.copied(mut pending, state.files, path, dst, dir && target.operation is .Copy)) is .Err(err) {
-        return status(dav.storage.status(err))
+    let pending = match try dav.properties.plan_transfer(state.props, state.files, path, dst, target.operation, dir) {
+        .Ok(edit) => edit,
+        .Err(err) => return status(dav.storage.status(err)),
     }
     let source_path: Option<view str> = if is_move { .Some(path) } else { .None }
     let .Some(journal) = stage_tree(mut state, move pending, planned, dst, source_path) else { return status(507) }
@@ -127,8 +128,7 @@ priv fn delete_tree(mut state: State, request: dav.Request, path: str, existing:
     }
     let planned = state.quota
     if tree_quota(state.files, path, "", mut planned) is .Some(error) { return error }
-    let pending = state.props.clone()
-    dav.properties.remove(mut pending, path)
+    let pending = dav.properties.plan_delete(state.props, state.files, path)
     let .Some(journal) = stage_tree(mut state, move pending, planned, path) else { return status(507) }
     let removed = dav.sync.capture(state.history, state.files, path)
     let outcome = dav.storage.remove(mut state.files, path)

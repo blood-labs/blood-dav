@@ -1,0 +1,80 @@
+namespace dav.properties
+
+// Disk recovery compares complete before and after snapshots. In memory
+// the store mutex lets us defer infallible changes until storage succeeds.
+// Only copied properties need new owners, and only for the selected tree.
+pub enum TreeEdit {
+    Snapshot { next: Store },
+    Delete { path: str },
+    Move { src: str, dst: str },
+    Copy { dst: str, additions: Store },
+}
+
+pub fn plan_delete(s: Store, files: dav.storage.Store, path: str) -> TreeEdit {
+    if files.root.is_empty() { return .Delete { path: path.clone() } }
+    let next = s.clone()
+    remove(mut next, path)
+    .Snapshot { next }
+}
+
+pub fn plan_transfer(s: Store, files: dav.storage.Store, src: str, dst: str, operation: dav.Transfer, dir: bool)
+    -> TreeEdit needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    let recursive = dir && operation is .Copy
+    if !files.root.is_empty() {
+        let next = s.clone()
+        transfer(mut next, src, dst, operation)
+        if !(operation is .Move) { copied(mut next, files, src, dst, recursive)? }
+        return .Snapshot { next }
+    }
+    if operation is .Move { return .Move { src: src.clone(), dst: dst.clone() } }
+    let additions = init()
+    for key in s.records.keys_view() {
+        if included(key, src, operation) && s.records.lookup(key) is .Some(props) {
+            additions.records.insert("${dst}${key[src.len()..]}", move props)
+        }
+    }
+    copied(mut additions, files, src, dst, recursive)?
+    .Copy { dst: dst.clone(), additions }
+}
+
+pub fn apply_tree(mut s: Store, move edit: TreeEdit) {
+    match move edit {
+        .Snapshot { next } => s = move next,
+        .Delete { path } => remove(mut s, path),
+        .Move { src, dst } => transfer(mut s, src, dst, .Move),
+        .Copy { dst, additions } => {
+            remove(mut s, dst)
+            absorb(mut s, move additions)
+        },
+    }
+}
+
+priv fn included(key: str, src: str, operation: dav.Transfer) -> bool {
+    key == src || (!(operation is .ShallowCopy) && dav.paths.within(key, src))
+}
+
+priv fn remove(mut s: Store, path: str) {
+    let doomed = Vec.new<str>()
+    for key in s.records.keys_view() {
+        if dav.paths.within(key, path) { doomed.push(key.clone()) }
+    }
+    for key in doomed {
+        let _ = s.records.remove(key)
+    }
+}
+
+priv fn transfer(mut s: Store, src: str, dst: str, operation: dav.Transfer) {
+    if src == dst { return }
+    remove(mut s, dst)
+    let keys = Vec.new<str>()
+    for key in s.records.keys_view() {
+        if included(key, src, operation) {
+            keys.push(key.clone())
+        }
+    }
+    for key in keys {
+        let name = "${dst}${key[src.len()..]}"
+        let value = if operation is .Move { s.records.remove(key) } else { s.records.lookup(key) }
+        if value is .Some(props) { s.records.insert(name, props) }
+    }
+}

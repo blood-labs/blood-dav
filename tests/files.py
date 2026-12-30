@@ -1,6 +1,6 @@
 """Real HTTP contract tests, shared by memory and temporary disk collections."""
 from digest_client import Digest
-from prop_client import serve
+from prop_client import CUSTOM, QUERY, SET, serve
 import concurrent.futures
 from contextlib import closing
 import http.client
@@ -245,6 +245,29 @@ class Contract:
         self.expect(204, "PUT", "/empty", b"contents", **{"If-Match": headers["ETag"]})
         self.expect(412, "DELETE", "/empty", **{"If-Match": headers["ETag"]})
         self.assertEqual(self.expect(200, "GET", "/empty")[1], b"contents")
+
+    def test_subtree_edits_keep_independent_properties(self):
+        def title(path):
+            _, xml = self.expect(207, "PROPFIND", path, QUERY.encode(), Depth="0")
+            return ET.fromstring(xml).findtext(".//" + CUSTOM)
+
+        for folder in ("/src", "/dest", "/dest2"):
+            self.expect(201, "MKCOL", folder)
+            self.expect(201, "PUT", folder + "/child", b"data")
+            self.expect(207, "PROPPATCH", folder + "/child", SET.replace("A &amp; B ", folder).encode())
+        self.expect(412, "COPY", "/src", Destination="/dest", Overwrite="F")
+        self.assertEqual(title("/dest/child"), "/dest")
+        self.expect(204, "COPY", "/src", Destination="/dest")
+        self.assertEqual(title("/dest/child"), "/src")
+        self.expect(207, "PROPPATCH", "/dest/child", SET.encode())
+        self.expect(201, "MOVE", "/dest", Destination="/renamed")
+        self.assertEqual(title("/renamed/child"), "A & B ")
+        self.expect(204, "DELETE", "/renamed")
+        self.expect(201, "MKCOL", "/renamed")
+        self.expect(201, "PUT", "/renamed/child", b"new")
+        self.assertFalse(title("/renamed/child"))
+        self.assertEqual(title("/src/child"), "/src")
+        self.assertEqual(title("/dest2/child"), "/dest2")
 
     def test_overwrite_across_file_and_collection_types(self):
         for method in ("COPY", "MOVE"):
