@@ -6,6 +6,10 @@ By default all callers share an anonymous identity. For local tests, set `BLOOD_
 
 The root reserves `.blood-dav` for staging, properties and optional lock state. Keep other processes from changing the served tree. The filesystem backend uses paths and assumes an exclusive writer, stable directory components and unambiguous names. The server uses macOS volume lookup for case and Unicode spellings. Use a case-sensitive Linux filesystem. By default locks end on restart. Use [persistent locks](persistent-locks.md) to keep them on disk. A disk restart preserves published files and dead properties. See [recovery](property-recovery.md) before intervening after an interrupted operation.
 
+## Compact responses
+
+With [RFC 8144](https://www.rfc-editor.org/rfc/rfc8144.html) `Prefer: return=minimal`, PROPFIND omits missing properties and PROPPATCH returns 204 on complete success. Failures retain their per-property detail. Add `depth-noroot` to a Depth 1 or infinity PROPFIND to list just the descendants. For example, use `Prefer: return=minimal, depth-noroot`. Check `Preference-Applied` to see which choices the server honored.
+
 ## Preserve upload times
 
 Send [`X-OC-Mtime`](https://docs.nextcloud.com/server/latest/developer_manual/client_apis/WebDAV/basic.html#special-headers) with a PUT on either store. Use whole Unix seconds from 0 through the current second. Invalid or future values return 400. A successful response with `X-OC-Mtime: accepted` confirms that `Last-Modified` and `DAV:getlastmodified` use the supplied time.
