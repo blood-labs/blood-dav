@@ -49,7 +49,7 @@ This comparison covers the [releases listed below](#versions-and-sources), inclu
 
 ### blood-dav
 
-[**v0.3.0**](https://github.com/blood-labs/blood-dav/releases/tag/v0.3.0) serves a disk folder or an in-memory store. Local access is the default. **Private** means one assigned [private or shared IPv4 address](authentication.md#choose-a-listener), with authentication and experimental HTTPS required. Accounts share one root by default or can each have [a dedicated folder](user-roots.md) with read-only or read/write access. There are no per-file ACLs.
+[**v0.4.0**](https://github.com/blood-labs/blood-dav/releases/tag/v0.4.0) serves a disk folder or an in-memory store. Local access is the default. **Private** means one assigned [private or shared IPv4 address](authentication.md#choose-a-listener), with authentication and experimental HTTPS required. Accounts share one root by default or can each have [a dedicated folder](user-roots.md) with read-only or read/write access. There are no per-file ACLs.
 
 The [HTML file list](clients.md#browse-a-folder) supports browsing and downloading. There is no browser upload form. A compatible DAV client can [resume from a committed prefix](partial-uploads.md) but cannot overwrite arbitrary ranges. Locks expire on restart. [Request logs](request-logging.md) and [CORS](authentication.md#browser-access-with-cors) are opt-in.
 

@@ -38,6 +38,11 @@ Use --omit-etags to test a client without HTTP or WebDAV ETags. The server
 still checks conditional writes. Modification dates can repeat within a
 second, so use an unconditional GET and compare bytes after an edit.
 
+Use --prefix /dav to serve files at /dav/ and --quota BYTES to limit
+total file bytes per root. Temporary uploads can use extra space.
+PUT accepts X-OC-Mtime in Unix seconds. See the client guide for details.
+https://github.com/blood-labs/blood-dav/blob/{commit}/docs/clients.md
+
 Accounts share a root unless you configure BLOOD_DAV_USER_ROOTS. Private
 IPv4 access requires authentication and experimental HTTPS. Use isolated
 test networks only. On a TLS identity error, check the certificate and key.
