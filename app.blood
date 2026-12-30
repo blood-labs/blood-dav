@@ -157,7 +157,9 @@ priv fn discover(state: State, item: dav.Entry, r: dav.Request, now: u64) -> dav
         if depth == "1" { break }
         i += 1
     }
-    let index: u64 = 0
+    let prefs = dav.properties.preferences(r)
+    let first: u64 = if prefs.no_root { 1 } else { 0 }
+    let index = first
     while index < entries.len() {
         if listings && entries[index].dir && entries[index].listing_error == 0 {
             let error = listing_metadata(state.files, mut entries[index], r.prefix, view_mode(state))
@@ -171,7 +173,7 @@ priv fn discover(state: State, item: dav.Entry, r: dav.Request, now: u64) -> dav
         entries[index].lockable = !state.read_only
         index += 1
     }
-    dav.properties.selected(state.props, entries, query, r.prefix)
+    dav.properties.selected(state.props, entries.view_of()[first..], query, r.prefix, prefs)
 }
 
 priv struct Relocation { dst: str, operation: dav.Transfer, overwrite: dav.Overwrite }
@@ -405,7 +407,7 @@ priv fn dispatch(mut state: State, request: dav.Request, path: str, existing: Op
     if method == "PROPPATCH" && existing is .Some(item) {
         let entry = item.clone()
         if entry.dir { entry.quota = state.quota }
-        return dav.properties.patch_saved(mut state.props, entry, request.body, state.files.root, request.prefix)
+        return dav.properties.patch_saved(mut state.props, entry, request.body, state.files.root, request.prefix, dav.properties.preferences(request))
     }
     if method == "PUT" {
         let planned = state.quota

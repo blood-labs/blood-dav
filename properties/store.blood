@@ -136,7 +136,7 @@ priv fn append_once(mut list: Vec<Name>, name: Name) {
     list.push(name.clone())
 }
 
-priv fn describe(entry: dav.Entry, dead: [Property], query: Selection, prefix: str) -> str {
+priv fn describe(entry: dav.Entry, dead: [Property], query: Selection, prefix: str, minimal: bool) -> str {
     if entry.listing_error != 0 {
         let code = entry.listing_error
         return "<D:response>${href(entry, prefix)}<D:status>HTTP/1.1 ${code} ${dav.server.reason(code)}</D:status></D:response>"
@@ -162,11 +162,11 @@ priv fn describe(entry: dav.Entry, dead: [Property], query: Selection, prefix: s
     for name in wanted {
         if read_property(entry, dead, name, query.names) is .Some(value) {
             found.push(value)
-        } else {
+        } else if !minimal {
             missing.push(property_name(name))
         }
     }
-    let ok = if wanted.is_empty() {
+    let ok = if found.is_empty() && missing.is_empty() {
         "<D:propstat><D:prop/><D:status>HTTP/1.1 200 OK</D:status></D:propstat>"
     } else { property_group(found, "200 OK") }
     let miss = property_group(missing, "404 Not Found")
@@ -181,13 +181,15 @@ pub fn needs_listing(query: Selection) -> bool {
     false
 }
 
-pub fn selected(s: Store, entries: [dav.Entry], query: Selection, prefix: str) -> dav.Response {
+pub fn selected(s: Store, entries: [dav.Entry], query: Selection, prefix: str, prefs: Preferences = Preferences {}) -> dav.Response {
     let out = BEGIN
     for entry in entries {
         let dead = s.records.lookup(entry.path) ?? []
-        out.push(describe(entry, dead, query, prefix))
+        out.push(describe(entry, dead, query, prefix, prefs.minimal))
     }
-    result(out)
+    let response = result(out)
+    response.headers.push(applied(prefs))
+    response
 }
 
 pub fn remove(mut s: Store, path: str) {

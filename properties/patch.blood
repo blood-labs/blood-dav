@@ -72,7 +72,8 @@ priv fn plan(s: Store, entry: dav.Entry, body: [u8]) -> Option<Changes> {
     .Some(edits)
 }
 
-priv fn patch_result(entry: dav.Entry, edits: Changes, saved: bool, prefix: str) -> dav.Response {
+priv fn patch_result(entry: dav.Entry, edits: Changes, saved: bool, prefix: str, prefs: Preferences) -> dav.Response {
+    if saved && !edits.failed && prefs.minimal { return dav.Response { status: 204, headers: applied(prefs) } }
     let ok = ""
     let denied = ""
     let invalid = ""
@@ -100,22 +101,22 @@ priv fn publish(mut s: Store, path: str, items: Vec<Property>) {
     else { s.records.insert(path.clone(), items.clone()) }
 }
 
-pub fn patch(mut s: Store, entry: dav.Entry, body: [u8], prefix: str = "") -> dav.Response {
+pub fn patch(mut s: Store, entry: dav.Entry, body: [u8], prefix: str = "", prefs: Preferences = Preferences {}) -> dav.Response {
     let .Some(edits) = plan(s, entry, body) else { return dav.Response { status: 400 } }
     if !edits.failed { publish(mut s, entry.path, edits.items) }
-    patch_result(entry, edits, true, prefix)
+    patch_result(entry, edits, true, prefix, prefs)
 }
 
 // Reject protected or invalid changes without touching the sidecar. If the
 // single snapshot cannot be persisted, none of its properties can be saved.
-pub fn patch_saved(mut s: Store, entry: dav.Entry, body: [u8], root: str, prefix: str = "") -> dav.Response needs { std.sys.Fs } {
-    if root.is_empty() { return patch(mut s, entry, body, prefix) }
+pub fn patch_saved(mut s: Store, entry: dav.Entry, body: [u8], root: str, prefix: str = "", prefs: Preferences = Preferences {}) -> dav.Response needs { std.sys.Fs } {
+    if root.is_empty() { return patch(mut s, entry, body, prefix, prefs) }
     let .Some(edits) = plan(s, entry, body) else { return dav.Response { status: 400 } }
     if !edits.failed {
         let next = s.clone()
         publish(mut next, entry.path, edits.items)
-        if !save(next, root) { return patch_result(entry, edits, false, prefix) }
+        if !save(next, root) { return patch_result(entry, edits, false, prefix, prefs) }
         s = next
     }
-    patch_result(entry, edits, true, prefix)
+    patch_result(entry, edits, true, prefix, prefs)
 }
