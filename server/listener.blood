@@ -100,18 +100,34 @@ priv struct ReplyTo {
     selected: Option<u64> = .None,
 }
 
+// A connection takes exclusive ownership of this worker's scratch space.
+// The next client starts with an empty input and a fresh deadline.
+priv struct WorkerIO {
+    waits: WaitQueue = WaitQueue {},
+    input: std.bytes.Bytes = std.bytes.Bytes.new(),
+    second: u64 = 0,
+    date: str = "",
+}
+
+priv fn set_date(mut io: WorkerIO, second: u64) {
+    if io.second != second || io.date.is_empty() {
+        io.second = second
+        io.date = dav.dates.format(second)
+    }
+}
+
 priv fn send(mut conn: Connection, reply: dav.Response, close: bool, target: ReplyTo, app: std.sync.Mutex<dav.app.Server>)
     needs { std.sys.Poll, std.sys.Net, std.sys.Clock } fails { std.sys.IoError } {
     let now = std.sys.Clock.wall().ns
-    let date = dav.dates.format(if now < 0 { 0 } else { (now / 1000000000).to_u64() })
+    set_date(mut conn.io, if now < 0 { 0 } else { (now / 1000000000).to_u64() })
     let discovery = if target.method is .Options { app.with { state => dav.app.class_header(state, target.selected) } } else { "" }
     let no_body = reply.status == 204 || reply.status == 304
     let size = if reply.body is .File { length, .. } { length } else { reply.buffered().len() }
     let length = if no_body { "" } else { "Content-Length: ${reply.head_length ?? size}\r\n" }
     let connection = if close { "Connection: close\r\n" } else { "" }
-    let head = "HTTP/1.1 ${reply.status} ${reason(reply.status)}\r\nDate: ${date}\r\n${discovery}${target.cors}${reply.headers}${length}${connection}\r\n"
+    let head = "HTTP/1.1 ${reply.status} ${reason(reply.status)}\r\nDate: ${conn.io.date}\r\n${discovery}${target.cors}${reply.headers}${length}${connection}\r\n"
     let body = if target.method is .Head || no_body { b"" } else { reply.buffered() }
-    if conn.plain is .Some(fd) { return send_plain(fd, conn.opened, head, body)? }
+    if conn.plain is .Some(fd) { return send_plain(mut conn.io.waits, fd, conn.opened, head, body)? }
     write_bytes(mut conn, head)?
     if !body.is_empty() { write_bytes(mut conn, body)? }
 }
@@ -120,7 +136,11 @@ priv fn send(mut conn: Connection, reply: dav.Response, close: bool, target: Rep
 // serialized. Reading uploads and sending replies never hold the shared lock.
 priv fn serve(mut conn: Connection, app: std.sync.Mutex<dav.app.Server>, stop: std.tasks.CancelToken, logging: LogMode)
     needs { std.sys.Stdio, std.sys.Poll, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks } fails { std.sys.IoError } {
-    let buf = std.bytes.Bytes.new()
+    let buf = std.mem.replace(mut conn.io.input, std.bytes.Bytes.new())
+    defer {
+        buf.zeroize()
+        conn.io.input = move buf
+    }
     let count: u64 = 0
     while count < REQUESTS && !stop.is_cancelled() {
         if buf.is_empty() && receive(mut conn, mut buf, dav.protocol.MAX_HEAD)? == 0 { return }
@@ -163,6 +183,8 @@ priv fn close_listener(move listener: Listener) needs { std.sys.Net } {
 // slices. Keep a single interruptible accept on the listener instead.
 priv fn worker(listener: std.sync.Mutex<Listener>, app: std.sync.Mutex<dav.app.Server>, stop: std.tasks.CancelToken, logging: LogMode)
     needs { std.sys.Stdio, std.sys.Poll, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
+    let io = WorkerIO {}
+    defer { close_queue(move io.waits) }
     loop {
         let next: Option<Incoming> = listener.with { mut socket =>
             if stop.is_cancelled() { .None } else {
@@ -179,7 +201,9 @@ priv fn worker(listener: std.sync.Mutex<Listener>, app: std.sync.Mutex<dav.app.S
         if connected.plain.is_some() {
             defer { disconnect(move connected) }
             // Socket errors and timeouts end only this connection.
+            connected.io = move io
             serve(mut connected, app, stop, logging) ?? ()
+            io = std.mem.replace(mut connected.io, WorkerIO {})
             continue
         }
         // TLS keeps the task timeout through close_notify.
