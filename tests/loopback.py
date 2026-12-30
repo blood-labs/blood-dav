@@ -93,6 +93,20 @@ class Loopback(unittest.TestCase):
                 self.assertIn("PROPFIND", reply.headers["Allow"])
                 reply.read()
 
+    def test_fresh_connection_after_partial_headers(self):
+        # Exercise more connections than workers and both sides of a read wait.
+        # Unfinished headers from a closed socket stay with that connection.
+        for _ in range(12):
+            with socket.create_connection(("127.0.0.1", self.port), timeout=TIMEOUT) as conn:
+                conn.sendall(b"OPTIONS * HTTP/1.1\r\nHost: local")
+                self.assertFalse(select.select([conn], [], [], 0.01)[0])
+                conn.shutdown(socket.SHUT_WR)
+                with http.client.HTTPResponse(conn) as reply:
+                    reply.begin()
+                    self.assertEqual(reply.status, 400)
+                    reply.read()
+            self.assertEqual(self.request("PROPFIND", "/", Depth="0")[0], 207)
+
     def test_split_request(self):
         with socket.create_connection(("127.0.0.1", self.port), timeout=TIMEOUT) as conn:
             conn.sendall(b"PROPFIND / HTTP/1.1\r\nHost: localhost\r\nDep")
