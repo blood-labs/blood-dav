@@ -1,0 +1,156 @@
+namespace dav.sync
+
+// RFC 6578 §§3.2–3.5. History is private to one served root. Record names,
+// including temporary creations and removals, never file contents. The
+// request mutex covers both publication and report generation.
+priv const CAPACITY: u64 = 4096
+
+priv struct Change {
+    path: str,
+    dir: bool,
+    removed: bool = false,
+}
+
+pub struct History {
+    priv epoch: str = "",
+    priv base: u64 = 0,
+    priv log: Vec<Change> = [],
+}
+
+pub fn init() -> History { History {} }
+
+pub fn start(mut h: History) -> bool needs { std.sys.Random } {
+    if !h.epoch.is_empty() { return true }
+    let .Ok(id) = try std.Uuid.v4() else { return false }
+    h.epoch = id.text()
+    true
+}
+
+priv fn version(h: History, path: str) -> u64 {
+    let i = h.log.len()
+    while i > 0 {
+        if dav.paths.within(h.log[i - 1].path, path) { return h.base + i }
+        i -= 1
+    }
+    h.base
+}
+
+// Opaque URI, scoped to the process, root, canonical collection and revision.
+// Authentication and access control are always evaluated independently.
+priv fn uri(h: History, path: str, rev: u64) -> str {
+    let key = std.enc.base64_str(std.crypto.sha256("${h.epoch}:${rev}:${path}"), .UrlNoPad)
+    "urn:blood-dav:sync:${rev}:${key}"
+}
+
+pub fn token(h: History, path: str) -> str {
+    uri(h, path, version(h, path))
+}
+
+pub fn current(h: History, path: str, value: str) -> bool {
+    !h.epoch.is_empty() && value.starts_with("urn:blood-dav:sync:") && value == token(h, path)
+}
+
+pub fn since(h: History, path: str, value: str) -> Option<u64> {
+    let fields = value.split(":")
+    if fields.len() != 5 || h.epoch.is_empty() { return .None }
+    let parsed: Option<u64> = try std.num.parse_u64(fields[3])
+    let .Some(rev) = parsed else { return .None }
+    if rev < h.base || rev > h.base + h.log.len() || value != uri(h, path, rev) { return .None }
+    // Deleting and recreating a collection invalidates its old identity.
+    let index = rev - h.base
+    for i in index..h.log.len() {
+        if h.log[i].removed && dav.paths.within(path, h.log[i].path) { return .None }
+    }
+    .Some(index)
+}
+
+priv fn record(mut h: History, move change: Change) {
+    if h.log.len() == CAPACITY {
+        h.log = h.log.slice(CAPACITY / 4, CAPACITY)
+        h.base += CAPACITY / 4
+    }
+    h.log.push(move change)
+}
+
+priv fn listing(mut h: History, path: str, mode: dav.app.DirectoryIndex) {
+    if mode is .Disabled { return }
+    let parent = std.path.parent(path) ?? "/"
+    if parent != "/" { record(mut h, Change { path: parent, dir: true }) }
+}
+
+pub fn changed(mut h: History, path: str, dir: bool, mode: dav.app.DirectoryIndex) {
+    if h.epoch.is_empty() { return }
+    record(mut h, Change { path: path.clone(), dir })
+    listing(mut h, path, mode)
+}
+
+pub struct Batch {
+    priv entries: Vec<Change> = [],
+    priv incomplete: bool = false,
+}
+
+pub fn empty() -> Batch { Batch {} }
+
+// Preserve names before a subtree disappears. Never let an incomplete scan
+// stand for a complete change list or block an otherwise valid mutation.
+pub fn capture(h: History, files: dav.storage.Store, path: str) -> Batch needs { std.sys.Fs } {
+    let batch = Batch {}
+    if h.epoch.is_empty() || !dav.storage.mapped(files, path, false) { return batch }
+    batch.entries.push(Change { path: path.clone(), dir: dav.storage.mapped(files, path, true) })
+    let i: u64 = 0
+    while i < batch.entries.len() {
+        if batch.entries[i].dir {
+            let .Ok(children) = try dav.storage.list(files, batch.entries[i].path, false) else {
+                return Batch { incomplete: true }
+            }
+            for child in move children {
+                if batch.entries.len() >= CAPACITY { return Batch { incomplete: true } }
+                batch.entries.push(Change { path: child.path, dir: child.dir })
+            }
+        }
+        i += 1
+    }
+    batch
+}
+
+@derive(Copy)
+pub enum Action { Removed, Added }
+
+pub fn publish(mut h: History, move batch: Batch, action: Action, mode: dav.app.DirectoryIndex) {
+    if h.epoch.is_empty() { return }
+    if batch.incomplete {
+        h.base += h.log.len() + 1
+        h.log = []
+        return
+    }
+    if !batch.entries.is_empty() { listing(mut h, batch.entries[0].path, mode) }
+    for entry in move batch.entries {
+        entry.removed = action is .Removed
+        record(mut h, move entry)
+    }
+}
+
+// Last change wins for a reused name. An absent ancestor is sufficient
+// evidence for the deletion of its entire subtree (RFC 6578 §3.5.2).
+pub fn delta(h: History, files: dav.storage.Store, path: str, index: u64, deep: bool)
+    -> Option<Vec<dav.Entry>> needs { std.sys.Fs } {
+    let latest = Map.new<str, u64>()
+    for i in index..h.log.len() {
+        let key = h.log[i].path
+        if key == path || !dav.paths.within(key, path) { continue }
+        if deep || (std.path.parent(key) ?? "/") == path { latest.insert(key.clone(), i) }
+    }
+    let entries = Vec.new<dav.Entry>()
+    for key in latest.keys_view() {
+        let .Ok(i) = try latest.get(key) else { return .None }
+        let change = h.log[i]
+        if change.removed {
+            if deep && !dav.storage.mapped(files, std.path.parent(key) ?? "/", true) { continue }
+            entries.push(dav.Entry { path: key.clone(), dir: change.dir, modified: 0, listing_error: 404 })
+        } else {
+            let .Some(entry) = dav.storage.stat(files, key) else { return .None }
+            entries.push(entry)
+        }
+    }
+    .Some(entries)
+}

@@ -6,9 +6,26 @@ By default all callers share an anonymous identity. For local tests, set `BLOOD_
 
 The root reserves `.blood-dav` for staging, properties and optional lock state. Keep other processes from changing the served tree. The filesystem backend uses paths and assumes an exclusive writer, stable directory components and unambiguous names. The server uses macOS volume lookup for case and Unicode spellings. Use a case-sensitive Linux filesystem. By default locks end on restart. Use [persistent locks](persistent-locks.md) to keep them on disk. A disk restart preserves published files and dead properties. See [recovery](property-recovery.md) before intervening after an interrupted operation.
 
+## Sync a collection
+
+On either store, request `DAV:supported-report-set` and `DAV:sync-token` explicitly with PROPFIND. The [RFC 6578 sync report](https://www.rfc-editor.org/rfc/rfc6578.html#section-3.2) works on writable and read-only collections. Send REPORT to the collection with `Depth: 0`, `Content-Type: application/xml` and this body.
+
+```xml
+<sync-collection xmlns="DAV:">
+  <sync-token/><sync-level>1</sync-level>
+  <prop><getetag/><getlastmodified/></prop>
+</sync-collection>
+```
+
+The first report lists children. Use `infinite` for all descendants. Save the top-level token from the 207 response and send it inside `sync-token` next time to get changes. A 404 response for an href removes that member and any descendants. A missing property inside a propstat only concerns that property. A tagged WebDAV `If` condition can require the collection’s current token before a write.
+
+- Each root retains up to 4,096 path changes in memory once sync starts. A restart, lost history or replacement of the collection can produce 403 with `DAV:valid-sync-token`. Restart with an empty token. Tokens are specific to the root and collection.
+- Reports are atomic, with at most 50,000 results. If a `DAV:limit/DAV:nresults` value is too small, retry with a larger limit after 507 with `DAV:number-of-matches-within-limits`. This version has no pagination.
+- Only server-managed changes are tracked. Lock refreshes, expiry and quota changes alone do not produce updates. Use [the loopback tests](../tests/collection_sync.py) to check the contract.
+
 ## Compact responses
 
-With [RFC 8144](https://www.rfc-editor.org/rfc/rfc8144.html) `Prefer: return=minimal`, PROPFIND omits missing properties and PROPPATCH returns 204 on complete success. Failures retain their per-property detail. Add `depth-noroot` to a Depth 1 or infinity PROPFIND to list just the descendants. For example, use `Prefer: return=minimal, depth-noroot`. Check `Preference-Applied` to see which choices the server honored.
+With [RFC 8144](https://www.rfc-editor.org/rfc/rfc8144.html) `Prefer: return=minimal`, PROPFIND and sync REPORT omit missing properties and PROPPATCH returns 204 on complete success. Failures retain their per-property detail. Add `depth-noroot` to a Depth 1 or infinity PROPFIND to list just the descendants. For example, use `Prefer: return=minimal, depth-noroot`. Check `Preference-Applied` to see which choices the server honored.
 
 ## Preserve upload times
 

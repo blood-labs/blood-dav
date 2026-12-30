@@ -161,7 +161,7 @@ class Protected(Server):
         self.assertEqual(self.expect(200, "GET", "/document", Authorization=auth)[1], b"initial")
         h, _ = self.expect(200, "OPTIONS", "/", Authorization=auth)
         self.assertNotIn("DAV", h)
-        self.assertEqual(h["Allow"], "OPTIONS, GET, HEAD, PROPFIND")
+        self.assertEqual(h["Allow"], "OPTIONS, GET, HEAD, PROPFIND, REPORT")
 
 
 class Prefixed(Server):

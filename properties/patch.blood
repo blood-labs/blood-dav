@@ -73,7 +73,7 @@ priv fn plan(s: Store, entry: dav.Entry, body: [u8]) -> Option<Changes> {
 }
 
 priv fn patch_result(entry: dav.Entry, edits: Changes, saved: bool, prefix: str, prefs: Preferences) -> dav.Response {
-    if saved && !edits.failed && prefs.minimal { return dav.Response { status: 204, headers: applied(prefs) } }
+    if saved && !edits.failed && prefs.minimal { return dav.Response { status: 204, headers: applied(prefs), properties_saved: true } }
     let ok = ""
     let denied = ""
     let invalid = ""
@@ -93,7 +93,9 @@ priv fn patch_result(entry: dav.Entry, edits: Changes, saved: bool, prefix: str,
     out.push(property_group(full, "507 Insufficient Storage"))
     out.push(property_group(ok, if edits.failed { "424 Failed Dependency" } else { "200 OK" }))
     out.push("</D:response>")
-    result(out)
+    let response = result(out)
+    response.properties_saved = saved && !edits.failed
+    response
 }
 
 priv fn publish(mut s: Store, path: str, items: Vec<Property>) {

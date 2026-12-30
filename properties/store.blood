@@ -44,6 +44,12 @@ priv fn equal(left: Name, right: Name) -> bool {
 }
 
 priv fn live_value(entry: dav.Entry, local: str) -> Option<str> {
+    if entry.dir && local == "sync-token" && !entry.sync_token.is_empty() {
+        return .Some(escaped(entry.sync_token))
+    }
+    if entry.dir && local == "supported-report-set" {
+        return .Some("<D:supported-report><D:report><D:sync-collection/></D:report></D:supported-report>")
+    }
     if local == "resourcetype" {
         return .Some(if entry.dir { "<D:collection/>" } else { "" })
     }
@@ -86,6 +92,7 @@ priv fn read_property(entry: dav.Entry, dead: [Property], name: Name, names_only
         }
     }
     if name.ns == "DAV:" {
+        if names_only && entry.dir && name.local == "sync-token" { return .Some(property_name(name)) }
         let .Some(value) = live_value(entry, name.local) else { return .None }
         if names_only { return .Some(property_name(name)) }
         return .Some("<D:${name.local}>${value}</D:${name.local}>")
@@ -149,6 +156,10 @@ priv fn describe(entry: dav.Entry, dead: [Property], query: Selection, prefix: s
             if entry.dir && !entry.html && (local == "getcontenttype" || local == "getcontentlength") { continue }
             wanted.push(dav_name(local))
         }
+        if query.names && entry.dir {
+            wanted.push(dav_name("sync-token"))
+            wanted.push(dav_name("supported-report-set"))
+        }
         // RFC 4331 section 2 includes quota names in propname but skips allprop.
         if query.names && entry.dir && entry.quota.is_some() {
             wanted.push(dav_name("quota-used-bytes"))
@@ -181,12 +192,13 @@ pub fn needs_listing(query: Selection) -> bool {
     false
 }
 
-pub fn selected(s: Store, entries: [dav.Entry], query: Selection, prefix: str, prefs: Preferences = Preferences {}) -> dav.Response {
+pub fn selected(s: Store, entries: [dav.Entry], query: Selection, prefix: str, prefs: Preferences = Preferences {}, sync_token: str = "") -> dav.Response {
     let out = BEGIN
     for entry in entries {
         let dead = s.records.lookup(entry.path) ?? []
         out.push(describe(entry, dead, query, prefix, prefs.minimal))
     }
+    if !sync_token.is_empty() { out.push("<D:sync-token>${escaped(sync_token)}</D:sync-token>") }
     let response = result(out)
     response.headers.push(applied(prefs))
     response

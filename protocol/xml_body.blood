@@ -70,7 +70,7 @@ priv fn normalize_xml(mut body: Vec<u8>, media: str) fails { Rejected } {
 pub fn unsupported_coding(r: dav.Request) -> bool {
     let .Some(encoding) = r.headers.get_view("content-encoding") else { return false }
     let method = r.method
-    if method != "PUT" && method != "PATCH" && method != "PROPFIND" && method != "PROPPATCH" && method != "LOCK" { return false }
+    if method != "PUT" && method != "PATCH" && method != "REPORT" && method != "PROPFIND" && method != "PROPPATCH" && method != "LOCK" { return false }
     !encoding.eq_ignore_ascii_case("identity")
 }
 
@@ -81,7 +81,7 @@ pub fn prepare_body(mut r: dav.Request) fails { Rejected } {
     if r.body.is_empty() && method != "PUT" { return }
     if unsupported_coding(r) { fail Rejected { status: 415 } }
     if method == "PUT" { return }
-    if method == "PROPFIND" || method == "PROPPATCH" || method == "LOCK" {
+    if method == "REPORT" || method == "PROPFIND" || method == "PROPPATCH" || method == "LOCK" {
         normalize_xml(mut r.body, r.headers.get("content-type") ?? "")?
     } else if method == "OPTIONS" || method == "GET" || method == "HEAD" ||
         method == "MKCOL" || method == "DELETE" || method == "COPY" || method == "MOVE" || method == "UNLOCK" {
