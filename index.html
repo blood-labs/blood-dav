@@ -25,7 +25,7 @@
   <link rel="icon" type="image/svg+xml" href="assets/drop.svg">
   <link rel="preload" href="assets/jersey-10.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="assets/geist.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="style.css?v=0.7.0">
+  <link rel="stylesheet" href="style.css?v=0.7.0-1">
   <script defer src="page.js?v=0.7.0"></script>
 </head>
 <body id="top">
@@ -139,6 +139,7 @@
       <div class="setup">
         <div class="setup-options" role="group" aria-label="Setup method">
           <button type="button" data-mode="terminal" aria-pressed="true"><svg class="icon" aria-hidden="true"><use href="#terminal"/></svg>Terminal</button>
+          <button type="button" data-mode="curl" aria-pressed="false">curl</button>
           <button type="button" data-mode="ci" aria-pressed="false">AI for CI</button>
           <button type="button" data-mode="tailscale" aria-pressed="false">AI for Tailscale</button>
         </div>
@@ -148,6 +149,33 @@
             <div class="snippet"><code class="command"><span>./blood-dav</span> <span>--memory</span> <span>--browse</span> <span>--upload</span> <span>--port 0</span></code></div>
             <p>If macOS blocks blood-dav, verify its source and checksum first. In System Settings → Privacy & Security, select <strong>Allow Anyway</strong> for blood-dav. Run the command again, choose <strong>Open Anyway</strong> and authenticate.</p>
             <p>Open the printed URL, choose a test file and select <strong>Upload</strong>. Select <strong>Refresh folder</strong> and click the file name to download it. Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop the server and discard the files.</p>
+          </div>
+          <div class="mode" id="curl-mode" hidden>
+            <p>Paste into a terminal on Apple Silicon (macOS 15+) or Linux (x86-64 or Arm64). This downloads v0.7.0, verifies its SHA-256 checksum and starts a local server in memory.</p>
+            <div class="snippet"><code class="command">sh -eu &lt;&lt;'DAV'
+case "$(uname -s)-$(uname -m)" in
+  Darwin-arm64)  target=macos-arm64 ;;
+  Linux-x86_64)  target=x86_64-linux-musl ;;
+  Linux-aarch64) target=aarch64-linux-musl ;;
+  *) echo "Unsupported platform" &gt;&amp;2; exit 1 ;;
+esac
+version=v0.7.0
+url=https://github.com/blood-labs/blood-dav/releases/download/$version
+pkg=blood-dav-$version-$target
+tmp=$(mktemp -d /tmp/blood-dav.XXXXXXXX)
+cd "$tmp"
+trap 'rm -r "$tmp"' EXIT
+curl -qfsSL --fail-early --proto '=https' -O "$url/$pkg.tar.gz" -O "$url/SHA256SUMS"
+grep -F "  $pkg.tar.gz" SHA256SUMS &gt; checksum
+if command -v sha256sum &gt;/dev/null; then
+  sha256sum -c checksum
+else
+  shasum -a 256 -c checksum
+fi
+tar -xzf "$pkg.tar.gz"
+"./$pkg/blood-dav" --memory --browse --upload --port 0
+DAV</code></div>
+            <p>Open the printed URL in your browser. Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop the server and remove the temporary files.</p>
           </div>
           <div class="mode" id="ci-mode" hidden>
             <p>Give your coding agent this prompt to try blood-dav in an existing WebDAV test suite.</p>
