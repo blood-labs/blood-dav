@@ -38,8 +38,11 @@ def orders(names, cycles):
 
 class Client(ci.Client):
     measuring = False
+    typed = False
 
     def request(self, method, path, *args, **kwargs):
+        if self.typed and method == "PUT":
+            kwargs["Content-Type"] = "text/plain"
         start = ci.CLOCK()
         response = super().request(method, path, *args, **kwargs)
         if self.measuring:
@@ -75,12 +78,13 @@ def ready(client, handle):
 
 
 @contextmanager
-def server(binary, root, row):
+def server(binary, root, row, storage="disk"):
     """Match ci.exercise, substituting kqueue on macOS and collecting method times."""
     with socket.socket() as probe:
         probe.bind((ci.HOST, 0))
         port = probe.getsockname()[1]
-    cmd = ci.command("blood-dav", binary, root, port, None, None)
+    target = "--memory" if storage == "memory" else root
+    cmd = ci.command("blood-dav", binary, target, port, None, None)
     env = ci.environment(root.parent)
     with (root.parent / "diagnostic").open("wb") as log:
         launch = ci.CLOCK()
@@ -109,14 +113,15 @@ def server(binary, root, row):
         row["port_released"] = True
 
 
-def trial(binary, directory, validate=False):
+def trial(binary, directory, storage, typed, validate=False):
     row = {"result": "failed"}
     start = ci.CLOCK()
     try:
         with tempfile.TemporaryDirectory(dir=directory, prefix="dav-") as tmp:
             root = Path(tmp) / "files"
             root.mkdir()
-            with server(binary, root, row) as client:
+            with server(binary, root, row, storage) as client:
+                client.typed = typed
                 if validate:
                     client.validators(row)
                     ci.require(row["passed"], "conditional write checks failed")
@@ -126,6 +131,8 @@ def trial(binary, directory, validate=False):
                     work = ci.CLOCK()
                     client.fixture(root)
                     row["work_ms"] = ci.ms(work)
+            if storage == "memory":
+                ci.require(not any(root.iterdir()), "memory fixture populated the disk root")
         ci.require(not Path(tmp).exists(), "fixture still exists")
         row["result"] = "ok"
     except (OSError, ValueError, http.client.HTTPException, ParseError) as error:
@@ -178,14 +185,14 @@ def table(summary):
         print("|", name, "|", " | ".join(cells), "|")
 
 
-def measure(binaries, directory, sequence):
-    results = {name: dict(validators=trial(binary, directory, validate=True), samples=[])
+def measure(binaries, directory, sequence, storage, typed):
+    results = {name: dict(validators=trial(binary, directory, storage, typed, validate=True), samples=[])
                for name, binary in binaries.items()}
     if not all(complete(r["validators"]) for r in results.values()):
         return results
     for order in sequence:
         for name in order:
-            results[name]["samples"].append(trial(binaries[name], directory))
+            results[name]["samples"].append(trial(binaries[name], directory, storage, typed))
     return results
 
 
@@ -204,6 +211,8 @@ def main():
     parser.add_argument("--baseline", type=Path, required=True, help="v0.5.0 binary")
     parser.add_argument("--previous", type=Path, help="also include v0.6.0")
     parser.add_argument("--candidate", type=Path, required=True)
+    parser.add_argument("--storage", choices=("disk", "memory"), default="disk")
+    parser.add_argument("--typed", action="store_true", help="send Content-Type text/plain on PUT")
     parser.add_argument("--cycles", type=int, default=36)
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
@@ -221,7 +230,8 @@ def main():
     report = dict(schema=1, run=os.getenv("GITHUB_RUN_ID"), attempt=os.getenv("GITHUB_RUN_ATTEMPT"),
                   image=os.getenv("ImageOS"), image_version=os.getenv("ImageVersion"),
                   system=platform.system(), kernel=platform.release(), architecture=platform.machine(),
-                  workload=dict(storage="disk", connections="close", files=len(ci.FILES),
+                  workload=dict(storage=args.storage, connections="close", files=len(ci.FILES),
+                                put_content_type="text/plain" if args.typed else None,
                                 bytes_per_file=len(ci.FILES["/file-0"]), requests=42, auth="none"),
                   python=platform.python_version(), driver_sha256=ci.digest(Path(__file__)),
                   fixture_sha256=ci.digest(Path(ci.__file__)), seed=SEED, cycles=args.cycles,
@@ -229,9 +239,10 @@ def main():
     try:
         for name, binary in binaries.items():
             report["builds"][name] = identify(name, binary, directory)
-        report["disk"] = measure(binaries, directory, sequence)
-        summary = report["summary"] = compare(report["disk"], args.cycles)
-        print(f"### Fresh disk · {args.cycles} runs per build · p50 / p95 / p99 in ms\n")
+        report[args.storage] = measure(binaries, directory, sequence, args.storage, args.typed)
+        summary = report["summary"] = compare(report[args.storage], args.cycles)
+        label = "text/plain" if args.typed else "untyped"
+        print(f"### {args.storage} · {label} PUT · {args.cycles} runs per build · p50 / p95 / p99 in ms\n")
         table(summary)
         report["valid"] = True
     except (OSError, subprocess.SubprocessError, ValueError) as error:
