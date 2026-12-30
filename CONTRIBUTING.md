@@ -31,6 +31,8 @@ git diff --exit-code HEAD -- package.blood package.lock
 
 `make check` runs type checks, lint, native tests, CLI checks and the HTTP suites. `make check-release` builds the optimized executable, runs the HTTPS suite and repeats the native, CLI and HTTP checks in release mode. Both check that the executable version matches [package.blood](package.blood).
 
+Run `make lint` for a quick check. Both `make check` and Linux CI run this target. The [project rules](blood-lint.json) enable Blood’s extended naming checks. The [check script](scripts/check_blood.py) rejects advisories, unused definitions and native tests outside sibling `*_tests.blood` files. It uses the compiler’s test list, so examples in comments and strings do not count.
+
 The [Linux workflow](.github/workflows/linux.yml) tests pull requests into both `integration` and `main`, including drafts and retargeted PRs. It also checks that the Ubuntu release builds require only `libc.so.6` as a direct shared library. The [static Linux snapshots](scripts/README.md), [Litmus matrix](docs/conformance.md) and [client checks](docs/clients.md) have separate procedures.
 
 ## Test a private listener on disposable Linux

@@ -1,6 +1,6 @@
 BLOOD = blood
 
-.PHONY: build test check check-http release check-tls check-release
+.PHONY: build test lint check check-http release check-tls check-release
 
 build:
 	mkdir -p build
@@ -9,9 +9,12 @@ build:
 test:
 	$(BLOOD) test
 
+lint:
+	python3 -B scripts/check_blood.py $(BLOOD)
+
 check:
 	$(BLOOD) check
-	$(BLOOD) lint
+	$(MAKE) lint
 	$(MAKE) test build
 	$(MAKE) check-http
 
