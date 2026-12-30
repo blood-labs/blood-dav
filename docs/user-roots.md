@@ -27,6 +27,6 @@ Alice can read and write in `work`. Bob can only read in `notes`. A request for 
 - On disk, pre-create each directory directly inside the parent with the exact spelling. The server refuses missing directories, symlinks and duplicate directory identities before listening. Keep these trees independent, without shared hard links, overlapping mounts or external writers.
 - Keep the mapping set on every run that uses this parent. **Omitting the variable restores shared access to the entire parent.** To change accounts or modes, restart with the complete mapping.
 
-The server selects the root for each authenticated request before reading uploads. Listings, copy and move destinations, metadata, validators and locks all use that root. Each disk folder has its own private `.blood-dav` state. Files and properties persist on disk, while locks and in-memory files expire on restart.
+The server selects the root for each authenticated request before reading uploads. Listings, copy and move destinations, metadata, validators and locks all use that root. Each disk folder has its own private `.blood-dav` state. Disk files and properties survive restarts. Enable [persistent locks](persistent-locks.md) to keep unexpired locks in each disk folder. Memory stores always start empty.
 
 [CORS preflights](authentication.md#browser-access-with-cors) run before authentication. The listener can allow a write preflight if any account can write. The actual request still checks that account's access, so a read-only user receives `403` for a write.

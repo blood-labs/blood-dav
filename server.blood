@@ -7,6 +7,7 @@ pub struct Options {
     pub index: dav.app.DirectoryIndex,
     pub tags: dav.app.EntityTags,
     pub quota: Option<u64> = .None,
+    pub persist_locks: bool = false,
 }
 
 priv const WORKERS: u64 = 8
@@ -206,7 +207,14 @@ pub fn run(ip: std.sys.Ipv4Addr, port: u16, root: str, prefix: str, options: Opt
     let auth = dav.auth.config(config.is_some())?
     let active: Vec<std.sys.Ipv4Addr> = if loopback(ip) { [] } else { std.sys.Net.local_addrs()? }
     let address = endpoint(ip, port, auth, active)?
-    let app = std.sync.Mutex.new(dav.app.init(root, options, move auth, prefix)?)
+    let initial = try { dav.app.init(root, options, move auth, prefix)? } catch {
+        dav.app.InvalidLocks {} => {
+            std.sys.Stdio.write_err_bytes("blood-dav: cannot restore locks. Check --persist-locks, the clock, root and account mapping. See docs/persistent-locks.md.\n")?
+            return 1
+        },
+        _ => ?,
+    }
+    let app = std.sync.Mutex.new(move initial)
     defer { let _ = std.sync.Mutex.into_inner(move app) }
     let socket = std.sys.Net.listen(address, std.sys.ListenOptions { backlog: 64 })?
     let listener = std.sync.Mutex.new(Listener { fd: move socket, config: std.Option.take(mut config) })

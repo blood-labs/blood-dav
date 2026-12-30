@@ -1,0 +1,42 @@
+namespace dav.locks
+
+test "restore subtracts elapsed time, ignores expired locks and rejects a clock rollback" {
+    provide { std.sys.Host } {
+        let files = dav.storage.open("")?
+        let input = Book {}
+        input.active.push(Lock { path: "/", collection: true, deep: true, shared: false,
+            token: "urn:uuid:00000000-0000-4000-8000-000000000001", owner: "", until: 120 })
+        let .Some(data) = snapshot(input, 20, 1000) else { assert false; return }
+        let restarted = Book {}
+        assert restore(mut restarted, files, [], data, 10, 1099)
+        assert restarted.active.len() == 1 && restarted.active[0].until == 11
+        let expired = Book {}
+        assert restore(mut expired, files, [], data, 10, 1100) && expired.active.is_empty()
+        assert !restore(mut expired, files, [], data, 10, 999)
+        assert !restore(mut expired, files, [], b"broken", 10, 1100)
+    }
+}
+
+test "a pending namespace change recovers only the unaffected locks" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("dav-locks-")?
+        defer { temp.close() ?? () }
+        let files = dav.storage.open(temp.path())?
+        let book = load(files, true, "anonymous", [])?
+        for path in ["/first", "/second"] {
+            assert dav.storage.put(mut files, path, b"data") == 201
+            let id = std.Uuid.v4()?
+            book.active.push(Lock { path: path.clone(), token: "urn:uuid:${id.text()}", owner: "",
+                deep: true, shared: false, until: std.sys.Clock.now() + 60000000000 })
+        }
+        assert save(book, CURRENT)?
+        assert stage(book, "/first", "")?
+        assert finish(book, false)
+        assert load(files, true, "anonymous", [])?.active.len() == 2
+        assert stage(book, "/first", "")?
+        assert dav.storage.remove(mut files, "/first").code == 204
+        let recovered = load(files, true, "anonymous", [])?
+        assert recovered.active.len() == 1 && recovered.active[0].path == "/second"
+        assert load(files, true, "anonymous", [])?.active.len() == 1
+    }
+}

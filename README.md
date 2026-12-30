@@ -15,7 +15,7 @@ A WebDAV server for testing sync clients on macOS and Linux. Written in [Blood](
 - Give each account a [read-only or writable folder](docs/user-roots.md). Use [authenticated HTTPS](docs/authentication.md#choose-a-listener) for private network access.
 - Enable [HTML folder listings](docs/clients.md#browse-a-folder) and [CORS for trusted origins](docs/authentication.md#browser-access-with-cors).
 - Test clients with [storage quotas](docs/clients.md#test-a-storage-quota), [missing ETags](docs/clients.md#test-a-client-without-etags) or [compact request logs](docs/request-logging.md#method-and-status-only).
-- **Coming later** — [persistent locks on disk](https://github.com/blood-labs/blood-dav/issues/133) and a [browser upload form](https://github.com/blood-labs/blood-dav/issues/134).
+- **Source build** · [Keep disk locks across restarts](docs/persistent-locks.md). [Browser uploads](https://github.com/blood-labs/blood-dav/issues/134) are planned.
 
 [Compare seven WebDAV servers](docs/comparison.md)
 

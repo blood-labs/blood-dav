@@ -53,7 +53,7 @@ This comparison covers the [releases listed below](#versions-and-sources), inclu
 
 The [HTML file list](clients.md#browse-a-folder) supports browsing and downloading. There is no browser upload form. A compatible DAV client can [resume from a committed prefix](partial-uploads.md) but cannot overwrite arbitrary ranges. Locks expire on restart. [Request logs](request-logging.md) and [CORS](authentication.md#browser-access-with-cors) are opt-in.
 
-[Persistent locks](https://github.com/blood-labs/blood-dav/issues/133) and a [browser upload form](https://github.com/blood-labs/blood-dav/issues/134) are planned for a later release.
+The source build adds [persistent disk locks](persistent-locks.md). A [browser upload form](https://github.com/blood-labs/blood-dav/issues/134) is planned.
 
 ### rclone
 
