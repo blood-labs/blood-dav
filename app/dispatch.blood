@@ -142,13 +142,12 @@ pub fn handle(mut state: State, request: dav.Request) -> dav.Response needs { st
     let method = request.method
     if method == "OPTIONS" && request.target == "*" { return options(mut state, "*", .None, request) }
     let .Some(raw) = dav.paths.decode(request.target, request.prefix) else { return status(400) }
-    let .Some(path) = dav.storage.canonical(mut state.files, raw) else { return status(403) }
     let lookup: dav.storage.Lookup = if method == "GET" { .Download }
         else if method == "DELETE" && !request.headers.contains("if") &&
             !request.headers.contains("if-match") && !request.headers.contains("if-none-match") &&
             !request.headers.contains("if-unmodified-since") { .Metadata }
         else { .Validators }
-    let existing = dav.storage.stat(state.files, path, lookup)
+    let .Some((path, existing)) = dav.storage.resolve(mut state.files, raw, lookup) else { return status(403) }
     let dir = existing is .Some(item) && item.dir
     let trailing = dav.paths.trailing(request.target)
     if trailing && !dir {

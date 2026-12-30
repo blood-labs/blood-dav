@@ -107,9 +107,8 @@ priv fn allowed(path: str) -> bool {
 // F_GETPATH in Blood's Darwin filesystem provider gives the stored directory
 // spelling. For regular files the directory entry is authoritative. Do not
 // guess how a volume folds Unicode, or turn a hard link into another name.
-priv fn stored_leaf(mut cache: Names, dir: str, leaf: str, file: std.sys.Stat)
+priv fn stored_leaf(mut cache: Names, dir: str, stamp: std.sys.Stat, leaf: str, file: std.sys.Stat)
     -> Option<str> needs { std.sys.Fs } {
-    let .Ok(stamp) = try std.sys.Fs.stat(dir) else { return .None }
     let reusable = stamp.inode != 0 && stamp.changed.ns % 1000000 != 0 && stamp.modified.ns % 1000000 != 0
     if reusable && cache.stamp is .Some(old) && old == stamp && cache.files.contains(leaf) {
         return .Some(leaf.clone())
@@ -136,7 +135,18 @@ priv fn stored_leaf(mut cache: Names, dir: str, leaf: str, file: std.sys.Stat)
 pub fn canonical(mut s: Store, path: str) -> Option<str> needs { std.sys.Fs } {
     if !allowed(path) { return .None }
     if !s.stored_names || path == "/" { return .Some(path.clone()) }
+    let .Some((name, _)) = stored_path(mut s, path) else { return .None }
+    .Some(move name)
+}
+
+// On Darwin the name walk already needs every component, including
+// the parent stamp for stored_leaf. Return the leaf metadata with the name
+// so a lookup under this same lock need not walk the path a second time.
+priv fn stored_path(mut s: Store, path: str) -> Option<(str, Option<std.sys.Stat>)> needs { std.sys.Fs } {
     let cursor = s.root.clone()
+    let .Ok(directory) = try std.sys.Fs.stat(cursor) else { return .None }
+    if directory.kind != .Dir { return .None }
+    let found: Option<std.sys.Stat> = .None
     let consumed: u64 = 0
     let leaf = ""
     for name in path[1..].clone().split("/") {
@@ -150,12 +160,14 @@ pub fn canonical(mut s: Store, path: str) -> Option<str> needs { std.sys.Fs } {
         }
         if info.kind != .Dir && info.kind != .File { return .None }
         consumed += name.len() + 1
+        if consumed == path.len() { found = .Some(info) }
         if info.kind == .File {
-            let .Some(stored) = stored_leaf(mut s.names, cursor, name, info) else { return .None }
+            let .Some(stored) = stored_leaf(mut s.names, cursor, directory, name, info) else { return .None }
             leaf = "/${stored}"
             break
         }
         cursor = next
+        directory = info
     }
     let prefix = ""
     if cursor != s.root {
@@ -167,7 +179,7 @@ pub fn canonical(mut s: Store, path: str) -> Option<str> needs { std.sys.Fs } {
     let suffix = path[consumed..]
     let key = "${prefix}${leaf}${suffix}"
     if !allowed(key) { return .None }
-    .Some(key)
+    .Some((move key, found))
 }
 
 priv fn local(s: Store, path: str) -> str {
@@ -275,8 +287,20 @@ priv fn known_file(path: str, info: std.sys.Stat, data: [u8]) -> dav.Entry {
 @derive(Copy)
 pub enum Lookup { Validators, Metadata, Download }
 
+pub fn resolve(mut s: Store, path: str, mode: Lookup) -> Option<(str, Option<dav.Entry>)> needs { std.sys.Fs } {
+    if !allowed(path) { return .None }
+    if !s.stored_names || path == "/" { return .Some((path.clone(), lookup(s, path, mode))) }
+    let .Some((name, found)) = stored_path(mut s, path) else { return .None }
+    let item: Option<dav.Entry> = if found is .Some(info) { lookup_disk(s, name, info, mode) } else { .None }
+    .Some((move name, move item))
+}
+
 pub fn stat(s: Store, path: str, mode: Lookup = .Validators) -> Option<dav.Entry> needs { std.sys.Fs } {
     if !allowed(path) { return .None }
+    lookup(s, path, mode)
+}
+
+priv fn lookup(s: Store, path: str, mode: Lookup) -> Option<dav.Entry> needs { std.sys.Fs } {
     if s.root.is_empty() {
         let .Some(n) = s.nodes.get_view(path) else { return .None }
         return .Some(dav.Entry {
@@ -285,6 +309,10 @@ pub fn stat(s: Store, path: str, mode: Lookup = .Validators) -> Option<dav.Entry
         })
     }
     let .Ok(info) = try disk_stat(s, path) else { return .None }
+    lookup_disk(s, path, info, mode)
+}
+
+priv fn lookup_disk(s: Store, path: str, info: std.sys.Stat, mode: Lookup) -> Option<dav.Entry> needs { std.sys.Fs } {
     // A small GET can return the same verified bytes that supplied its ETag.
     // No cached body crosses request boundaries. Large files keep streaming.
     if mode is .Download && info.kind == .File && info.len <= 16384 {
@@ -384,6 +412,14 @@ priv fn publish(path: str, data: [u8]) needs { std.sys.Fs } fails { std.sys.IoEr
 priv fn put_status(s: Store, path: str) -> u16 needs { std.sys.Fs } {
     if !allowed(path) || path == "/" { return 403 }
     if !(kind(s, parent(path)) is .Some(.Dir)) { return 409 }
+    // The parent walk has checked every ancestor with lstat. The request
+    // mutex remains held through the leaf check and atomic publication.
+    if !s.root.is_empty() {
+        match try std.sys.Fs.stat(local(s, path)) {
+            .Ok(info) => return if info.kind == .File { 204 } else { 403 },
+            .Err(err) => return if err.kind == .NotFound { 201 } else { 403 },
+        }
+    }
     match kind(s, path) {
         .None => 201,
         .Some(.File) => 204,
@@ -454,6 +490,27 @@ priv fn member(s: Store, e: std.sys.IoError, physical: str, path: str) -> str ne
     child
 }
 
+// Removing one known leaf cannot change the spelling of its siblings.
+// Retain the directory index only for the exact pre-delete stamp. External
+// changes between requests invalidate it, as they do in stored_leaf.
+priv fn remove_file(mut s: Store, path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let file = local(s, path)
+    if s.stored_names && s.names.stamp is .Some(stamp) {
+        let folder = parent(path)
+        let dir = local(s, folder)
+        let offset = if folder == "/" { 1u64 } else { folder.len() + 1 }
+        let leaf = path[offset..]
+        if s.names.files.contains(leaf) && (try std.sys.Fs.stat(dir)) is .Ok(before) && before == stamp {
+            std.sys.Fs.remove(file)?
+            let _ = s.names.files.remove(leaf)
+            s.names.stamp = match try std.sys.Fs.stat(dir) { .Ok(after) => .Some(after), .Err(_) => .None }
+            return
+        }
+    }
+    s.names.stamp = .None
+    std.sys.Fs.remove(file)?
+}
+
 pub fn remove(mut s: Store, path: str) -> TreeResult needs { std.sys.Fs } {
     if !allowed(path) || path == "/" { return TreeResult { code: 403 } }
     let .Some(k) = kind(s, path) else { return TreeResult { code: 404 } }
@@ -461,14 +518,14 @@ pub fn remove(mut s: Store, path: str) -> TreeResult needs { std.sys.Fs } {
     if s.root.is_empty() {
         erase(mut s, path)
     } else if k == .File {
-        if (try std.sys.Fs.remove(local(s, path))) is .Err(e) { return TreeResult { code: status(e) } }
+        if (try remove_file(mut s, path)) is .Err(e) { return TreeResult { code: status(e) } }
     } else {
+        s.names.stamp = .None
         let dir = local(s, path)
         if (try retire(s.root, dir)) is .Err(e) {
             return TreeResult { code: status(e), member: member(s, e, dir, path) }
         }
     }
-    s.names.stamp = .None
     TreeResult { code: 204 }
 }
 
