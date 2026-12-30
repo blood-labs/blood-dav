@@ -39,6 +39,28 @@ BLOOD_DAV_TLS_KEY=/path/to/loopback-key.pem \
 
 Have the client trust the test CA explicitly and verify the hostname. The [TLS test](../tests/tls.py) creates its own throwaway certificate for 127.0.0.1 and never changes system trust.
 
+### Generate a loopback certificate on macOS
+
+Apple’s LibreSSL 3.3.6 can encode P-256 with explicit parameters. Blood 0.0.26 expects a named curve. Use `-pkeyopt ec_param_enc:named_curve` when creating the certificate and key. This example creates a one-day test identity in a private temporary folder. Run it from the repository root after building.
+
+```sh
+(
+  set -e
+  umask 077
+  tls_dir=$(mktemp -d "${TMPDIR:-/tmp}/blood-dav.XXXXXXXX")
+  trap 'rm -f "$tls_dir/server.key" "$tls_dir/server.crt"; rmdir "$tls_dir"' EXIT
+  /usr/bin/openssl req -x509 -newkey ec -nodes -days 1 \
+    -pkeyopt ec_paramgen_curve:prime256v1 -pkeyopt ec_param_enc:named_curve \
+    -subj /CN=localhost -addext 'subjectAltName=IP:127.0.0.1,DNS:localhost' \
+    -addext 'basicConstraints=critical,CA:FALSE' -addext 'extendedKeyUsage=serverAuth' \
+    -keyout "$tls_dir/server.key" -out "$tls_dir/server.crt"
+  BLOOD_DAV_TLS_CERT="$tls_dir/server.crt" BLOOD_DAV_TLS_KEY="$tls_dir/server.key" \
+    ./build/blood-dav --memory --port 0
+)
+```
+
+The server prints an HTTPS URL. Ctrl-C stops the process and removes the temporary certificate and key. If startup reports `could not load TLS identity`, check both paths and confirm the PEM chain matches the unencrypted key. The named-curve hint is one possible fix for an import error. The server exits before opening a listener or printing a URL.
+
 ## Browser access with CORS
 
 CORS is off by default. To let a browser application read responses, set `BLOOD_DAV_CORS_ORIGINS` to the exact origins of trusted **pages**. This example starts an anonymous, disposable collection for two development origins.

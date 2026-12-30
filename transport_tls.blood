@@ -6,8 +6,11 @@ priv fn tls_error() -> std.sys.IoError {
     std.sys.IoError { kind: .Invalid, path: "TLS" }
 }
 
+@derive(Copy)
+priv struct InvalidIdentity {}
+
 priv fn load_tls(root: str) -> Option<tls.TlsServer>
-    needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
+    needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError, InvalidIdentity } {
     let cert = std.sys.Env.var("BLOOD_DAV_TLS_CERT")
     let key = std.sys.Env.var("BLOOD_DAV_TLS_KEY")
     if cert.is_none() && key.is_none() { return .None }
@@ -26,9 +29,9 @@ priv fn load_tls(root: str) -> Option<tls.TlsServer>
     let secret = std.bytes.Bytes.new()
     defer { secret.zeroize() }
     std.sys.Fs.read_into(resolved, mut secret)?
-    let .Ok(id) = try tls.ServerIdentity.from_pem(chain, secret, []) else { fail tls_error() }
+    let .Ok(id) = try tls.ServerIdentity.from_pem(chain, secret, []) else { fail InvalidIdentity {} }
     let cfg = tls.ServerConfig { identities: [move id], fallback: .Some(0), alpn: ["http/1.1"] }
-    let .Ok(server) = try tls.TlsServer.from_config(move cfg) else { fail tls_error() }
+    let .Ok(server) = try tls.TlsServer.from_config(move cfg) else { fail InvalidIdentity {} }
     .Some(move server)
 }
 
