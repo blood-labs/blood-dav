@@ -40,6 +40,43 @@ priv fn plan_relocation(mut state: State, path: str, dir: bool, r: dav.Request)
     Relocation { dst, operation, overwrite }
 }
 
+// Keep prospective metadata and quota private until the filesystem and
+// both journals agree. COPY retires the destination, MOVE also the source.
+priv struct TreeJournal {
+    props: dav.properties.Store,
+    quota: Option<dav.Quota>,
+    locks_staged: bool,
+}
+
+priv fn stage_tree(mut state: State, move pending: dav.properties.Store, quota: Option<dav.Quota>,
+    path: str, other: Option<view str> = .None) -> Option<TreeJournal> needs { std.sys.Fs, std.sys.Clock } {
+    if !dav.properties.prepare(state.props, pending, state.files.root) { return .None }
+    let .Ok(staged) = try dav.locks.stage(state.locks, path, other) else {
+        // A failed lock flush can still leave a new snapshot on disk.
+        // Roll back the untouched tree and require recovery in either case.
+        let _ = dav.properties.finish(state.files.root, false)
+        state.blocked = true
+        return .None
+    }
+    .Some(TreeJournal { props: move pending, quota, locks_staged: staged })
+}
+
+// An uncertain storage outcome must leave the journals for startup.
+priv fn settle_tree(mut state: State, move journal: TreeJournal, outcome: dav.storage.TreeResult)
+    -> bool needs { std.sys.Fs } {
+    let committed = outcome.code < 300
+    if outcome.uncertain || !dav.properties.finish(state.files.root, committed) ||
+        (journal.locks_staged && !dav.locks.finish(state.locks, committed)) {
+        state.blocked = true
+        return false
+    }
+    if committed {
+        state.quota = journal.quota
+        state.props = move journal.props
+    }
+    true
+}
+
 priv fn relocate(mut state: State, path: str, dir: bool, target: Relocation, r: dav.Request, submitted: Vec<str>)
     -> dav.Response needs { std.sys.Fs, std.sys.Clock } {
     let dst = target.dst
@@ -61,31 +98,20 @@ priv fn relocate(mut state: State, path: str, dir: bool, target: Relocation, r: 
     if !is_move && (try dav.properties.copied(mut pending, state.files, path, dst, dir && target.operation is .Copy)) is .Err(err) {
         return status(dav.storage.status(err))
     }
-    if !dav.properties.prepare(state.props, pending, state.files.root) { return status(507) }
-    let removed = if is_move { path.clone() } else { "" }
-    let .Ok(staged) = try dav.locks.stage(state.locks, removed, dst) else {
-        let _ = dav.properties.finish(state.files.root, false)
-        state.blocked = true
-        return status(507)
-    }
+    let source_path: Option<view str> = if is_move { .Some(path) } else { .None }
+    let .Some(journal) = stage_tree(mut state, move pending, planned, dst, source_path) else { return status(507) }
     let replaced = dav.sync.capture(state.history, state.files, dst)
     let source = if is_move { dav.sync.capture(state.history, state.files, path) } else { dav.sync.empty() }
     let outcome = dav.storage.transfer(mut state.files, path, dst, target.operation, target.overwrite)
     let code = outcome.code
-    if outcome.uncertain || !dav.properties.finish(state.files.root, code < 300) ||
-        (staged && !dav.locks.finish(state.locks, code < 300)) {
-        state.blocked = true
-        return status(507)
-    }
+    if !settle_tree(mut state, move journal, outcome) { return status(507) }
     if code < 300 {
-        state.quota = planned
         let added = dav.sync.capture(state.history, state.files, dst)
         dav.sync.publish(mut state.history, move replaced, .Removed, state.index)
         dav.sync.publish(mut state.history, move source, .Removed, state.index)
         dav.sync.publish(mut state.history, move added, .Added, state.index)
         if is_move { dav.locks.discard(mut state.locks, path) }
         if code == 204 { dav.locks.discard(mut state.locks, dst) }
-        state.props = pending
     }
     if code == 201 {
         let location = if dir { dav.paths.collection(dst) } else { dst.clone() }
@@ -103,25 +129,14 @@ priv fn delete_tree(mut state: State, request: dav.Request, path: str, existing:
     if tree_quota(state.files, path, "", mut planned) is .Some(error) { return error }
     let pending = state.props.clone()
     dav.properties.remove(mut pending, path)
-    if !dav.properties.prepare(state.props, pending, state.files.root) { return status(507) }
-    let .Ok(staged) = try dav.locks.stage(state.locks, path, "") else {
-        let _ = dav.properties.finish(state.files.root, false)
-        state.blocked = true
-        return status(507)
-    }
+    let .Some(journal) = stage_tree(mut state, move pending, planned, path) else { return status(507) }
     let removed = dav.sync.capture(state.history, state.files, path)
     let outcome = dav.storage.remove(mut state.files, path)
     let code = outcome.code
-    if !dav.properties.finish(state.files.root, code < 300) ||
-        (staged && !dav.locks.finish(state.locks, code < 300)) {
-        state.blocked = true
-        return status(507)
-    }
+    if !settle_tree(mut state, move journal, outcome) { return status(507) }
     if code < 300 {
-        state.quota = planned
         dav.locks.discard(mut state.locks, path)
         dav.sync.publish(mut state.history, move removed, .Removed, state.index)
-        state.props = pending
     }
     dav.tree_response(code, outcome.member, "", request.prefix)
 }
