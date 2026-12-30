@@ -176,7 +176,7 @@ pub fn put(mut files: dav.storage.Store, mut s: Store, path: str, r: dav.Request
         }
         if move change is .Some(tx) {
             let code = write_body(mut files, path, r, modified)
-            if !resolve(move tx, code == 201) {
+            if !resolve(mut s, move tx, code == 201) {
                 blocked = true
                 return 507
             }
@@ -190,7 +190,7 @@ pub fn put(mut files: dav.storage.Store, mut s: Store, path: str, r: dav.Request
     if update_type { apply_header(mut next, path, "getcontenttype", media.to_owned()) }
     if update_lang { apply_header(mut next, path, "getcontentlanguage", lang.to_owned()) }
     if new_file {
-        if !prepare_addition(s, files.root, next) { return 507 }
+        if !prepare_addition(mut s, files.root, next) { return 507 }
         let code = write_body(mut files, path, r, modified)
         if !finish_addition(mut s, files.root, move next, code == 201) {
             blocked = true
@@ -198,12 +198,15 @@ pub fn put(mut files: dav.storage.Store, mut s: Store, path: str, r: dav.Request
         }
         return code
     }
-    if !prepare(s, next, files.root) { return 507 }
+    if !prepare(s, mut next, files.root) { return 507 }
     let code = write_body(mut files, path, r, modified)
     if !finish(files.root, code < 300) {
         blocked = true
         return 507
     }
-    if code < 300 { s = next }
+    if code < 300 {
+        next.history_bytes = 0
+        s = next
+    }
     code
 }

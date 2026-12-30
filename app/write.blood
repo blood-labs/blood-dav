@@ -6,7 +6,7 @@ priv fn create_resource(mut state: State, request: dav.Request, path: str, exist
     if request.method == "MKCOL" && !request.buffered().is_empty() { return status(415) }
     let pending = dav.properties.init()
     dav.properties.created(mut pending, path)
-    if !dav.properties.prepare_addition(state.props, state.files.root, pending) { return status(507) }
+    if !dav.properties.prepare_addition(mut state.props, state.files.root, pending) { return status(507) }
     let reply = if request.method == "MKCOL" {
         status(dav.storage.mkdir(mut state.files, path))
     } else {

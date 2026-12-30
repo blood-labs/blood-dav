@@ -50,8 +50,12 @@ priv struct TreeJournal {
 
 priv fn stage_tree(mut state: State, move pending: dav.properties.TreeEdit, quota: Option<dav.Quota>,
     path: str, other: Option<view str> = .None) -> Option<TreeJournal> needs { std.sys.Fs, std.sys.Clock } {
-    if pending is .Snapshot { next } && !dav.properties.prepare(state.props, next, state.files.root) {
-        return .None
+    let prepared = match move pending {
+        .Snapshot { next } => {
+            if !dav.properties.prepare(state.props, mut next, state.files.root) { return .None }
+            dav.properties.TreeEdit.Snapshot { next: move next }
+        },
+        edit => move edit,
     }
     let .Ok(staged) = try dav.locks.stage(state.locks, path, other) else {
         // A failed lock flush can still leave a new snapshot on disk.
@@ -60,7 +64,7 @@ priv fn stage_tree(mut state: State, move pending: dav.properties.TreeEdit, quot
         state.blocked = true
         return .None
     }
-    .Some(TreeJournal { props: move pending, quota, locks_staged: staged })
+    .Some(TreeJournal { props: move prepared, quota, locks_staged: staged })
 }
 
 // An uncertain storage outcome must leave the journals for startup.
@@ -142,7 +146,7 @@ priv fn delete_tree(mut state: State, request: dav.Request, path: str, existing:
     let pending = if change.is_some() { dav.properties.TreeEdit.DropFile { path: path.clone() } }
         else { dav.properties.plan_delete(state.props, state.files, path) }
     let .Some(journal) = stage_tree(mut state, move pending, planned, path) else {
-        if move change is .Some(entry) { let _ = dav.properties.resolve(move entry, false) }
+        if move change is .Some(entry) { let _ = dav.properties.resolve(mut state.props, move entry, false) }
         return status(507)
     }
     let removed = dav.sync.capture(state.history, state.files, path)
@@ -154,7 +158,7 @@ priv fn delete_tree(mut state: State, request: dav.Request, path: str, existing:
             state.blocked = true
             return status(507)
         }
-        if !dav.properties.resolve(move entry, code < 300) {
+        if !dav.properties.resolve(mut state.props, move entry, code < 300) {
             state.blocked = true
             return status(507)
         }

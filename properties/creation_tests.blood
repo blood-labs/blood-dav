@@ -19,9 +19,9 @@ test "interrupted creation refuses an uncertain result and replays a partial com
         let s = seed(dir.path())?
         let fields = init()
         created(mut fields, "/new")
-        assert prepare_addition(s, dir.path(), fields)
+        assert prepare_addition(mut s, dir.path(), fields)
         assert load(dir.path())?.records.len() == 1
-        assert prepare_addition(s, dir.path(), fields)
+        assert prepare_addition(mut s, dir.path(), fields)
         std.sys.Fs.write_atomic(dir.join("new"), "file")?
         assert (try load(dir.path())).is_err()
 

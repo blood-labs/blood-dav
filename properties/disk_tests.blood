@@ -1,0 +1,9 @@
+namespace dav.properties
+
+test "compact scalar decoding preserves validation and XML fallback" {
+    assert stored_property("<D:creationdate xmlns:D=\"DAV:\">2026-02-30T00:00:00Z</D:creationdate>").is_none()
+    assert stored_property("<D:getcontenttype xmlns:D=\"DAV:\">bad\r\nheader</D:getcontenttype>").is_none()
+    assert stored_property("<D:getcontenttype xmlns:D=\"DAV:\"><x/></D:getcontenttype>").is_none()
+    assert stored_property("<D:getcontenttype xmlns:D=\"DAV:\">text/plain</D:getcontenttype>") is .Some(a) && a.header == "text/plain"
+    assert stored_property("<X:getcontenttype xmlns:X=\"DAV:\">text&#47;plain</X:getcontenttype>") is .Some(b) && b.header == "text/plain"
+}
