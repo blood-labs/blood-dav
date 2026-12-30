@@ -67,7 +67,7 @@ priv fn stage_tree(mut state: State, move pending: dav.properties.TreeEdit, quot
 priv fn settle_tree(mut state: State, move journal: TreeJournal, outcome: dav.storage.TreeResult)
     -> bool needs { std.sys.Fs } {
     let committed = outcome.code < 300
-    if outcome.uncertain || !dav.properties.finish(state.files.root, committed) ||
+    if outcome.uncertain || (journal.props is .Snapshot && !dav.properties.finish(state.files.root, committed)) ||
         (journal.locks_staged && !dav.locks.finish(state.locks, committed)) {
         state.blocked = true
         return false
@@ -128,11 +128,37 @@ priv fn delete_tree(mut state: State, request: dav.Request, path: str, existing:
     }
     let planned = state.quota
     if tree_quota(state.files, path, "", mut planned) is .Some(error) { return error }
-    let pending = dav.properties.plan_delete(state.props, state.files, path)
-    let .Some(journal) = stage_tree(mut state, move pending, planned, path) else { return status(507) }
+    // A date-only regular file has no subtree to snapshot. Keep the
+    // descriptor until both lock staging and the filesystem call finish.
+    let change: Option<dav.properties.Journal> = if existing is .Some(file) && !file.dir {
+        match try dav.properties.begin_delete(mut state.props, state.files.root, path) {
+            .Ok(entry) => move entry,
+            .Err(_) => {
+                state.blocked = true
+                return status(507)
+            },
+        }
+    } else { .None }
+    let pending = if change.is_some() { dav.properties.TreeEdit.DropFile { path: path.clone() } }
+        else { dav.properties.plan_delete(state.props, state.files, path) }
+    let .Some(journal) = stage_tree(mut state, move pending, planned, path) else {
+        if move change is .Some(entry) { let _ = dav.properties.resolve(move entry, false) }
+        return status(507)
+    }
     let removed = dav.sync.capture(state.history, state.files, path)
     let outcome = dav.storage.remove(mut state.files, path)
     let code = outcome.code
+    if move change is .Some(entry) {
+        if outcome.uncertain {
+            dav.properties.leave_pending(move entry)
+            state.blocked = true
+            return status(507)
+        }
+        if !dav.properties.resolve(move entry, code < 300) {
+            state.blocked = true
+            return status(507)
+        }
+    }
     if !settle_tree(mut state, move journal, outcome) { return status(507) }
     if code < 300 {
         dav.locks.discard(mut state.locks, path)

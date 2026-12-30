@@ -10,6 +10,16 @@ Stop the old server and back up the entire root, including `.blood-dav`. Test th
 
 New resources now include protected creation dates. Earlier builds cannot read snapshots with these records. Retain a separate backup before upgrading. The full property store, including creation dates, has a 64 MiB limit.
 
+## Incremental file changes (source builds)
+
+The server reads v0.6.0 snapshots. Keep an untouched backup of the whole root before upgrading. Earlier builds reject snapshots containing incremental records. To roll back, restore the matching backup of files and metadata together while the server is stopped.
+
+A regular file with just a creation date can be removed without copying unrelated properties. In the same properties.v1 file a zero path length introduces a versioned record. Its length, operation, path, recovery evidence and checksum precede a reserved decision byte. The server writes the complete proposal before changing files. It marks completion only after storage succeeds. A rejected operation truncates its proposal. A failed journal write stops service on the affected root.
+
+At startup a completed record replays in order. A pending deletion can be discarded only if the target and its ancestor identities still agree. A changed target, a torn record, invalid checksum or an unknown operation stops startup for manual review. Preserve the original and use a known-good complete backup in that case. The snapshot marker renaming procedure below does not apply to incremental records.
+
+History is consolidated by atomic replacement before another incremental write once it reaches 16 KiB and exceeds 128 bytes per live property-bearing resource. Near the 64 MiB limit a deletion can fall back to a full replacement snapshot. An addition can reclaim space from obsolete records. Rich metadata and tree operations retain the full journal.
+
 ## New resources
 
 A new PUT, MKCOL or LOCK stages only the new resource’s records and the original snapshot length in `create.pending`. This avoids a full rewrite on each upload. On success the server renames the marker to `create.committed`, appends the records to `properties.v1` and removes the marker. Restart can finish an interrupted append when the original snapshot is valid and any appended bytes agree. A pending marker with an existing target, conflicting journals or inconsistent data requires manual review as below. Never restore a snapshot separately from its files.
@@ -18,7 +28,7 @@ A new PUT, MKCOL or LOCK stages only the new resource’s records and the origin
 
 The application holds its request mutex across the following steps.
 
-1. Compute the complete next property snapshot for COPY, MOVE, DELETE or an edit to a file’s representation fields. When the snapshot changes, write evidence of the original property-bearing paths and the two snapshots to `.blood-dav/properties.before`, then stage the complete next snapshot as `properties.pending`. Abort before touching storage if staging fails. An empty memory backend or an unchanged property set needs no journal.
+1. Compute the complete next property snapshot for COPY, MOVE, a deletion outside the incremental path or an edit to a file’s representation fields. When the snapshot changes, write evidence of the original property-bearing paths and the two snapshots to `.blood-dav/properties.before`, then stage the complete next snapshot as `properties.pending`. Abort before touching storage if staging fails. An empty memory backend or an unchanged property set needs no journal.
 2. Run the storage operation. If storage rejects it, remove the staged snapshot only when the evidence still matches. This includes identity and change information for current and prospective property paths, plus their ancestors below the root. A failed recursive operation can have changed some of those paths.
 3. Once storage reports success, rename `properties.pending` to `properties.committed`. This records the successful transition. Atomically rename that file over `properties.v1`, then switch in-memory state. A leftover `properties.before` has no effect by itself.
 4. An unresolved publication error blocks further requests until restart. A client receiving an error should refresh the affected paths before deciding whether to retry.

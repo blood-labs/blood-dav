@@ -1,0 +1,166 @@
+namespace dav.properties
+
+// An ordinary properties.v1 record starts with a nonzero path length.
+// Zero introduces a versioned change. The last byte is reserved before
+// touching storage. Only a successful operation replaces '?' with 'Y'.
+priv const DELETE_V1: str = "BD1:DEL!"
+priv const CREATE_V1: str = "BD1:PUT!"
+// A frame containing an RFC 3339 date uses 65 bytes plus path and date.
+// Its canonical property needs 64, so checkpointing always fits.
+priv const CHANGE_OVERHEAD: u64 = 49 // delimiter, length, checksum, decision
+priv const MIN_WINDOW: u64 = 16384
+
+pub linear struct Journal {
+    fd: std.os.Fd,
+    offset: u64,
+    size: u64,
+}
+
+priv struct Interrupted {
+    path: str,
+    proof: Vec<u8>,
+}
+
+priv fn plain(s: Store, path: str) -> bool {
+    let .Some(props) = s.records.get_view(path) else { return false }
+    props.len() == 1 && props[0].name.ns == "DAV:" && props[0].name.local == "creationdate"
+}
+
+priv fn change_frame(op: str, path: str, value: [u8]) -> std.bytes.Bytes {
+    let payload = std.bytes.Bytes.new()
+    payload.push_str(op)
+    payload.push_u64_le(path.len())
+    payload.push_str(path)
+    payload.push_bytes(value)
+    let frame = std.bytes.Bytes.new()
+    frame.push_u64_le(0)
+    frame.push_u64_le(payload.len())
+    frame.push_bytes(payload)
+    frame.push_bytes(std.crypto.sha256(payload))
+    frame.push_str("?")
+    frame
+}
+
+priv fn replay(mut s: Store, mut input: std.bytes.Reader, mut pending: Option<Interrupted>) -> bool {
+    let .Some(size) = input.u64_le() else { return false }
+    let .Some(raw) = input.take(size) else { return false }
+    let bytes = raw.to_vec()
+    let .Some(digest) = input.take(32) else { return false }
+    if !digest.eq(std.crypto.sha256(bytes)) { return false }
+    let .Some(flag) = input.take(1) else { return false }
+    let applied = flag.eq("Y")
+    if !applied && (!flag.eq("?") || input.remaining() != 0) { return false }
+    let r = std.bytes.Reader.new(bytes)
+    let .Some(op) = r.take(8) else { return false }
+    let adding = op.eq(CREATE_V1)
+    if !adding && !op.eq(DELETE_V1) { return false }
+    let .Some(n) = r.u64_le() else { return false }
+    let .Some(name) = r.take(n) else { return false }
+    let path = std.text.from_utf8_slice(name) ?? ""
+    if path == "/" || !path.starts_with("/") { return false }
+    let .Some(decoded) = dav.paths.decode(dav.paths.encode(path)) else { return false }
+    if decoded != path { return false }
+    let .Some(value) = r.take(r.remaining()) else { return false }
+    if adding {
+        if s.records.contains(path) { return false }
+        let instant = std.text.from_utf8_slice(value) ?? ""
+        let .Ok(t) = try std.time.parse_rfc3339(instant) else { return false }
+        if std.time.format_rfc3339(t) != instant { return false }
+        if applied { stamp(mut s, path, instant) }
+        else { pending = .Some(Interrupted { path, proof: [] }) }
+    } else {
+        if !plain(s, path) || value.len != 32 { return false }
+        if applied { let _ = s.records.remove(path) }
+        else { pending = .Some(Interrupted { path, proof: value.to_vec() }) }
+    }
+    s.history_bytes += CHANGE_OVERHEAD + size
+    true
+}
+
+priv fn identity(root: str, path: str) -> [u8; 32] needs { std.sys.Fs } fails { std.sys.IoError } {
+    let hash = std.crypto.Sha256.new()
+    witness(mut hash, root, path)?
+    hash.finish()
+}
+
+// Only the current store may contain a pending final record. An interrupted
+// operation can be rolled back only when its original target still agrees.
+priv fn restore(root: str, dir: str) -> Store needs { std.sys.Fs } fails { std.sys.IoError } {
+    let file = std.path.join(dir, "properties.v1")
+    if !std.sys.Fs.exists(file)? { return init() }
+    let data = std.sys.Fs.read_regular_bounded_nofollow(file, MAX_STORE)?
+    let pending: Option<Interrupted> = .None
+    let .Some(s) = decode_records(data, mut pending) else { fail invalid_addition(file) }
+    if pending is .Some(old) {
+        if old.proof.is_empty() {
+            if std.sys.Fs.exists(std.path.join(root, old.path[1..].clone()))? { fail invalid_addition(file) }
+        } else if !old.proof.view_of().eq(identity(root, old.path)?) { fail invalid_addition(file) }
+        if !write_store(s, root)? { fail invalid_addition(file) }
+        s.history_bytes = 0
+    }
+    s
+}
+
+// Window grows with the live map. This bounds churn without repeatedly
+// rewriting a large, steadily growing directory. Use the snapshot path
+// whenever the record would crowd out a deletion at the 64 MiB limit.
+priv fn compact(mut s: Store, root: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if !write_store(s, root)? { fail invalid_addition(root) }
+    s.history_bytes = 0
+}
+
+priv fn start_change(mut s: Store, root: str, frame: [u8]) -> Option<Journal>
+    needs { std.sys.Fs } fails { std.sys.IoError } {
+    let dir = std.path.join(root, ".blood-dav")
+    if !ensure_directory(dir)? || journal_active(dir)? { fail invalid_addition(dir) }
+    let file = std.path.join(dir, "properties.v1")
+    if s.history_bytes >= MIN_WINDOW && s.history_bytes > 128 * s.records.len() {
+        compact(mut s, root)?
+    }
+    if !std.sys.Fs.exists(file)? {
+        if s.records.len() != 0 { fail invalid_addition(file) }
+        std.sys.Fs.write_atomic(file, MAGIC)?
+    }
+    let fd = std.sys.Fs.open(file, .ReadWriteNoFollow)?
+    let info = match try std.sys.Fs.stat_fd(fd) {
+        .Ok(meta) => meta,
+        .Err(err) => {
+            std.sys.Fs.close_quiet(move fd)
+            fail err
+        },
+    }
+    if info.kind != .File || info.nlink != 1 || info.len < MAGIC.len() || info.len > MAX_STORE {
+        std.sys.Fs.close_quiet(move fd)
+        fail invalid_addition(file)
+    }
+    if info.len + frame.len > MAX_STORE {
+        std.sys.Fs.close_quiet(move fd)
+        return .None
+    }
+    if (std.sys.Fs.write_at(fd, info.len, frame) ?? 0) != frame.len {
+        std.sys.Fs.truncate(fd, info.len) ?? ()
+        std.sys.Fs.close_quiet(move fd)
+        fail invalid_addition(file)
+    }
+    s.history_bytes += frame.len
+    .Some(Journal { fd: move fd, offset: info.len, size: frame.len })
+}
+
+pub fn begin_delete(mut s: Store, root: str, path: str) -> Option<Journal>
+    needs { std.sys.Fs } fails { std.sys.IoError } {
+    if root.is_empty() || !plain(s, path) { return .None }
+    let frame = change_frame(DELETE_V1, path, identity(root, path)?)
+    start_change(mut s, root, frame)?
+}
+
+pub fn resolve(move change: Journal, success: bool) -> bool needs { std.sys.Fs } {
+    let Journal { fd, offset, size } = move change
+    defer { std.sys.Fs.close_quiet(move fd) }
+    if !success { return (try std.sys.Fs.truncate(fd, offset)).is_ok() }
+    (std.sys.Fs.write_at(fd, offset + size - 1, "Y") ?? 0) == 1
+}
+
+pub fn leave_pending(move change: Journal) needs { std.sys.Fs } {
+    let Journal { fd, .. } = move change
+    std.sys.Fs.close_quiet(move fd)
+}

@@ -6,6 +6,7 @@ namespace dav.properties
 pub enum TreeEdit {
     Snapshot { next: Store },
     Delete { path: str },
+    DropFile { path: str },
     Move { src: str, dst: str },
     Copy { dst: str, additions: Store },
 }
@@ -41,6 +42,7 @@ pub fn apply_tree(mut s: Store, move edit: TreeEdit) {
     match move edit {
         .Snapshot { next } => s = move next,
         .Delete { path } => remove(mut s, path),
+        .DropFile { path } => { let _ = s.records.remove(path) },
         .Move { src, dst } => transfer(mut s, src, dst, .Move),
         .Copy { dst, additions } => {
             remove(mut s, dst)
