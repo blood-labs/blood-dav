@@ -154,6 +154,8 @@ python3 -B tests/desktop_clients.py build/blood-dav webdavfs --digest
 python3 -B tests/desktop_clients.py build/blood-dav webdavfs --read-only
 ```
 
+On [Ubuntu 24.04 with kernel 7.0.0-1020-azure](https://github.com/blood-labs/blood-dav/actions/runs/52665339294), GVfs 1.54.4 with GLib 2.80.0 and davfs2 1.7.0 passed anonymous writable checks on both stores. Each refused read-only mounts after OPTIONS 200. HTTP controls for all three tested clients confirmed listing (207) and write denial (403). The [initial davfs2 run](https://github.com/blood-labs/blood-dav/actions/runs/52665010111) returned OS error 22. The passing run used `buf_size 64`, `ask_auth 0` and `delay_upload 0` in a private mount namespace. Windows Server 2022 (20348) and 2025 (26100) had no available WebClient service, so Windows interoperability remains unverified.
+
 Use a **fresh disposable VM** for the other clients. The [hosted checks](../.github/workflows/desktop-clients.yml) run Linux in a private loopback namespace and first check for an existing [Windows WebDAV redirector](https://learn.microsoft.com/en-us/iis/publish/using-webdav/using-the-webdav-redirector). Linux needs GVfs backends, gio, D-Bus and davfs2 with noninteractive sudo for its mount helpers. Windows needs a local Windows build and WebClient. No drive letter is assigned.
 
 ```sh
