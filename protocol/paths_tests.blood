@@ -43,3 +43,18 @@ test "Destination and tagged If compare HTTP origins and decode only path segmen
     assert destination("https://host:/a", "host", true) is .Invalid
     assert trailing("/dir/?x=y") && !trailing("/file?x=/")
 }
+
+test "pairs of legal path components round trip under each mount" {
+    let parts = ["simple", "café", "雪", "a b", "100%", "#?", "a+b", "x&y", "%2F"]
+    for base in ["", "/dav", "/a/b"] {
+        for left in parts {
+            for right in parts {
+                let path = "/${left}/${right}"
+                let target = encode(path, base)
+                assert decode(target, base) is .Some(decoded) && decoded == path
+                assert local(target, "localhost", false, base) is .Some(decoded) && decoded == path
+                assert within(path, "/${left}")
+            }
+        }
+    }
+}

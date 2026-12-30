@@ -27,3 +27,19 @@ test "date preconditions lose to entity tags" {
         assert check(r, true, "\"x\"", 201) == 412
     }
 }
+
+test "equivalent suffix and explicit ranges select the same bytes" {
+    let size: u64 = 1
+    while size <= 32 {
+        let count: u64 = 1
+        while count <= size {
+            let first = size - count
+            for spec in ["-${count}", "${first}-", "${first}-${size - 1}", "${first}-${size + 50}"] {
+                assert range("bytes=${spec}", size) is .Part { start, end } && start == first && end == size
+            }
+            count += 1
+        }
+        assert range("bytes=${size}-", size) is .Unsatisfied
+        size += 1
+    }
+}
