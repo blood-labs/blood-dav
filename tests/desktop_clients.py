@@ -148,21 +148,38 @@ def write(target, path, data):
         (target / path).write_bytes(data)
 
 
-def exercise(client, port, pair, readonly, log):
+def controls(port, pair, readonly):
     auth = None
+    expected = [b"OPTIONS 200"]
     if pair:
         code, _, challenge = request(port, "/", "OPTIONS")
         if code != 401:
             raise RuntimeError("missing Digest challenge")
         auth = Digest(challenge, pair)
+        expected.append(b"OPTIONS 401")
     if request(port, "/", "OPTIONS", auth)[0] != 200:
         raise RuntimeError("HTTP control failed")
     if readonly and (request(port, "/", "PROPFIND", auth)[0] != 207 or
                      request(port, "/denied", "PUT", auth)[0] != 403):
         raise RuntimeError("read-only HTTP control failed")
-    # Exclude control requests from the client status summary.
-    log.seek(0)
-    log.truncate()
+    if readonly:
+        expected.extend([b"PROPFIND 207", b"PUT 403"])
+    return auth, expected
+
+
+def client_rows(data, expected):
+    # The server may finish writing stderr after the HTTP response reaches
+    # the driver. Wait for server shutdown, then subtract exactly one line
+    # per verified control. Never truncate a file the server is still using.
+    rows = re.findall(rb"^([A-Z]+ [0-9]{3})\r?$", data, re.M)
+    for row in expected:
+        if row not in rows:
+            raise RuntimeError("missing HTTP control log")
+        rows.remove(row)
+    return rows
+
+
+def exercise(client, port, pair, readonly, auth):
     with session(client, port, pair) as target:
         listing(target)
         if readonly:
@@ -226,12 +243,13 @@ def main():
             root = temp if mode == "disk" else "--memory"
             failure = ""
             with server(args.binary.resolve(), root, args.read_only, pair, log) as port:
+                auth, expected_rows = controls(port, pair, args.read_only)
                 try:
-                    exercise(args.client, port, pair, args.read_only, log)
+                    exercise(args.client, port, pair, args.read_only, auth)
                 except (ClientFailure, OSError) as error:
                     failure = str(error) if isinstance(error, ClientFailure) else f"OS error {error.errno}"
             log.seek(0)
-            rows = re.findall(rb"^([A-Z]+ [0-9]{3})\r?$", log.read(), re.M)
+            rows = client_rows(log.read(), expected_rows)
             # Classify only the observed discovery refusal. A failed read,
             # a successful write or a cleanup error must still fail the job.
             expected = {"webdavfs": "mount_webdav exited 19", "gvfs": "mount exited 2",
