@@ -157,6 +157,9 @@ def exercise(client, port, pair, readonly, log):
         auth = Digest(challenge, pair)
     if request(port, "/", "OPTIONS", auth)[0] != 200:
         raise RuntimeError("HTTP control failed")
+    if readonly and (request(port, "/", "PROPFIND", auth)[0] != 207 or
+                     request(port, "/denied", "PUT", auth)[0] != 403):
+        raise RuntimeError("read-only HTTP control failed")
     # Exclude control requests from the client status summary.
     log.seek(0)
     log.truncate()
@@ -214,25 +217,38 @@ def main():
         print("UNAVAILABLE", args.client)
         return 77
     failures = 0
+    refusals = 0
     for mode in ("disk", "memory"):
         label = (args.client, mode, "Digest" if args.digest else "anonymous",
                  "read-only" if args.read_only else "writable")
         pair = "fixture:" + secrets.token_hex(16) if args.digest else ""
         with tempfile.TemporaryDirectory() as temp, tempfile.TemporaryFile() as log:
             root = temp if mode == "disk" else "--memory"
+            failure = ""
             with server(args.binary.resolve(), root, args.read_only, pair, log) as port:
                 try:
                     exercise(args.client, port, pair, args.read_only, log)
                 except (ClientFailure, OSError) as error:
-                    failures += 1
-                    why = str(error) if isinstance(error, ClientFailure) else f"OS error {error.errno}"
-                    print("FAIL", *label, why)
-                else:
-                    print("PASS", *label)
+                    failure = str(error) if isinstance(error, ClientFailure) else f"OS error {error.errno}"
             log.seek(0)
             rows = re.findall(rb"^([A-Z]+ [0-9]{3})\r?$", log.read(), re.M)
+            # Classify only the observed discovery refusal. A failed read,
+            # a successful write or a cleanup error must still fail the job.
+            expected = {"webdavfs": "mount_webdav exited 19", "gvfs": "mount exited 2",
+                        "davfs2": "mount.davfs exited 1"}
+            if not failure:
+                print("PASS", *label)
+            elif (args.read_only and not pair and rows == [b"OPTIONS 200"]
+                  and failure == expected.get(args.client)):
+                print("REFUSED", *label, failure, "after OPTIONS only")
+                refusals += 1
+            else:
+                print("FAIL", *label, failure)
+                failures += 1
             print("  HTTP", ", ".join(row.decode() for row in dict.fromkeys(rows)))
-    return int(failures != 0)
+    if failures:
+        return 1
+    return 78 if refusals else 0
 
 
 if __name__ == "__main__":

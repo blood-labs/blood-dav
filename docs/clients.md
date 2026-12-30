@@ -144,7 +144,7 @@ python3 tests/files.py build/blood-dav
 
 ## Desktop filesystem checks
 
-The [desktop driver](../tests/desktop_clients.py) starts a new loopback process per store. A writable check lists files, creates, edits and renames a binary file, reconnects, compares bytes and deletes it. Independent HTTP reads check the writes. Add `--read-only` to test listing and refusal of writes. Exit 1 reports a failed client operation and 77 an unavailable executable.
+The [desktop driver](../tests/desktop_clients.py) starts a new loopback process per store. A writable check lists files, creates, edits and renames a binary file, reconnects, compares bytes and deletes it. Independent HTTP reads check the writes. Add `--read-only` to test listing and refusal of writes. Exit 1 reports a failed client operation and 77 an unavailable client. Exit 78 records a specific read-only mount refusal after OPTIONS, with successful independent HTTP listing and write-denial controls.
 
 On macOS 27.2.1 with WebDAVFS 3.0.0, anonymous writable HTTP passed on disk and memory. Digest HTTP stopped after OPTIONS 401, and anonymous read-only stopped after OPTIONS 200 without DAV discovery. Both exited 19 before mounting. The Digest HTTP control succeeded with the same disposable account. The mount uses [Apple’s URLMount descriptor](https://github.com/apple-oss-distributions/webdavfs/blob/main/mount.tproj/webdav_agent.c) and suppresses prompts. No Keychain accounts or certificate trust changes are needed.
 
