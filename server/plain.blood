@@ -1,0 +1,47 @@
+namespace dav.server
+
+// One fixed lifetime for a connection, including time between requests.
+priv fn remaining(opened: u64) -> u64 needs { std.sys.Clock } fails { std.sys.IoError } {
+    budget(opened, std.sys.Clock.now())?
+}
+
+priv fn budget(opened: u64, now: u64) -> u64 fails { std.sys.IoError } {
+    let elapsed = now - opened
+    if elapsed >= 30000000000 { fail std.sys.IoError { kind: .TimedOut, path: "" } }
+    30000000000 - elapsed
+}
+
+priv fn receive_plain(fd: std.os.Fd, opened: u64, mut buf: std.bytes.Bytes, limit: u64) -> u64
+    needs { std.sys.Poll, std.sys.Net, std.sys.Clock } fails { std.sys.IoError } {
+    loop {
+        let budget = remaining(opened)?
+        match try std.sys.Net.recv_upto(fd, mut buf, limit) {
+            .Ok(count) => return count,
+            .Err(e) => {
+                if e.kind != .WouldBlock { fail e }
+                ready(fd.borrow().raw_fd(), true, false, .Some(budget))?
+            },
+        }
+    }
+}
+
+// Send two slices without copying the body. A short write can end anywhere
+// in the header or the payload. Wait only when the socket cannot progress.
+priv fn send_plain(fd: std.os.Fd, opened: u64, head: [u8], body: [u8])
+    needs { std.sys.Poll, std.sys.Net, std.sys.Clock } fails { std.sys.IoError } {
+    let sent: u64 = 0
+    while sent < head.len + body.len {
+        let budget = remaining(opened)?
+        let first = std.num.min(sent, head.len)
+        match try std.sys.Net.send_vectored2(fd, head[first..], body[sent-first..]) {
+            .Ok(n) => {
+                if n == 0 { fail std.sys.IoError { kind: .BrokenPipe, path: "" } }
+                sent += n
+            },
+            .Err(e) => {
+                if e.kind != .WouldBlock { fail e }
+                ready(fd.borrow().raw_fd(), false, true, .Some(budget))?
+            },
+        }
+    }
+}

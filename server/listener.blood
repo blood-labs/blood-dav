@@ -22,7 +22,7 @@ priv fn check_stop(stop: std.tasks.CancelToken) needs { std.tasks.Tasks } fails 
 // Carry unread bytes across reads, including the beginning of the next request.
 // On EOF before a fresh request, the client has closed its side normally.
 priv fn until(mut conn: Connection, mut buf: std.bytes.Bytes, sep: str, limit: u64, overflow: u16, stop: std.tasks.CancelToken) -> u64
-    needs { std.sys.Poll, std.sys.Net, std.tasks.Tasks } fails { std.sys.IoError, dav.protocol.Rejected } {
+    needs { std.sys.Poll, std.sys.Net, std.sys.Clock, std.tasks.Tasks } fails { std.sys.IoError, dav.protocol.Rejected } {
     let scan: u64 = 0
     loop {
         let end = std.bytes.find(buf, scan, buf.len(), sep)
@@ -45,7 +45,7 @@ priv fn until(mut conn: Connection, mut buf: std.bytes.Bytes, sep: str, limit: u
 }
 
 priv fn read(mut conn: Connection, mut buf: std.bytes.Bytes, stop: std.tasks.CancelToken) -> dav.protocol.Head
-    needs { std.sys.Poll, std.sys.Net, std.tasks.Tasks } fails { std.sys.IoError, dav.protocol.Rejected } {
+    needs { std.sys.Poll, std.sys.Net, std.sys.Clock, std.tasks.Tasks } fails { std.sys.IoError, dav.protocol.Rejected } {
     let end = until(mut conn, mut buf, "\r\n\r\n", dav.protocol.MAX_HEAD, 431, stop)?
     let head = dav.protocol.parse_head(buf.view_range(0, end))?
     buf.consume(end + 4)
@@ -110,10 +110,11 @@ priv fn send(mut conn: Connection, reply: dav.Response, close: bool, target: Rep
     let length = if no_body || reply.headers.lower().contains("content-length:") { "" }
         else { "Content-Length: ${size}\r\n" }
     let connection = if close { "Connection: close\r\n" } else { "" }
-    write_bytes(mut conn, "HTTP/1.1 ${reply.status} ${reason(reply.status)}\r\nDate: ${date}\r\n${discovery}${target.cors}${reply.headers}${length}${connection}\r\n")?
-    if !(target.method is .Head) && !no_body && !reply.buffered().is_empty() {
-        write_bytes(mut conn, reply.buffered())?
-    }
+    let head = "HTTP/1.1 ${reply.status} ${reason(reply.status)}\r\nDate: ${date}\r\n${discovery}${target.cors}${reply.headers}${length}${connection}\r\n"
+    let body = if target.method is .Head || no_body { b"" } else { reply.buffered() }
+    if conn.plain is .Some(fd) { return send_plain(fd, conn.opened, head, body)? }
+    write_bytes(mut conn, head)?
+    if !body.is_empty() { write_bytes(mut conn, body)? }
 }
 
 // Each worker owns a single connection. Only the application transaction is
@@ -166,7 +167,7 @@ priv fn worker(listener: std.sync.Mutex<Listener>, app: std.sync.Mutex<dav.app.S
     loop {
         let next: Option<Incoming> = listener.with { mut socket =>
             if stop.is_cancelled() { .None } else {
-                match try std.sys.Net.accept(socket.fd) {
+                match try std.sys.Net.accept_nonblocking(socket.fd) {
                     .Err(_) => .None,
                     .Ok(fd) => .Some(incoming(move fd, socket.config)),
                 }
@@ -174,7 +175,15 @@ priv fn worker(listener: std.sync.Mutex<Listener>, app: std.sync.Mutex<dav.app.S
         }
         let .Some(client) = move next else { return }
         let .Some(connected) = connect(move client) else { continue }
-        // The timeout task borrows this connection exclusively until it joins.
+        // The worker owns each nonblocking HTTP socket until close. The same
+        // deadline covers every request, including idle time and backpressure.
+        if connected.plain.is_some() {
+            defer { disconnect(move connected) }
+            // Socket errors and timeouts end only this connection.
+            serve(mut connected, app, stop, logging) ?? ()
+            continue
+        }
+        // TLS keeps the task timeout through close_notify.
         let channel = std.sync.Mutex.new(move connected)
         defer { disconnect(move std.sync.Mutex.into_inner(move channel)) }
         // An abandoned connection must not retain its worker indefinitely.

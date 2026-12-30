@@ -28,7 +28,7 @@ priv fn prepare(mut state: dav.app.State, req: dav.Request)
 }
 
 priv fn stream(mut conn: Connection, file: std.os.Fd, offset: u64, size: u64, stop: std.tasks.CancelToken)
-    needs { std.sys.Poll, std.sys.Net, std.sys.Fs, std.tasks.Tasks } fails { std.sys.IoError } {
+    needs { std.sys.Poll, std.sys.Net, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { std.sys.IoError } {
     let buf = std.bytes.Bytes.with_capacity(BUFFER)
     let sent: u64 = 0
     while sent < size {
@@ -103,6 +103,7 @@ priv fn exchange(mut conn: Connection, mut buf: std.bytes.Bytes, app: std.sync.M
         defer { if path is .Some(file) { std.sys.Fs.remove(file) ?? () } }
         let bytes = body_of(mut conn, mut buf, head, stop, prefix, offset, path)?
         check_stop(stop)?
+        if conn.plain.is_some() { let _ = remaining(conn.opened)? }
         if (try dav.protocol.prepare_body(head.request, mut bytes)) is .Err(dav.protocol.Rejected { status }) {
             let headers = if status == 415 && dav.protocol.unsupported_coding(head.request) {
                 "Accept-Encoding: identity\r\n"
