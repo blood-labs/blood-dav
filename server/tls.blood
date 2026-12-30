@@ -37,6 +37,7 @@ priv fn load_tls(root: str) -> Option<tls.TlsServer>
 
 priv linear struct Connection {
     plain: Option<std.os.Fd> = .None,
+    opened: u64 = 0,
     encrypted: Option<tls.io.Stream> = .None,
     pending: std.bytes.Bytes = std.bytes.Bytes.new(),
 }
@@ -62,10 +63,6 @@ priv enum Incoming {
 priv fn incoming(move fd: std.os.Fd, config: Option<tls.TlsServer>) -> Incoming
     needs { std.sys.Net, std.sys.Random, std.sys.Clock } {
     let .Some(server) = config else { return .Plain { fd: move fd } }
-    if (try std.sys.Net.set_nonblocking(fd, true)) is .Err(_) {
-        std.sys.Net.close_quiet(move fd)
-        return .Failed
-    }
     let .Ok(bytes) = try std.sys.Random.bytes(32) else {
         std.sys.Net.close_quiet(move fd)
         return .Failed
@@ -83,7 +80,7 @@ priv fn connect(move client: Incoming) -> Option<Connection>
     needs { std.sys.Poll, std.sys.Net, std.sys.Clock } {
     let (handshake, start) = match move client {
         .Failed => return .None,
-        .Plain { fd } => return .Some(Connection { plain: .Some(move fd) }),
+        .Plain { fd } => return .Some(Connection { plain: .Some(move fd), opened: std.sys.Clock.now() }),
         .Secure { hs, start } => (move hs, start),
     }
     loop {
@@ -126,7 +123,7 @@ priv fn finish(mut conn: Connection) needs { std.sys.Poll, std.sys.Net } {
 }
 
 priv fn disconnect(move conn: Connection) needs { std.sys.Net } {
-    let Connection { plain, encrypted, pending } = move conn
+    let Connection { plain, encrypted, pending, .. } = move conn
     if move plain is .Some(fd) { std.sys.Net.close_quiet(move fd) }
     if move encrypted is .Some(stream) { tls.io.Stream.close(move stream) }
     pending.zeroize()
@@ -138,8 +135,8 @@ priv fn restore(mut conn: Connection, move stream: tls.io.Stream) needs { std.sy
 }
 
 priv fn receive(mut conn: Connection, mut buf: std.bytes.Bytes, limit: u64) -> u64
-    needs { std.sys.Poll, std.sys.Net } fails { std.sys.IoError } {
-    if conn.plain is .Some(fd) { return std.sys.Net.recv_upto(fd, mut buf, limit)? }
+    needs { std.sys.Poll, std.sys.Net, std.sys.Clock } fails { std.sys.IoError } {
+    if conn.plain is .Some(fd) { return receive_plain(fd, conn.opened, mut buf, limit)? }
     let .Some(stream) = std.Option.take(mut conn.encrypted) else { fail tls_error() }
     defer { restore(mut conn, move stream) }
     while conn.pending.is_empty() {
@@ -160,8 +157,8 @@ priv fn receive(mut conn: Connection, mut buf: std.bytes.Bytes, limit: u64) -> u
 }
 
 priv fn write_bytes(mut conn: Connection, data: [u8])
-    needs { std.sys.Poll, std.sys.Net } fails { std.sys.IoError } {
-    if conn.plain is .Some(fd) { return std.sys.Net.send(fd, data)? }
+    needs { std.sys.Poll, std.sys.Net, std.sys.Clock } fails { std.sys.IoError } {
+    if conn.plain is .Some(fd) { return send_plain(fd, conn.opened, data, "")? }
     let .Some(stream) = std.Option.take(mut conn.encrypted) else { fail tls_error() }
     defer { restore(mut conn, move stream) }
     let sent: u64 = 0
