@@ -80,6 +80,19 @@ class Loopback(unittest.TestCase):
         self.assertEqual(self.request("PROPFIND", "/missing")[0], 404)
         self.assertEqual(self.request("PROPFIND", Depth="1")[0], 207)
 
+    def test_delayed_first_request(self):
+        # An idle TCP handshake, then a different active connection. The
+        # first client must still work when it sends its initial bytes.
+        with socket.create_connection(("127.0.0.1", self.port), timeout=TIMEOUT) as conn:
+            self.assertEqual(self.request("OPTIONS", "*")[0], 200)
+            self.assertFalse(select.select([conn], [], [], 0.05)[0])
+            conn.sendall(b"OPTIONS * HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+            with http.client.HTTPResponse(conn) as reply:
+                reply.begin()
+                self.assertEqual(reply.status, 200)
+                self.assertIn("PROPFIND", reply.headers["Allow"])
+                reply.read()
+
     def test_split_request(self):
         with socket.create_connection(("127.0.0.1", self.port), timeout=TIMEOUT) as conn:
             conn.sendall(b"PROPFIND / HTTP/1.1\r\nHost: localhost\r\nDep")

@@ -3,7 +3,6 @@ from contextlib import contextmanager
 import http.client
 import os
 import select
-import socket
 import subprocess
 import sys
 import tempfile
@@ -158,12 +157,14 @@ class RequestLog(unittest.TestCase):
             with conn.getresponse() as r:
                 self.assertEqual(r.status, 404)
                 r.read()
-            with socket.create_connection(("127.0.0.1", conn.port), TIMEOUT) as sock:
-                sock.sendall(b"Bad Request\r\nX-Private: hidden\r\n\r\n")
-                with http.client.HTTPResponse(sock) as r:
-                    r.begin()
-                    self.assertEqual(r.status, 400)
-                    r.read()
+            # Logging follows the response write. Two workers can complete
+            # their writes in either order, so exercise both on one socket.
+            self.assertIsNotNone(conn.sock)
+            conn.sock.sendall(b"Bad Request\r\nX-Private: hidden\r\n\r\n")
+            with http.client.HTTPResponse(conn.sock) as r:
+                r.begin()
+                self.assertEqual(r.status, 400)
+                r.read()
 
     def test_early_failure_and_unparsed_input(self):
         self.early_failure_and_unparsed_input("--log")
