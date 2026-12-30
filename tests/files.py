@@ -1,5 +1,6 @@
 """Real HTTP contract tests, shared by memory and temporary disk collections."""
 from digest_client import Digest
+from prop_client import serve
 import concurrent.futures
 from contextlib import closing
 import http.client
@@ -292,6 +293,77 @@ class Disk(Contract, Server):
         self.addCleanup(directory.cleanup)
         self.arguments = [directory.name]
         super().setUp()
+
+
+class OmittedETags(Server):
+    arguments = ["--memory", "--browse", "--omit-etags"]
+
+    def expect(self, *args, **kwargs):
+        headers, body = super().expect(*args, **kwargs)
+        self.assertNotIn("ETag", headers)
+        return headers, body
+
+    def test_edits_and_conditional_reads(self):
+        create = {"If-None-Match": "*"}
+        self.expect(201, "PUT", "/file", b"one", **create)
+        self.expect(412, "PUT", "/file", b"two", **create)
+        headers, body = self.expect(200, "GET", "/file")
+        self.assertEqual(body, b"one")
+        self.assertIn("Last-Modified", headers)
+        self.expect(200, "HEAD", "/file")
+        self.expect(304, "GET", "/file", **create)
+        self.expect(204, "PUT", "/file", b"two", **{"If-Match": "*"})
+        self.expect(412, "PUT", "/file", b"bad", **{"If-Match": '"stale"'})
+        self.expect(412, "PUT", "/file", b"bad", If='(["stale"])')
+        self.assertEqual(self.expect(200, "GET", "/file")[1], b"two")
+        self.assertEqual(self.expect(206, "GET", "/file", Range="bytes=1-")[1], b"wo")
+        self.expect(204, "PATCH", "/file", b"!", **{
+            "Content-Type": "application/x-sabredav-partialupdate", "X-Update-Range": "bytes=3-"})
+        self.assertEqual(self.expect(200, "GET", "/file")[1], b"two!")
+        self.expect(200, "GET", "/")
+        self.expect(200, "HEAD", "/")
+        self.expect(304, "GET", "/", **create)
+
+    def test_discovery_omits_only_the_live_tag(self):
+        self.expect(201, "PUT", "/file", b"one")
+        for mode in ("allprop", "propname"):
+            query = f'<propfind xmlns="DAV:"><{mode}/></propfind>'.encode()
+            _, body = self.expect(207, "PROPFIND", "/", query, Depth="1")
+            xml = ET.fromstring(body)
+            self.assertIn("/file", [node.text for node in xml.findall("{DAV:}response/{DAV:}href")])
+            self.assertIsNone(xml.find(".//{DAV:}getetag"))
+            self.assertIsNotNone(xml.find(".//{DAV:}getlastmodified"))
+        query = (b'<propfind xmlns="DAV:"><prop><getetag/><getlastmodified/>'
+                 b'</prop></propfind>')
+        _, body = self.expect(207, "PROPFIND", "/file", query, Depth="0")
+        groups = {g.findtext("{DAV:}status"): g.find("{DAV:}prop")
+                  for g in ET.fromstring(body).findall(".//{DAV:}propstat")}
+        self.assertTrue(groups["HTTP/1.1 200 OK"].findtext("{DAV:}getlastmodified"))
+        self.assertIsNone(groups["HTTP/1.1 200 OK"].find("{DAV:}getetag"))
+        missing = groups["HTTP/1.1 404 Not Found"].find("{DAV:}getetag")
+        self.assertIsNotNone(missing)
+        self.assertIsNone(missing.text)
+
+
+class OmittedETagsDisk(OmittedETags):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        # Capture a real strong validator before restarting with omission enabled.
+        with serve(directory.name) as self.port:
+            self.saved_tag = Server.expect(self, 201, "PUT", "/saved", b"old")[0]["ETag"]
+        self.arguments = [directory.name, "--browse", "--omit-etags"]
+        super().setUp()
+
+    def test_previous_validator_still_controls_reads_and_writes(self):
+        tag = self.saved_tag
+        self.assertTrue(tag.startswith('"'))
+        self.expect(304, "GET", "/saved", **{"If-None-Match": tag})
+        self.expect(206, "GET", "/saved", Range="bytes=0-1", **{"If-Range": tag})
+        self.expect(204, "PUT", "/saved", b"new", If=f'([{tag}])', **{"If-Match": tag})
+        self.expect(412, "PUT", "/saved", b"bad", **{"If-Match": tag})
+        self.assertEqual(self.expect(200, "GET", "/saved", Range="bytes=0-1",
+                                     **{"If-Range": tag})[1], b"new")
 
 
 class DisabledClasses(Server):

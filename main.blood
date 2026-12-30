@@ -1,11 +1,11 @@
 namespace dav
 
 priv const VERSION: str = "blood-dav 0.2.0\n"
-priv const USAGE: str = "Usage: blood-dav [DIRECTORY | --memory] [--bind IPV4] [--port PORT] [--read-only] [--browse] [--log | --log-compact]\n       blood-dav --help | --version\nServes the current directory on 127.0.0.1:8080 by default. Use port 0 for an ephemeral port.\nPrivate IPv4 binds require TLS and BLOOD_DAV_AUTH. Wildcard and public binds are disabled.\nUse --browse for HTML folder listings. Request logging to stderr is off by default.\nUse --log for status, method, path and timing or --log-compact for method and status only.\n"
+priv const USAGE: str = "Usage: blood-dav [DIRECTORY | --memory] [--bind IPV4] [--port PORT] [--read-only] [--browse] [--log | --log-compact] [--omit-etags]\n       blood-dav --help | --version\nServes the current directory on 127.0.0.1:8080 by default. Use port 0 for an ephemeral port.\nPrivate IPv4 binds require TLS and BLOOD_DAV_AUTH. Wildcard and public binds are disabled.\nUse --browse for HTML folder listings. Request logging to stderr is off by default.\nUse --log for status, method, path and timing or --log-compact for method and status only.\nUse --omit-etags for client tests. Hides response ETags but keeps conditional checks.\n"
 
 priv enum Command {
     Help, Version, Invalid,
-    Serve { root: str, ip: std.sys.Ipv4Addr, port: u16, read_only: bool, logging: dav.server.LogMode, index: dav.app.DirectoryIndex },
+    Serve { root: str, ip: std.sys.Ipv4Addr, port: u16, read_only: bool, logging: dav.server.LogMode, index: dav.app.DirectoryIndex, tags: dav.app.EntityTags },
 }
 
 priv fn command(args: [str]) -> Command {
@@ -20,6 +20,7 @@ priv fn command(args: [str]) -> Command {
     let read_only = false
     let logging = dav.server.LogMode.Off
     let index = dav.app.DirectoryIndex.Disabled
+    let tags = dav.app.EntityTags.Send
     let i: u64 = 0
     while i < args.len() {
         let flag = args[i]
@@ -44,6 +45,9 @@ priv fn command(args: [str]) -> Command {
         } else if flag == "--log" || flag == "--log-compact" {
             if !(logging is .Off) { return .Invalid }
             logging = if flag == "--log" { .Full } else { .Compact }
+        } else if flag == "--omit-etags" {
+            if tags is .Omit { return .Invalid }
+            tags = .Omit
         } else if flag == "--browse" {
             if index is .Html { return .Invalid }
             index = .Html
@@ -59,14 +63,14 @@ priv fn command(args: [str]) -> Command {
         }
         i += 1
     }
-    .Serve { root, ip, port, read_only, logging, index }
+    .Serve { root, ip, port, read_only, logging, index, tags }
 }
 
 pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Poll, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Signals } fails { std.sys.IoError } {
     let args = std.os.args()
     match command(args) {
-        .Serve { root, ip, port, read_only, logging, index } => provide { std.tasks.PoolTasks } {
-            return dav.server.run(ip, port, root, dav.server.Options { read_only, logging, index })?
+        .Serve { root, ip, port, read_only, logging, index, tags } => provide { std.tasks.PoolTasks } {
+            return dav.server.run(ip, port, root, dav.server.Options { read_only, logging, index, tags })?
         },
         .Version => std.sys.Stdio.write_out(VERSION)?,
         .Help => std.sys.Stdio.write_out(USAGE)?,
@@ -99,8 +103,8 @@ test "reject ambiguous arguments" {
 
 test "select storage and port independently" {
     let empty: Vec<str> = []
-    assert command(empty) is .Serve { root, ip, port, read_only, logging, index }
-        && root == "." && ip.text() == "127.0.0.1" && port == 8080 && !read_only && logging is .Off && index is .Disabled
+    assert command(empty) is .Serve { root, ip, port, read_only, logging, index, tags }
+        && root == "." && ip.text() == "127.0.0.1" && port == 8080 && !read_only && logging is .Off && index is .Disabled && tags is .Send
     assert command(["--browse", "--memory", "--read-only"]) is .Serve { root, read_only, index, .. }
         && root == "" && read_only && index is .Html
     assert command(["--port", "0", "--memory"]) is .Serve { root, port, .. } && root == "" && port == 0
@@ -123,4 +127,10 @@ test "bind requires exactly one canonical dotted decimal argument when specified
     }
     assert command(["--port", "0", "--bind", "100.64.12.34", "--read-only", "vault"])
         is .Serve { root, ip, port, read_only, .. } && root == "vault" && ip.text() == "100.64.12.34" && port == 0 && read_only
+}
+
+test "ETag omission is explicit and independent of browsing and logging" {
+    assert command(["--omit-etags", "--browse", "--log-compact", "--memory"]) is .Serve { tags, index, logging, .. }
+        && tags is .Omit && index is .Html && logging is .Compact
+    assert command(["--omit-etags", "--omit-etags"]) is .Invalid
 }

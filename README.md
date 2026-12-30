@@ -15,6 +15,7 @@ In the [42-request CI benchmark](#github-actions-benchmark), blood-dav used **20
 - **Disposable servers.** `--memory --port 0` gives each test worker an empty store and a free port. The server prints its URL.
 - **Browse and debug.** [`--browse`](docs/clients.md#browse-a-folder) adds a read-only HTML file list with download links. [`--log`](docs/request-logging.md) writes the status, method, path and timing to stderr.
 - **Access.** Give each account a [read-only or writable folder](docs/user-roots.md), allow [trusted web origins](docs/authentication.md#browser-access-with-cors) or bind to [one private IPv4 address](docs/authentication.md#choose-a-listener) over authenticated HTTPS.
+- **Client tests from source.** [`--omit-etags`](docs/clients.md#test-a-client-without-etags) tests how clients handle missing ETags. [`--log-compact`](docs/request-logging.md#method-and-status-only) records only the method and status. The v0.2.0 download predates both flags.
 
 **Coming later**
 
