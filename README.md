@@ -16,7 +16,10 @@ In the [42-request CI benchmark](#github-actions-benchmark), blood-dav used **20
 - **Browse and debug.** [`--browse`](docs/clients.md#browse-a-folder) adds a read-only HTML file list with download links. [`--log`](docs/request-logging.md) writes the status, method, path and timing to stderr.
 - **Access.** Give each account a [read-only or writable folder](docs/user-roots.md), allow [trusted web origins](docs/authentication.md#browser-access-with-cors) or bind to [one private IPv4 address](docs/authentication.md#choose-a-listener) over authenticated HTTPS.
 
-**Current limits.** Locks expire on restart. The browser page has no upload form. Folder permissions apply to a whole account root. [See the details](docs/comparison.md#blood-dav).
+**Coming later**
+
+- [**Persistent locks**](https://github.com/blood-labs/blood-dav/issues/133) will keep unexpired WebDAV locks active across restarts when serving a folder on disk.
+- A [**browser upload form**](https://github.com/blood-labs/blood-dav/issues/134) will let users upload files directly from the folder listing.
 
 ## WebDAV feature comparison
 
@@ -50,8 +53,12 @@ In the [42-request CI benchmark](#github-actions-benchmark), blood-dav used **20
 | LAN access | [Private](docs/authentication.md#choose-a-listener) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Per-user folders | ✅ | [Helper](docs/comparison.md#rclone) | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Browser CORS | ✅ | ✅ | Manual | ✅ | ✅ | Manual | ✅ |
+| Persistent locks | [🕓 Planned](https://github.com/blood-labs/blood-dav/issues/133) | ❌ | ❌ | ❌ | ❌ | ✅ | ✅ |
+| Browser upload form | [🕓 Planned](https://github.com/blood-labs/blood-dav/issues/134) | ❌ | ❌ | ✅ | ❌ | ❌ | ❌ |
 
-🧪 **blood-dav** requires authentication and experimental TLS for a private IPv4 listener. Each user can have one dedicated folder. Apache and nginx require manual CORS setup. [Origin and credential support varies.](docs/comparison.md#documented-deployment-options)
+In **blood-dav v0.2.0**, locks expire on restart and the browser page is read-only. [Folder permissions](docs/user-roots.md) apply to an entire account root.
+
+🧪 **blood-dav** requires authentication and experimental TLS for a private IPv4 listener. Apache and nginx require manual CORS setup. [Origin and credential support varies.](docs/comparison.md#documented-deployment-options)
 
 [Versions and sources](docs/comparison.md#versions-and-sources) · [Peer order](docs/comparison.md#column-order) · [Client tests](docs/clients.md) · [WebDAV conformance](docs/conformance.md)
 

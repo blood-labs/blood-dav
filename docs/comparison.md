@@ -36,6 +36,10 @@ The second table covers the releases listed below, including optional bundled mo
 - **Read-only DAV** means a client can list a folder through WebDAV and download files with writes disabled. Stock nginx can serve read-only HTTP downloads but lacks DAV directory discovery.
 - **LAN access** means listening on a non-loopback interface. **Per-user folders** means different accounts can access different directories or shares. This does not imply support for client-managed [WebDAV ACLs](https://www.rfc-editor.org/rfc/rfc3744.html).
 - **Browser CORS** means a built-in setting for cross-origin web apps. The available settings differ, especially for requests with credentials. Manual means administrators must configure response headers and preflight handling themselves.
+- **Persistent locks** survive a server restart through disk storage. Apache uses a [lock database](https://httpd.apache.org/docs/2.4/mod/mod_dav_fs.html#davlockdb). WsgiDAV offers [optional persistent storage](https://github.com/mar10/wsgidav/blob/v4.4.1/sample_wsgidav.yaml#L289-L303). The client trials tested live locks within one server session.
+- A **browser upload form** lets users select and upload a local file from the built-in folder page. [Dufs includes a file picker](https://github.com/sigoden/dufs/blob/v0.49.0/assets/index.html#L41-L50). Uploads from external WebDAV clients, custom pages or separate web apps do not count.
+
+### CORS settings
 
 - [blood-dav](authentication.md#browser-access-with-cors), [hacdias/webdav](https://github.com/hacdias/webdav/blob/v6.0.2/README.md#L181-L223) and [WsgiDAV](https://github.com/mar10/wsgidav/blob/v4.4.1/sample_wsgidav.yaml#L221-L247) support lists of allowed origins and credentialed requests.
 - [rclone](https://github.com/rclone/rclone/blob/v1.76.1/lib/http/middleware.go#L203-L221) accepts one origin. [dufs](https://github.com/sigoden/dufs/blob/v0.49.0/src/server.rs#L2835-L2854) offers a wildcard without credential support.
@@ -48,6 +52,8 @@ The second table covers the releases listed below, including optional bundled mo
 [**v0.2.0**](https://github.com/blood-labs/blood-dav/releases/tag/v0.2.0) serves a disk folder or an in-memory store. Local access is the default. **Private** means one assigned [private or shared IPv4 address](authentication.md#choose-a-listener), with authentication and experimental HTTPS required. Accounts share one root by default or can each have [a dedicated folder](user-roots.md) with read-only or read/write access. There are no per-file ACLs.
 
 The [HTML file list](clients.md#browse-a-folder) supports browsing and downloading. There is no browser upload form. A compatible DAV client can [resume from a committed prefix](partial-uploads.md) but cannot overwrite arbitrary ranges. Locks expire on restart. [Request logs](request-logging.md) and [CORS](authentication.md#browser-access-with-cors) are opt-in.
+
+[Persistent locks](https://github.com/blood-labs/blood-dav/issues/133) and a [browser upload form](https://github.com/blood-labs/blood-dav/issues/134) are planned for a later release.
 
 ### rclone
 
