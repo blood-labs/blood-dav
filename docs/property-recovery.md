@@ -8,11 +8,13 @@ Earlier builds could save malformed property XML, including names like `<p:1name
 
 Stop the old server and back up the entire root, including `.blood-dav`. Test the new build on a separate, isolated copy. Startup can replay the journal even with `--read-only`. If a snapshot fails validation, keep the original and backup intact. Restore a consistent backup on a separate copy or rebuild a fresh root from known-good files and property values. Verify file contents with GET and properties with PROPFIND before switching.
 
-New resources now include protected creation dates. Earlier builds cannot read snapshots with these records. Retain a separate backup before upgrading. The full property store, including creation dates, has a 64 MiB limit.
+Starting with v0.6.0, new resources include protected creation dates. Earlier builds cannot read snapshots with these records. Retain a separate backup before upgrading. The full property store, including creation dates, has a 64 MiB limit.
 
-## Incremental file changes (source builds)
+<a name="incremental-file-changes-source-builds"></a>
 
-The server reads v0.6.0 snapshots. Keep an untouched backup of the whole root before upgrading. Earlier builds reject snapshots containing incremental records. To roll back, restore the matching backup of files and metadata together while the server is stopped.
+## Incremental file changes in v0.7.0
+
+v0.7.0 reads v0.6.0 snapshots. Keep an untouched backup of the whole root before upgrading. v0.6.0 and earlier releases reject snapshots containing incremental records. To roll back, restore the matching backup of files and metadata together while the server is stopped.
 
 A regular file with just a creation date can be created or removed without copying unrelated properties. In the same properties.v1 file a zero path length introduces a versioned record. Its length, operation, path, recovery evidence and checksum precede a reserved decision byte. The server writes the complete proposal before changing files. It marks completion only after storage succeeds. A rejected operation truncates its proposal. A failed journal write stops service on the affected root.
 

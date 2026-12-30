@@ -26,7 +26,7 @@ The x86-64 run retained three v0.6.0 trials above 300 ms. Their cause is unknown
 
 ## Where the change helps
 
-Creation dates still survive a restart. A plain file creation or deletion can now append a bounded record instead of replacing all properties. See the [upgrade and recovery guide](../../../docs/property-recovery.md#incremental-file-changes-source-builds) before using a previous disk root.
+Creation dates still survive a restart. A plain file creation or deletion can now append a bounded record instead of replacing all properties. See the [upgrade and recovery guide](../../../docs/property-recovery.md#incremental-file-changes-in-v070) before using a previous disk root.
 
 The [control workloads](../../paired.md#storage-and-upload-controls) each used 36 cycles per build. All values below are median milliseconds. The last two rows time a single DELETE among 1,000 other files with stored metadata. The test also checks the new file, a same-size edit, stale writes, restart and neighboring files.
 
@@ -43,4 +43,4 @@ The [control workloads](../../paired.md#storage-and-upload-controls) each used 3
 
 Use the [paired driver](../../paired.md) with Blood 0.0.26 and the [candidate source](https://github.com/blood-labs/blood-dav/commit/a594a116cae302d0d541cc8c63ae39bd5a6d507c). Both Ubuntu 24.04 runners used four vCPUs, about 16 GiB of RAM and ext4. The Macs ran macOS 27.2.1. The independently built Mac executables matched byte for byte. The Linux jobs compiled the proposed merge, recorded in [build identities](builds.json). The local driver leaves the Mac candidate commit field empty.
 
-[Fixture timings](fixtures.csv) and [large-root timings](roots.csv) retain the Linux and M1 samples, including order. The M4 numbers are independent summaries. In the fixture file, `paired` is the original disk workload. The other batches each vary storage, media type or both. Empty RSS cells indicate macOS. Compute percentiles within each machine, workload and version by nearest rank. Subtract the reference from the candidate within each cycle to compare paired differences. Keep the [published competitor measurements](../README.md) separate.
+[Fixture timings](fixtures.csv) and [large-root timings](roots.csv) retain the Linux and M1 samples, including order. The M4 numbers are independent summaries. In the fixture file, `paired` is the original disk workload. The other batches each vary storage, media type or both. Empty RSS cells indicate macOS. Compute percentiles within each machine, workload and version by nearest rank. Subtract the reference from the candidate within each cycle to compare paired differences. Use the separate [v0.7.0 comparison with Apache and rclone](../README.md) for cross-server measurements.
