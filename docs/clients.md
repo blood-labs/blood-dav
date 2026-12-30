@@ -69,6 +69,21 @@ python3 tests/clients.py build/blood-dav --mount-webdav
 python3 tests/files.py build/blood-dav
 ```
 
+## Test a client without ETags
+
+Use the [source build](../CONTRIBUTING.md#build-from-source) to test how a client reopens a saved file when the server returns no ETag. Replace `--memory` with a temporary folder for the disk backend.
+
+```sh
+./build/blood-dav --memory --port 0 --omit-etags --log-compact
+```
+
+Save a file, edit it, then make an unconditional GET and compare the bytes with the last confirmed edit. The [compact log](request-logging.md#method-and-status-only) lets you check for a redundant PUT without recording filenames.
+
+- `--omit-etags` suppresses the HTTP ETag header, including on writes, byte ranges, conditional responses and HTML listings. Strong ETags remain the default.
+- PROPFIND omits `DAV:getetag` in `allprop` and `propname`. An explicit request for it gets a `404` property status inside `207 Multi-Status`. Other properties keep their usual status.
+- The server still evaluates HTTP preconditions, WebDAV `If`, range validators and concurrent PATCH requests against the stored revision. A duplicate `If-None-Match: *` create still returns `412` and preserves the file.
+- `Last-Modified` and `DAV:getlastmodified` remain available. Two edits can share a timestamp within one second, so a date alone cannot confirm identical content.
+
 ## Two editors
 
 Each client reads the same ETag then submits its new bytes with If-Match. Exactly one PUT replaces the file and returns 204. The other receives 412, rereads the new bytes and must reconcile before retrying. For a new file use `If-None-Match: *`. The winner gets 201. A DELETE guarded by the same tag can also race with a PUT. Only the winner takes effect. Recreating the same bytes after deletion gives a new ETag.

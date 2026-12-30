@@ -20,10 +20,10 @@ priv fn style() -> str {
 
 // Use only canonical DAV paths. Absolute path links work even if the
 // collection was requested without its trailing slash or with a query.
-priv fn browse(files: dav.storage.Store, path: str, r: dav.Request) -> dav.Response
+priv fn browse(state: State, path: str, r: dav.Request) -> dav.Response
     needs { std.sys.Fs, std.sys.Clock } {
     // Listing names and sizes should never hash the contents of child files.
-    let children = match try dav.storage.list(files, path, false) {
+    let children = match try dav.storage.list(state.files, path, false) {
         .Ok(items) => items,
         .Err(err) => return status(dav.storage.status(err)),
     }
@@ -60,7 +60,8 @@ priv fn browse(files: dav.storage.Store, path: str, r: dav.Request) -> dav.Respo
     page.push_str("</main></body></html>")
     if page.len() > dav.protocol.MAX_BODY { return status(507) }
     let tag = "\"${std.enc.base64_str(std.crypto.sha256(page), .UrlNoPad)}\""
-    let headers = "ETag: ${tag}\r\nCache-Control: private, no-store\r\n"
+    let headers = "Cache-Control: private, no-store\r\n"
+    if state.tags is .Send { headers.push("ETag: ${tag}\r\n") }
     let code = dav.conditions.check_generated(r, tag)
     if code != 0 { return dav.Response { status: code, headers } }
     let hash = std.enc.base64_str(std.crypto.sha256(std.bytes.of_str(css)), .Standard)

@@ -63,7 +63,8 @@ priv fn exchange(mut conn: Connection, mut buf: std.bytes.Bytes, app: std.sync.M
             (response, folder)
         }
     }
-    if target.logging { target.label = request_label(head.request) }
+    if !(target.logging is .Off) { target.verb = log_method(head.request.method) }
+    if target.logging is .Full { target.path = log_path(head.request.target) }
     if early is .Some(reply) {
         // Only a successful, bodyless preflight can reuse this connection.
         let end = close || reply.status != 204
