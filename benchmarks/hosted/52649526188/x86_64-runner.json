@@ -1,0 +1,13 @@
+{
+  "run": "52649526188",
+  "commit": "f6b9390a8ff5e3abbc7889727733f01f8768c3a3",
+  "runner": "ubuntu-24.04",
+  "os": "Ubuntu 24.04.5 LTS",
+  "architecture": "x86_64",
+  "cpus": 4,
+  "model": "AMD EPYC 9V45 96-Core Processor",
+  "implementer": null,
+  "part": null,
+  "mem_total_kib": 16367500,
+  "filesystem": "ext4"
+}

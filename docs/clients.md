@@ -26,6 +26,16 @@ With CORS disabled or a different origin configured, the browser stopped at the 
 
 ## What worked on macOS
 
+The [v0.3.0 preview](conformance.md#release-check-for-v030) passed **24/24 HTTPS and 14/16 HTTP workflows** on an M4 with macOS 27.2.1. The two failures were [Swift URLSession with Digest-only HTTP](#swift-and-authentication). Anonymous WebDAVFS mounts and remounts passed on both stores. On an M1 Pro, rclone and Cyberduck CLI passed their anonymous HTTP checks with the extracted macOS binary on disk and in memory.
+
+Swift URLSession also passed four verified HTTPS tests with `--log-compact`, covering disk and memory with ETags enabled and omitted. Conditional saves returned 201, 412, 204 and 412 in order. A new client process read back the saved bytes in all four cases.
+
+### Same-size edits with rclone
+
+The rclone resync test changes the file length. In a separate M4 test, rclone 1.76.1 with WebDAV vendor `other` skipped four same-size edits without sending a PUT, even though it reported success. The old bytes remained on the server. Adding `--checksum` also skipped these edits. For disposable fixtures, `--ignore-times` forced all four edits through with both `rclone sync` and `rclone copy`. This also transfers unchanged files.
+
+### Earlier releases
+
 The [v0.2.0 executable](conformance.md#release-check-for-v020) produced the same results as the earlier tests below. On an M4, **24/24 HTTPS and 14/16 HTTP workflows passed**. Swift URLSession still returned 401 on Digest-only HTTP for both stores. Anonymous WebDAVFS mounts passed on disk and in memory. On the M1 Pro, the executable extracted from the macOS archive passed all six combinations of rclone, Cyberduck CLI and WebDAVFS with the two storage modes.
 
 A separate M4 test used verified TLS 1.3, `--browse`, `--log` and three dedicated account roots on each storage backend. The HTML and WebDAV listings showed only that account’s files. A conditional append changed the bytes and ETag. A stale validator, incorrect offset and read-only user received 412, 409 and 403 respectively.
@@ -71,10 +81,10 @@ python3 tests/files.py build/blood-dav
 
 ## Test a client without ETags
 
-Use the [source build](../CONTRIBUTING.md#build-from-source) to test how a client reopens a saved file when the server returns no ETag. Replace `--memory` with a temporary folder for the disk backend.
+Run this example from the extracted [v0.3.0 preview](https://github.com/blood-labs/blood-dav/releases/tag/v0.3.0) folder to test how a client reopens a saved file when the server returns no ETag. Replace `--memory` with a temporary folder for the disk backend.
 
 ```sh
-./build/blood-dav --memory --port 0 --omit-etags --log-compact
+./blood-dav --memory --port 0 --omit-etags --log-compact
 ```
 
 Save a file, edit it, then make an unconditional GET and compare the bytes with the last confirmed edit. The [compact log](request-logging.md#method-and-status-only) lets you check for a redundant PUT without recording filenames.

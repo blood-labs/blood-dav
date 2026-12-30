@@ -30,12 +30,18 @@ This is unencrypted HTTP on 127.0.0.1. Other local processes can connect.
 With no options the current directory is writable. For disk tests use a
 dedicated temporary directory under exclusive control of one process.
 Use --read-only to reject client writes. Startup can replay the recovery
-journal. Add --browse for HTML listings or --log for request logs on stderr.
-Logs include file names. Use trusted test content and keep logs private.
+journal. Add --browse for HTML listings. Request logs are off by default.
+Use --log-compact for method and status only, or --log to include file
+names and timing on stderr. Keep logs private.
+
+Use --omit-etags to test a client without HTTP or WebDAV ETags. The server
+still checks conditional writes. Modification dates can repeat within a
+second, so use an unconditional GET and compare bytes after an edit.
 
 Accounts share a root unless you configure BLOOD_DAV_USER_ROOTS. Private
 IPv4 access requires authentication and experimental HTTPS. Use isolated
-test networks only. See ./blood-dav --help and the setup guide at
+test networks only. On a TLS identity error, check the certificate and key.
+For P-256 on macOS use named curve parameters. See the setup guide at
 https://github.com/blood-labs/blood-dav/blob/{commit}/docs/authentication.md
 
 Check files with shasum -a 256 -c SHA256SUMS or sha256sum -c SHA256SUMS.

@@ -24,7 +24,7 @@ The [M4 comparison](../benchmarks/parity/README.md#capability-matrix) used anony
 - **WsgiDAV** rejected duplicate creation but reused the old tag in the five immediate edits. In a separate preliminary check it rejected a stale save when the tag changed.
 - **nginx and rclone** allowed both kinds of overwrite. Rclone changed the ETag but still accepted the stale write.
 
-The [M4 results](../benchmarks/parity/m4-3299ba8.jsonl) used blood-dav at `3299ba8`. [That build](../benchmarks/parity/m1-3299ba8.jsonl), [v0.1.0](../benchmarks/parity/m1-v0.1.0.jsonl) and [v0.2.0](../benchmarks/parity/m1-v0.2.0.jsonl) each passed all 19 trials on an M1 Pro. See the [test client](../benchmarks/parity/check.py) and [server settings](../benchmarks/m4/servers.py). The [hosted Linux benchmark](../benchmarks/hosted/README.md) used different versions of Apache and rclone.
+The [M4 results](../benchmarks/parity/m4-3299ba8.jsonl) used blood-dav at `3299ba8`. [That build](../benchmarks/parity/m1-3299ba8.jsonl), [v0.1.0](../benchmarks/parity/m1-v0.1.0.jsonl), [v0.2.0](../benchmarks/parity/m1-v0.2.0.jsonl) and [v0.3.0](../benchmarks/parity/m1-v0.3.0.jsonl) each passed all 19 trials on an M1 Pro. See the [test client](../benchmarks/parity/check.py) and [server settings](../benchmarks/m4/servers.py). The [hosted Linux benchmark](../benchmarks/hosted/README.md) used different versions of Apache and rclone.
 
 For larger transfers, see the separate [4 MiB runs](../benchmarks/m4/6a0db19/README.md). Blood-dav limits files to 16 MiB in memory and 8 GiB on disk, including [resumed uploads](partial-uploads.md). See also [client workflows](clients.md) and the [standards review](conformance.md).
 
@@ -49,7 +49,7 @@ This comparison covers the [releases listed below](#versions-and-sources), inclu
 
 ### blood-dav
 
-[**v0.2.0**](https://github.com/blood-labs/blood-dav/releases/tag/v0.2.0) serves a disk folder or an in-memory store. Local access is the default. **Private** means one assigned [private or shared IPv4 address](authentication.md#choose-a-listener), with authentication and experimental HTTPS required. Accounts share one root by default or can each have [a dedicated folder](user-roots.md) with read-only or read/write access. There are no per-file ACLs.
+[**v0.3.0**](https://github.com/blood-labs/blood-dav/releases/tag/v0.3.0) serves a disk folder or an in-memory store. Local access is the default. **Private** means one assigned [private or shared IPv4 address](authentication.md#choose-a-listener), with authentication and experimental HTTPS required. Accounts share one root by default or can each have [a dedicated folder](user-roots.md) with read-only or read/write access. There are no per-file ACLs.
 
 The [HTML file list](clients.md#browse-a-folder) supports browsing and downloading. There is no browser upload form. A compatible DAV client can [resume from a committed prefix](partial-uploads.md) but cannot overwrite arbitrary ranges. Locks expire on restart. [Request logs](request-logging.md) and [CORS](authentication.md#browser-access-with-cors) are opt-in.
 

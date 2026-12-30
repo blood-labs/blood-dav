@@ -4,10 +4,10 @@ Request logging is off by default. Choose either `--log` or `--log-compact` once
 
 ## Method and status only
 
-Use `--log-compact` in the [source build](../CONTRIBUTING.md#build-from-source) to check outcomes without recording filenames. The v0.2.0 download supports only the full `--log` format.
+Use `--log-compact` to check outcomes without recording filenames. Run these examples from the extracted [v0.3.0 preview](https://github.com/blood-labs/blood-dav/releases/tag/v0.3.0) folder.
 
 ```sh
-./build/blood-dav --memory --port 0 --log-compact 2>requests.log
+./blood-dav --memory --port 0 --log-compact 2>requests.log
 ```
 
 A create, a rejected duplicate, an update and a rejected stale write produce these four lines.
@@ -26,7 +26,7 @@ Each line contains the method, one space and the final HTTP status. The compact 
 Use `--log` to include the encoded path and timing.
 
 ```sh
-./build/blood-dav --memory --port 0 --log 2>requests.log
+./blood-dav --memory --port 0 --log 2>requests.log
 ```
 
 An example session might produce the following lines.
