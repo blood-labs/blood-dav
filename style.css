@@ -255,6 +255,11 @@ footer div a {font-size:.92rem;color:var(--secondary)}
   .bars li {gap:.4rem}
   .lead {max-width:20.5rem}
 }
+.github .stars {color:#ffd577;font-variant-numeric:tabular-nums}
+@media(max-width:27.5rem), (min-width:46.01rem) and (max-width:56rem) {
+  .github:has(.stars:not([hidden])) span:first-of-type {display:none}
+  .github {padding-inline:.55rem;gap:.35rem}
+}
 @media(max-width:23rem) {
   .wrap {width:calc(100% - 2rem)}
   .head-inner {gap:1rem}

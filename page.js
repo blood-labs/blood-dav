@@ -131,3 +131,24 @@ for (const snippet of document.querySelectorAll(".snippet")) {
     }, 2300);
   });
 }
+
+async function showGitHubStars() {
+  const link = document.querySelector(".github");
+  const stars = link.querySelector(".stars");
+  try {
+    const response = await fetch("https://api.github.com/repos/blood-labs/blood-dav", {
+      credentials: "omit",
+      signal: AbortSignal.timeout(5000)
+    });
+    if (!response.ok) return;
+    const { stargazers_count: count } = await response.json();
+    if (!Number.isSafeInteger(count) || count < 0) return;
+    const display = new Intl.NumberFormat("en", { notation: "compact" }).format(count);
+    stars.textContent = "★ " + display;
+    link.setAttribute("aria-label", `GitHub, ${count} ${count === 1 ? "star" : "stars"}`);
+    stars.hidden = false;
+  } catch {
+    // Keep the original GitHub link when the public API is unavailable.
+  }
+}
+showGitHubStars();
