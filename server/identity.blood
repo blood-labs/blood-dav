@@ -1,0 +1,73 @@
+namespace dav.server
+
+// LibreSSL 3.3.6 can omit leading zero octets from the RFC 5915 field
+// inside PKCS#8. Recognize only its named P-256 layout with the embedded
+// uncompressed public point. Preserve that point for Blood TLS to check.
+priv fn restore_width(der: [u8], mut fixed: [u8]) -> bool {
+    if der.len < 106 || der.len >= 138 || fixed.len != 138 || der[0] != 0x30 { return false }
+    // The outer SEQUENCE switches to long-form length at 128 content
+    // bytes. No canonical encoding in this layout totals 130 bytes.
+    if der.len == 130 { return false }
+    let start: u64 = if der.len >= 131 { 3 } else { 2 }
+    if (start == 3 && der[1] != 0x81) || der[start - 1].to_u64() != der.len - start { return false }
+    // Version and algorithm identifiers, nested headers (33 bytes),
+    // then the variable-width field and the 70-byte public BIT STRING.
+    let width = der.len - start - 103
+    if width == 0 || width >= 32 { return false }
+    let algorithm: [u8; 25] = [2, 1, 0, 0x30, 0x13, 6, 7, 42, 134, 72, 206, 61, 2, 1,
+        6, 8, 42, 134, 72, 206, 61, 3, 1, 7, 4]
+    let wrapper: [u8; 8] = [(77 + width).to_u8(), 0x30, (75 + width).to_u8(), 2, 1, 1, 4, width.to_u8()]
+    let point: [u8; 6] = [0xa1, 0x44, 3, 0x42, 0, 4]
+    let tail = der.len - 70
+    if !der[start..start+25].eq(algorithm) || !der[start+25..start+33].eq(wrapper) ||
+        !der[tail..tail+6].eq(point) { return false }
+
+    // Restore the three container lengths and the fixed-width OCTET STRING.
+    fixed[0] = 0x30
+    fixed[1] = 0x81
+    fixed[2] = 135
+    let i: u64 = 3
+    while i < 36 { fixed[i] = der[start + i - 3]; i += 1 }
+    fixed[28] = 109
+    fixed[30] = 107
+    fixed[35] = 32
+    while i < 68 - width { fixed[i] = 0; i += 1 }
+    while i < 138 { fixed[i] = der[der.len - (138 - i)]; i += 1 }
+    true
+}
+
+// Only the single LF-wrapped PRIVATE KEY emitted by macOS is eligible.
+// Keep all intermediate key material in bounded, explicitly wiped buffers.
+priv fn macos_identity(pem: [u8], mut normalized: std.bytes.Bytes) -> bool {
+    let begin = "-----BEGIN PRIVATE KEY-----\n"
+    let end = "-----END PRIVATE KEY-----\n"
+    if pem.len < 201 || pem.len > 241 || !pem[0..28].eq(begin) || !pem[pem.len-26..].eq(end) { return false }
+    let encoded: [u8; 184] = [0; 184]
+    defer std.mem.volatile_zero(mut encoded)
+    // Two boundary lines plus three line feeds around the Base64 rows.
+    let count = pem.len - 57
+    let i: u64 = 0
+    while i < count {
+        let pos = 28 + i + i / 64
+        if i % 64 == 0 && pem[pos-1] != 10 { return false }
+        encoded[i] = pem[pos]
+        i += 1
+    }
+    if pem[pem.len-27] != 10 { return false }
+    let der: [u8; 138] = [0; 138]
+    defer std.mem.volatile_zero(mut der)
+    let .Ok(n) = try std.enc.base64_decode_into(encoded[0..count], .Standard, mut der) else { return false }
+    let fixed: [u8; 138] = [0; 138]
+    defer std.mem.volatile_zero(mut fixed)
+    if !restore_width(der[0..n], mut fixed) { return false }
+    let _ = std.enc.base64_encode_into(fixed, .Standard, mut encoded)
+    normalized.push_str(begin)
+    normalized.push_bytes(encoded[0..64])
+    normalized.push_byte(10)
+    normalized.push_bytes(encoded[64..128])
+    normalized.push_byte(10)
+    normalized.push_bytes(encoded[128..184])
+    normalized.push_byte(10)
+    normalized.push_str(end)
+    true
+}
