@@ -40,10 +40,10 @@ Give each invocation a distinct step ID to run multiple servers in one job. Each
 
 ## Test authenticated requests
 
-Anonymous HTTP is the default. To test Basic authentication over HTTPS, supply one disposable account. The example pins the first commit with this feature. The earlier v1.0.0 release supports anonymous HTTP only.
+Anonymous HTTP is the default. To test Basic authentication over HTTPS, supply one disposable account. The example pins a commit with this feature. The earlier v1.0.0 release supports anonymous HTTP only.
 
 ```yaml
-- uses: blood-labs/setup-blood-dav@31316a22d10d8d89a141b58aef4547dc65cf6c3f
+- uses: blood-labs/setup-blood-dav@6327739f010bfdb51c126c156f9bf66f68379f90
   id: dav
   with:
     auth: basic
