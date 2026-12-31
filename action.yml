@@ -1,0 +1,26 @@
+name: Setup blood-dav
+description: Start a disposable loopback WebDAV server for sync tests and stop it at the end of the job.
+author: Blood Labs
+branding:
+  icon: hard-drive
+  color: red
+inputs:
+  auth:
+    description: Use anonymous HTTP (anonymous) or Basic over verified HTTPS (basic).
+    default: anonymous
+  username:
+    description: Disposable username for basic mode.
+  password:
+    description: Disposable password for basic mode. Never reuse a real password.
+outputs:
+  ca-file:
+    description: Path to this server's public test CA certificate in basic mode.
+  url:
+    description: The ready HTTP or HTTPS loopback URL, including a trailing slash.
+  version:
+    description: The blood-dav release tag.
+runs:
+  using: node24
+  main: main.js
+  post: post.js
+  post-if: always()

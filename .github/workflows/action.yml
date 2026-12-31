@@ -1,0 +1,57 @@
+name: Test the setup action
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Run unit and release lifecycle tests
+        run: node --test test/*.test.js
+      # Post hooks run in reverse order. Register this one first.
+      - name: Check cleanup after both servers stop
+        uses: ./test/observer
+      - uses: ./
+        id: left
+        env:
+          BLOOD_DAV_AUTH: must-not-be-inherited
+      - uses: ./
+        id: right
+      - name: Check WebDAV isolation across steps
+        env:
+          LEFT: ${{ steps.left.outputs.url }}
+          RIGHT: ${{ steps.right.outputs.url }}
+          LEFT_VERSION: ${{ steps.left.outputs.version }}
+          RIGHT_VERSION: ${{ steps.right.outputs.version }}
+        run: node test/observer/check.js
+      - name: Start an authenticated server
+        id: protected
+        uses: ./
+        with:
+          auth: basic
+          username: fixture
+          password: disposable
+      - name: Verify job-local trust and authentication
+        env:
+          URL: ${{ steps.protected.outputs.url }}
+          CA: ${{ steps.protected.outputs.ca-file }}
+        run: |
+          node <<'JS'
+          const { checkRoot } = require('./server');
+          const tls = { ca: process.env.CA, account: 'fixture:disposable' };
+          checkRoot(process.env.URL, tls, true).then(() => checkRoot(process.env.URL, tls));
+          JS
