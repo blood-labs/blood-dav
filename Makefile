@@ -13,6 +13,8 @@ lint:
 	python3 -B scripts/check_blood.py $(BLOOD)
 
 check:
+	python3 -B scripts/preview.py check
+	python3 -B scripts/test_preview.py
 	$(BLOOD) check
 	$(MAKE) lint
 	$(MAKE) test build
