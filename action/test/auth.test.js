@@ -1,5 +1,7 @@
 'use strict';
 
+const { version } = require('../pins.json');
+
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { spawnSync } = require('node:child_process');
@@ -76,7 +78,7 @@ test('Basic requires verified HTTPS and the fixture credentials, and cleans up a
     const out = Object.fromEntries(fs.readFileSync(output, 'utf8').trim().split('\n').map(l => l.split('=')));
     url = out.url;
     assert.match(url, /^https:\/\/127\.0\.0\.1:\d+\/$/);
-    assert.equal(out.version, 'v0.7.0');
+    assert.equal(out.version, version);
     ca = fs.readFileSync(out['ca-file']);
     await assert.rejects(request(url, [], 'GET'), /certificate|issuer/i);
     const headers = { Depth: '0' };

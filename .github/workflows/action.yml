@@ -21,10 +21,10 @@ jobs:
         with:
           persist-credentials: false
       - name: Run unit and release lifecycle tests
-        run: node --test test/*.test.js
+        run: node --test action/test/*.test.js
       # Post hooks run in reverse order. Register this one first.
       - name: Check cleanup after both servers stop
-        uses: ./test/observer
+        uses: ./action/test/observer
       - uses: ./
         id: left
         env:
@@ -37,7 +37,7 @@ jobs:
           RIGHT: ${{ steps.right.outputs.url }}
           LEFT_VERSION: ${{ steps.left.outputs.version }}
           RIGHT_VERSION: ${{ steps.right.outputs.version }}
-        run: node test/observer/check.js
+        run: node action/test/observer/check.js
       - name: Start an authenticated server
         id: protected
         uses: ./
@@ -51,7 +51,7 @@ jobs:
           CA: ${{ steps.protected.outputs.ca-file }}
         run: |
           node <<'JS'
-          const { checkRoot } = require('./server');
+          const { checkRoot } = require('./action/server');
           const tls = { ca: process.env.CA, account: 'fixture:disposable' };
           checkRoot(process.env.URL, tls, true).then(() => checkRoot(process.env.URL, tls));
           JS

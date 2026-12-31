@@ -1,5 +1,7 @@
 'use strict';
 
+const { version } = require('../pins.json');
+
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const fs = require('node:fs');
@@ -29,8 +31,8 @@ test('real releases stay isolated between steps and clean up independently', asy
   try {
     const second = start(2);
     try {
-      assert.equal(first.version, 'v0.7.0');
-      assert.equal(second.version, 'v0.7.0');
+      assert.equal(first.version, version);
+      assert.equal(second.version, version);
       await exercise(first.url, second.url);
     } finally {
       second.stop();

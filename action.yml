@@ -21,6 +21,6 @@ outputs:
     description: The blood-dav release tag.
 runs:
   using: node24
-  main: main.js
-  post: post.js
+  main: action/main.js
+  post: action/post.js
   post-if: always()

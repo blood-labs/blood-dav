@@ -6,18 +6,19 @@ const { writeFileSync } = require('node:fs');
 const { join } = require('node:path');
 const { setTimeout: sleep } = require('node:timers/promises');
 
-// Update the tag and all three archive digests together after release testing.
-const version = 'v0.7.0';
-const releases = new Map([
-  ['linux-x64', ['x86_64-linux-musl', 'fea74a0a7c1aa90232567d7a6af1577d0a4ca5f2fd5810aeeaf3ef4f9951215b']],
-  ['linux-arm64', ['aarch64-linux-musl', '7191b5a8b1cde0890c01b91d7c22123f83d806b2e4eb24f50ae3dac77469b0bf']],
-  ['darwin-arm64', ['macos-arm64', 'c8520639f87fe9b7c69a430480b14c19eb4237ada42df280d9a3a12867cda14a']],
+// A server release is immutable. Keep its archive hashes in the action
+// checkout so installation never trusts a checksum fetched at run time.
+const { version, archives } = require('./pins.json');
+const targets = new Map([
+  ['linux-x64', 'x86_64-linux-musl'],
+  ['linux-arm64', 'aarch64-linux-musl'],
+  ['darwin-arm64', 'macos-arm64'],
 ]);
 
 function releaseFor(platform, arch) {
-  const row = releases.get(platform + '-' + arch);
-  if (!row) throw new Error('Unsupported runner. Use Linux x64 or Arm64, or macOS 15+ on Apple Silicon.');
-  const [target, sha256] = row;
+  const target = targets.get(platform + '-' + arch);
+  if (!target) throw new Error('Unsupported runner. Use Linux x64 or Arm64, or macOS 15+ on Apple Silicon.');
+  const sha256 = archives[target];
   const name = 'blood-dav-' + version + '-' + target;
   const url = 'https://github.com/blood-labs/blood-dav/releases/download/' + version + '/' + name + '.tar.gz';
   return { name, url, sha256 };

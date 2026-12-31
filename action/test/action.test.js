@@ -1,5 +1,7 @@
 'use strict';
 
+const { version } = require('../pins.json');
+
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -23,8 +25,8 @@ test('selects exactly the three supported architectures', () => {
     ['darwin', 'arm64', 'macos-arm64'],
   ]) {
     const r = releaseFor(platform, arch);
-    assert.equal(r.name, 'blood-dav-v0.7.0-' + target);
-    assert.equal(r.url, 'https://github.com/blood-labs/blood-dav/releases/download/v0.7.0/' + r.name + '.tar.gz');
+    assert.equal(r.name, 'blood-dav-' + version + '-' + target);
+    assert.equal(r.url, 'https://github.com/blood-labs/blood-dav/releases/download/' + version + '/' + r.name + '.tar.gz');
     assert.match(r.sha256, /^[a-f0-9]{64}$/);
   }
   for (const p of [['darwin', 'x64'], ['win32', 'x64'], ['linux', 'ia32']]) {
