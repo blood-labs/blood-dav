@@ -29,7 +29,16 @@ priv fn load_tls(root: str) -> Option<tls.TlsServer>
     let secret = std.bytes.Bytes.new()
     defer { secret.zeroize() }
     std.sys.Fs.read_into(resolved, mut secret)?
-    let .Ok(id) = try tls.ServerIdentity.from_pem(chain, secret, []) else { fail InvalidIdentity {} }
+    let id = try { tls.ServerIdentity.from_pem(chain, secret, [])? } catch {
+        tls.ServerConfigError.BadPem => {
+            let normalized = std.bytes.Bytes.with_capacity(241)
+            defer { normalized.zeroize() }
+            if !macos_identity(secret, mut normalized) { fail InvalidIdentity {} }
+            let .Ok(validated) = try tls.ServerIdentity.from_pem(chain, normalized, []) else { fail InvalidIdentity {} }
+            move validated
+        }
+        _ => fail InvalidIdentity {}
+    }
     let cfg = tls.ServerConfig { identities: [move id], fallback: .Some(0), alpn: ["http/1.1"] }
     let .Ok(server) = try tls.TlsServer.from_config(move cfg) else { fail InvalidIdentity {} }
     .Some(move server)

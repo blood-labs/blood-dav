@@ -135,6 +135,66 @@ class HTTPS(unittest.TestCase):
                     self.assertEqual(proc.stdout, b"")
                     self.assertEqual(proc.stderr, expected)
 
+    def test_libressl_short_p256_identity(self):
+        # Force the encoding shape without waiting for a random key to
+        # begin with zero. OpenSSL derives the public point and signs the
+        # certificate. No fixture identity survives the temporary directory.
+        def sequence(body):
+            size = bytes([len(body)])
+            return b"\x30" + (b"\x81" if len(body) >= 128 else b"") + size + body
+
+        def pem(label, data):
+            encoded = base64.b64encode(data)
+            lines = [encoded[i:i+64] for i in range(0, len(encoded), 64)]
+            return b"\n".join([b"-----BEGIN " + label + b"-----", *lines,
+                               b"-----END " + label + b"-----", b""])
+
+        def openssl(*args):
+            return subprocess.run(["openssl", *args], check=True, capture_output=True,
+                                  cwd=self.folder, env=ENV, timeout=TIMEOUT).stdout
+
+        curve = bytes.fromhex("06082a8648ce3d030107")
+        algorithm = sequence(bytes.fromhex("06072a8648ce3d0201") + curve)
+        cert = self.folder / "short.crt"
+        key = self.folder / "short.key"
+        env = {CERT: str(cert), KEY: str(key)}
+        for width in (31, 30, 24):
+            value = b"\x01" + os.urandom(width - 1)
+            canonical = sequence(b"\x02\x01\x01\x04\x20" + value.rjust(32, b"\0") + b"\xa0\x0a" + curve)
+            key.write_bytes(pem(b"EC PRIVATE KEY", canonical))
+            openssl("req", "-new", "-x509", "-key", key, "-days", "1", "-config", "request.cnf", "-out", cert)
+            point = openssl("pkey", "-in", key, "-pubout", "-outform", "DER")[-65:]
+            self.assertEqual(point[0], 4)
+            inner = sequence(b"\x02\x01\x01\x04" + bytes([width]) + value + b"\xa1\x44\x03\x42\0" + point)
+            short = sequence(b"\x02\x01\0" + algorithm + b"\x04" + bytes([len(inner)]) + inner)
+            key.write_bytes(pem(b"PRIVATE KEY", short))
+            ctx = ssl.create_default_context(cafile=str(cert))
+            with tempfile.TemporaryDirectory() as disk:
+                for root in ("--memory", disk):
+                    with self.subTest(width=width, memory=root == "--memory"), \
+                            server(sys.argv[1], env, root) as (_, port):
+                        conn = http.client.HTTPSConnection("127.0.0.1", port, timeout=TIMEOUT, context=ctx)
+                        with contextlib.closing(conn):
+                            self.request(conn, "PROPFIND", "/", 207, **{"Depth": "0"})
+
+                # Normalization must preserve the embedded point and leave
+                # certificate matching to TLS. Never accept trailing DER.
+                for name, chain, data in (
+                    ("wrong certificate", self.cert, short),
+                    ("wrong point", cert, short[:-1] + bytes([short[-1] ^ 1])),
+                    ("trailing byte", cert, short + b"\0"),
+                    ("truncated", cert, short[:-1]),
+                ):
+                    key.write_bytes(pem(b"PRIVATE KEY", data))
+                    for root in ("--memory", disk):
+                        with self.subTest(width=width, invalid=name, memory=root == "--memory"):
+                            result = subprocess.run([sys.argv[1], root, "--port", "0"],
+                                                    env={**ENV, **env, CERT: str(chain)},
+                                                    capture_output=True, timeout=TIMEOUT)
+                            self.assertEqual(result.returncode, 1)
+                            self.assertEqual(result.stdout, b"")
+                            self.assertIn(b"could not load TLS identity", result.stderr)
+
     def test_memory_session(self):
         with server(sys.argv[1], self.env) as (_, port):
             c = http.client.HTTPSConnection("127.0.0.1", port, timeout=TIMEOUT, context=self.ctx)
