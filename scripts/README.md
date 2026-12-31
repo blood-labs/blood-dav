@@ -24,7 +24,9 @@ For a repeatability check, save the outer manifest, rerun the same command with 
 
 ## Developer preview packages
 
-Run the checks above in a clean checkout of the exact release commit, including its packaging scripts and Linux package pins. To produce versioned archives, use the following commands in place of the snapshot packaging commands.
+Follow the [version policy](../CONTRIBUTING.md#preview-version-policy). From a clean checkout of the approved upstream `main` tip, use the Apple Silicon prerequisites above and authenticate GitHub CLI with release access. Run `python3 scripts/preview.py publish v0.7.1` with the approved tag. This command publishes publicly. It fetches locked packages, runs both check targets and packages all three executables. It verifies the manifest, rechecks the source and creates a GitHub prerelease at that commit with the matching notes. If publication is interrupted, inspect GitHub for a draft or tag before retrying. Never overwrite a published version.
+
+For local verification without publication, run the checks above in a clean checkout of the exact release commit and use these commands in place of the snapshot packaging commands.
 
 ```sh
 python3 scripts/package.py --preview --ref HEAD
