@@ -1,0 +1,8 @@
+{
+  "version": "v0.7.1",
+  "archives": {
+    "aarch64-linux-musl": "a61c6b40ca3bc1e5107384ef2bce8620a42692dfb5df468dd8f03348f04a0f73",
+    "macos-arm64": "6e747b01401d1dad31c34742726e8014d9ac21236a6951c0153444ac3f4ea810",
+    "x86_64-linux-musl": "138d45b8b10d87c1fc4a3eabcf41587fc9f8cda13f96ac2f7034e509f4e7d148"
+  }
+}
