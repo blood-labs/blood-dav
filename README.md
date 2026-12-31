@@ -80,7 +80,7 @@ Test what happens when [two editors](docs/clients.md#two-editors) save different
 
 ## Try it
 
-[Download v0.7.0](https://github.com/blood-labs/blood-dav/releases/tag/v0.7.0) for macOS 15+ on Apple Silicon or Linux on x86-64 or Arm64. Verify the archive against `SHA256SUMS`, extract it and run this from the extracted folder.
+[Download v0.7.1](https://github.com/blood-labs/blood-dav/releases/tag/v0.7.1) for macOS 15+ on Apple Silicon or Linux on x86-64 or Arm64. Verify the archive against `SHA256SUMS`, extract it and run this from the extracted folder.
 
 ```sh
 ./blood-dav --memory --browse --upload --port 0
@@ -103,7 +103,7 @@ case "$(uname -s)-$(uname -m)" in
   Linux-aarch64) target=aarch64-linux-musl ;;
   *) echo "Unsupported platform" >&2; exit 1 ;;
 esac
-version=v0.7.0
+version=v0.7.1
 url=https://github.com/blood-labs/blood-dav/releases/download/$version
 pkg=blood-dav-$version-$target
 tmp=$(mktemp -d /tmp/blood-dav.XXXXXXXX)

@@ -51,7 +51,9 @@ Have the client trust the test CA explicitly and verify the hostname. The [TLS t
 
 ### Generate a loopback certificate on macOS
 
-Apple’s LibreSSL 3.3.6 can encode P-256 with explicit parameters. Blood 0.0.26 expects a named curve. Use `-pkeyopt ec_param_enc:named_curve` when creating the certificate and key. This example creates a one-day test identity in a private temporary folder. Run it from the repository root after building.
+Apple’s LibreSSL 3.3.6 can encode P-256 with explicit parameters. Blood 0.0.26 expects a named curve. Use `-pkeyopt ec_param_enc:named_curve` when creating the certificate and key. In source builds, the server also handles a second LibreSSL 3.3.6 behavior. Some named-curve PKCS#8 keys omit leading zero bytes from the P-256 field. For this specific unencrypted PEM layout, the server restores the 32-byte width in memory and asks Blood TLS to validate the complete identity again. The key file stays unchanged. Explicit parameters remain unsupported.
+
+This example creates a one-day test identity in a private temporary folder. Run it from the repository root after building.
 
 ```sh
 (
