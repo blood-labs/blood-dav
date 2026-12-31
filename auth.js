@@ -33,14 +33,14 @@ subjectKeyIdentifier = hash
 basicConstraints = critical,CA:FALSE
 keyUsage = critical,digitalSignature
 extendedKeyUsage = serverAuth
-subjectAltName = IP:127.0.0.1
+subjectAltName = DNS:localhost,IP:127.0.0.1
 authorityKeyIdentifier = keyid
 `);
-  const req = ['req', '-config', 'tls.cnf', '-new', '-newkey', 'ec', '-nodes',
+  const req = ['req', '-sha256', '-config', 'tls.cnf', '-new', '-newkey', 'ec', '-nodes',
     '-pkeyopt', 'ec_paramgen_curve:prime256v1', '-pkeyopt', 'ec_param_enc:named_curve'];
   openssl(...req, '-x509', '-days', '1', '-extensions', 'root', '-keyout', 'ca.key', '-out', 'ca.pem');
   openssl(...req, '-subj', '/CN=localhost', '-keyout', 'server.key', '-out', 'server.csr');
-  openssl('x509', '-req', '-in', 'server.csr', '-CA', 'ca.pem', '-CAkey', 'ca.key',
+  openssl('x509', '-sha256', '-req', '-in', 'server.csr', '-CA', 'ca.pem', '-CAkey', 'ca.key',
     '-set_serial', '2', '-days', '1', '-extfile', 'tls.cnf', '-extensions', 'leaf', '-out', 'server.pem');
   unlinkSync(join(directory, 'ca.key'));
   return { account, ca: join(directory, 'ca.pem'), cert: join(directory, 'server.pem'), key: join(directory, 'server.key') };
