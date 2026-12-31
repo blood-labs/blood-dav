@@ -61,6 +61,8 @@ In our [Ubuntu benchmarks](https://github.com/blood-labs/blood-dav/tree/main/ben
 
 One binary. Zero external dependencies. Built for speed. 🩸
 
+## Use cases
+
 <img src="docs/assets/potion.png" align="left" width="46" alt="">
 
 **CI testing**<br>
@@ -84,7 +86,42 @@ Test what happens when [two editors](docs/clients.md#two-editors) save different
 ./blood-dav --memory --browse --upload --port 0
 ```
 
+If macOS blocks blood-dav, verify its source and checksum first. In System Settings → Privacy & Security, select **Allow Anyway** for blood-dav. Run the command again, choose **Open Anyway** and authenticate.
+
 Open the printed URL in a browser. Choose a small test file, select **Upload**, then **Refresh folder**. Click the file name to download it. Press **Ctrl-C** in the terminal to stop the server and discard the files.
+
+<details>
+<summary>Download and run with curl</summary>
+
+Paste this into a terminal on Apple Silicon (macOS 15+) or Linux (x86-64 or Arm64). It verifies the archive against the release checksums and starts the same in-memory server. Press **Ctrl-C** to stop and remove the temporary files.
+
+```sh
+sh -eu <<'DAV'
+case "$(uname -s)-$(uname -m)" in
+  Darwin-arm64)  target=macos-arm64 ;;
+  Linux-x86_64)  target=x86_64-linux-musl ;;
+  Linux-aarch64) target=aarch64-linux-musl ;;
+  *) echo "Unsupported platform" >&2; exit 1 ;;
+esac
+version=v0.7.0
+url=https://github.com/blood-labs/blood-dav/releases/download/$version
+pkg=blood-dav-$version-$target
+tmp=$(mktemp -d /tmp/blood-dav.XXXXXXXX)
+cd "$tmp"
+trap 'rm -r "$tmp"' EXIT
+curl -qfsSL --fail-early --proto '=https' -O "$url/$pkg.tar.gz" -O "$url/SHA256SUMS"
+grep -F "  $pkg.tar.gz" SHA256SUMS > checksum
+if command -v sha256sum >/dev/null; then
+  sha256sum -c checksum
+else
+  shasum -a 256 -c checksum
+fi
+tar -xzf "$pkg.tar.gz"
+"./$pkg/blood-dav" --memory --browse --upload --port 0
+DAV
+```
+
+</details>
 
 <p align="center">
   <img src="docs/assets/bat.png" width="44" alt=""><br>
