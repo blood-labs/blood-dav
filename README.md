@@ -8,6 +8,7 @@
 <p align="center">
   <a href="https://blood-labs.github.io/blood-dav/">Website</a> &nbsp;·&nbsp;
   <a href="#try-it">Quick start</a> &nbsp;·&nbsp;
+  <a href="action/README.md">GitHub Action</a> &nbsp;·&nbsp;
   <a href="docs/clients.md">Client guide</a> &nbsp;·&nbsp;
   <a href="CONTRIBUTING.md">Contributing</a>
 </p>

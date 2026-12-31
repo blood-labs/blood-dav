@@ -51,3 +51,9 @@ The source at [8ef96ac](https://github.com/blood-labs/blood-dav/commit/8ef96ac) 
 | Linux x86-64 | 1,052,792 | 567,193 | Static musl |
 
 The macOS archive was also checked with curl on both backends. This is a local, ad hoc signed build without notarization. No public release was created. See [conformance](../docs/conformance.md) before testing clients.
+
+## GitHub Action pins
+
+The [root action](../action/README.md) installs a published server. Its archive digests depend on the server release commit, so the action pin follows publication. On an integration task branch run `python3 scripts/preview.py pin-action` with GitHub CLI. It downloads the release matching the project version, checks all three archives against the manifest and updates the action pins and examples. Review the digests against the original build.
+
+Run `node --test action/test/*.test.js` and merge through the normal integration process. After the three action jobs pass on main, tag that exact commit with `setup-` followed by the server tag (for example, `setup-v0.7.1`). Never move an existing tag. The action has no separate server build or binary release.

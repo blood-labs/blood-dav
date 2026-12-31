@@ -1,5 +1,7 @@
 """Prepare or publish a blood-dav developer preview on Apple Silicon."""
 import argparse
+import json
+import tempfile
 from pathlib import Path
 import re
 import subprocess as sp
@@ -52,6 +54,23 @@ def verified_assets(folder, tag):
     return [*archives, manifest]
 
 
+def pin_action():
+    """Pin the already published server. Archive hashes only exist after packaging."""
+    tag = f"v{versions()}"
+    with tempfile.TemporaryDirectory() as tmp:
+        sp.run(["gh", "release", "download", tag, "--repo", REPO, "--dir", tmp], check=True)
+        assets = verified_assets(Path(tmp), tag)
+        pins = {"version": tag, "archives": {target: digest(path)
+                for target, path in zip(TARGETS, assets[:-1], strict=True)}}
+
+    path = ROOT / "action" / "pins.json"
+    guide = ROOT / "action" / "README.md"
+    previous = json.loads(path.read_text())["version"]
+    guide.write_text(guide.read_text().replace(previous, tag))
+    path.write_text(json.dumps(pins, indent=2) + "\n")
+    print(f"Review action/pins.json and action/README.md, then run the action checks for setup-{tag}.")
+
+
 def output(*args):
     return sp.check_output(args, cwd=ROOT, text=True).strip()
 
@@ -90,10 +109,13 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(required=True, dest="command")
     commands.add_parser("check")
+    commands.add_parser("pin-action")
     commands.add_parser("bump").add_argument("version")
     commands.add_parser("publish").add_argument("tag")
     args = parser.parse_args()
     if args.command == "publish":
         publish(args.tag)
+    elif args.command == "pin-action":
+        pin_action()
     else:
         print(versions(args.version if args.command == "bump" else None))
