@@ -4,6 +4,7 @@ import hashlib
 import io
 import tarfile
 import json
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -20,6 +21,7 @@ class Preview(unittest.TestCase):
         mocked.start()
         self.addCleanup(mocked.stop)
         for name, lines in preview.pins("0.7.0").items():
+            (self.root / name).parent.mkdir(exist_ok=True)
             (self.root / name).write_text("\n".join(lines) + "\n")
 
     def test_bumps_only_active_versions(self):
@@ -51,33 +53,50 @@ class Preview(unittest.TestCase):
             preview.verified_assets(self.root, "v0.7.0")
 
     def test_action_pins_follow_verified_archives(self):
-        action = self.root / "action"
-        action.mkdir()
-        pins = action / "pins.json"
-        pins.write_text('{"version":"v0.6.0"}')
-        guide = action / "README.md"
-        guide.write_text("setup/v0.6.0 setup-v0.6.0 server v0.6.0")
+        folder = self.root
+        lines = []
+        for target in preview.TARGETS:
+            archive = folder / f"blood-dav-v0.7.0-{target}.tar.gz"
+            with tarfile.open(archive, "w:gz") as bundle:
+                entry = tarfile.TarInfo(f"blood-dav-v0.7.0-{target}/blood-dav")
+                entry.size = len(target)
+                bundle.addfile(entry, io.BytesIO(target.encode()))
+            lines.append(f"{preview.digest(archive)}  {archive.name}\n")
+        (folder / "SHA256SUMS").write_text("".join(lines))
 
-        def download(args, check):
-            folder = Path(args[-1])
-            lines = []
-            for target in preview.TARGETS:
-                archive = folder / f"blood-dav-v0.7.0-{target}.tar.gz"
-                with tarfile.open(archive, "w:gz") as bundle:
-                    entry = tarfile.TarInfo(f"blood-dav-v0.7.0-{target}/blood-dav")
-                    entry.size = len(target)
-                    bundle.addfile(entry, io.BytesIO(target.encode()))
-                lines.append(f"{preview.digest(archive)}  {archive.name}\n")
-            (folder / "SHA256SUMS").write_text("".join(lines))
-
-        with patch.object(preview.sp, "run", side_effect=download):
-            preview.pin_action()
-        data = json.loads(pins.read_text())
+        assets = preview.verified_assets(folder, "v0.7.0")
+        data = json.loads(preview.action_pins("v0.7.0", assets))
         self.assertEqual(data["version"], "v0.7.0")
         self.assertEqual(set(data["archives"]), set(preview.TARGETS))
         for target in preview.TARGETS:
             self.assertEqual(data["binaries"][target], hashlib.sha256(target.encode()).hexdigest())
-        self.assertEqual(guide.read_text(), "setup/v0.6.0 setup-v0.6.0 server v0.7.0")
+
+    def test_pin_commit_only_changes_generated_file(self):
+        def git(*args):
+            return subprocess.check_output(["git", *args], cwd=self.root, text=True).strip()
+
+        git("init", "-q")
+        git("config", "user.name", "Fixture")
+        git("config", "user.email", "fixture@example.invalid")
+        git("config", "commit.gpgsign", "false")
+        git("add", ".")
+        git("commit", "-qm", "source")
+        source = git("rev-parse", "HEAD")
+        pinned = preview.release_commit(source, "v0.7.0", "pins")
+        self.assertEqual(git("rev-parse", pinned + "^"), source)
+        self.assertEqual(git("show", pinned + ":action/pins.json"), "pins")
+        self.assertEqual(git("status", "--porcelain"), "")
+        self.assertEqual(git("rev-parse", "HEAD"), source)
+
+    def test_reject_unverified_draft(self):
+        path = self.root / "README.md"
+        asset = dict(name=path.name, digest="sha256:" + preview.digest(path))
+        draft = dict(draft=True, prerelease=False, target_commitish="pin", assets=[asset])
+        preview.verify_upload(draft, "pin", [path])
+        for edit in (dict(prerelease=True), dict(draft=False), dict(target_commitish="other"),
+                     dict(assets=[]), dict(assets=[dict(asset, digest="changed")])):
+            with self.assertRaises(ValueError):
+                preview.verify_upload(draft | edit, "pin", [path])
 
     def test_source_gates(self):
         for replies in (["dirty"], ["", "moved"], ["", "head", "other"], ["", "head", "head", "tag"]):

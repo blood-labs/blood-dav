@@ -19,6 +19,7 @@ def pins(version):
     return {
         "package.blood": [f'version: "{version}"'],
         "main.blood": [f'priv const VERSION: str = "blood-dav {version}\\n"'],
+        "action/README.md": [f"blood-dav v{version} developer preview"],
         "README.md": [f"[Download v{version}](https://github.com/{REPO}/releases/tag/v{version})",
                       f"version=v{version}\n"],
     }
@@ -35,6 +36,8 @@ def versions(new=None):
             if text.count(value) != 1:
                 raise ValueError(f"Expected exactly one {old} pin for {value.strip()} in {name}")
             text = text.replace(value, replacement)
+        if name == "action/README.md" and new:
+            text = re.sub(r"(?<!setup-)" + re.escape("v" + old) + r"(?![0-9])", "v" + new, text)
         changes[path] = text
     if new:
         if not re.fullmatch(r"0\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)", new):
@@ -56,32 +59,51 @@ def verified_assets(folder, tag):
     return [*archives, manifest]
 
 
-def pin_action():
-    """Pin the already published server. Archive hashes only exist after packaging."""
-    tag = f"v{versions()}"
-    with tempfile.TemporaryDirectory() as tmp:
-        sp.run(["gh", "release", "download", tag, "--repo", REPO, "--dir", tmp], check=True)
-        assets = verified_assets(Path(tmp), tag)
-        pins = {"version": tag, "archives": {}, "binaries": {}}
-        for target, path in zip(TARGETS, assets[:-1], strict=True):
-            pins["archives"][target] = digest(path)
-            # Derive both pins from the verified archive without unpacking paths.
-            member = f"blood-dav-{tag}-{target}/blood-dav"
-            with tarfile.open(path, "r:gz") as archive:
-                entries = [item for item in archive if item.name == member]
-                if len(entries) != 1 or not entries[0].isfile() or not 0 < entries[0].size <= 8 * 1024 * 1024:
-                    raise ValueError(f"Expected one executable for {target}")
-                with archive.extractfile(entries[0]) as binary:
-                    pins["binaries"][target] = hashlib.file_digest(binary, "sha256").hexdigest()
+def action_pins(tag, assets):
+    """Hash exactly the archives and executables that the action will install."""
+    pins = {"version": tag, "archives": {}, "binaries": {}}
+    for target, path in zip(TARGETS, assets[:-1], strict=True):
+        if path.stat().st_size > 4 * 1024 * 1024:
+            raise ValueError(f"Archive exceeds action download limit for {target}")
+        pins["archives"][target] = digest(path)
+        # Derive both pins from the verified archive without unpacking paths.
+        member = f"blood-dav-{tag}-{target}/blood-dav"
+        with tarfile.open(path, "r:gz") as archive:
+            entries = [item for item in archive if item.name == member]
+            if len(entries) != 1 or not entries[0].isfile() or not 0 < entries[0].size <= 8 * 1024 * 1024:
+                raise ValueError(f"Expected one executable for {target}")
+            with archive.extractfile(entries[0]) as binary:
+                pins["binaries"][target] = hashlib.file_digest(binary, "sha256").hexdigest()
 
-    path = ROOT / "action" / "pins.json"
-    guide = ROOT / "action" / "README.md"
-    previous = json.loads(path.read_text())["version"]
-    # Keep both the action examples and the original setup tag in the migration guide.
-    guide.write_text(re.sub(r"(?<!setup/)(?<!setup-)" + re.escape(previous) + r"(?![0-9])",
-                            tag, guide.read_text()))
-    path.write_text(json.dumps(pins, indent=2) + "\n")
-    print(f"Review the {tag} pins and run the action checks before tagging a new setup version.")
+    return json.dumps(pins, indent=2) + "\n"
+
+
+def release_commit(source, tag, data):
+    """Use a private index so publication never changes the maintainer's checkout."""
+    import os
+    with tempfile.TemporaryDirectory() as tmp:
+        env = dict(os.environ, GIT_INDEX_FILE=str(Path(tmp) / "index"))
+
+        def git(*args, stdin=None):
+            return sp.check_output(["git", *args], cwd=ROOT, text=True, env=env, input=stdin).strip()
+
+        git("read-tree", source)
+        blob = git("hash-object", "-w", "--stdin", stdin=data)
+        git("update-index", "--add", "--cacheinfo", "100644", blob, "action/pins.json")
+        tree = git("write-tree")
+        commit = git("commit-tree", tree, "-p", source, "-m", f"Pin verified {tag} archives and executables")
+        if git("diff", "--name-only", source, commit) != "action/pins.json":
+            raise ValueError("Only the generated action pins may change")
+        return commit
+
+
+def verify_upload(release, commit, assets):
+    """Refuse publication unless GitHub staged the exact files for the pin commit."""
+    expected = {p.name: "sha256:" + digest(p) for p in assets}
+    actual = {a["name"]: a["digest"] for a in release["assets"]}
+    if (not release["draft"] or release["prerelease"] or release["target_commitish"] != commit
+            or actual != expected or len(release["assets"]) != len(expected)):
+        raise ValueError("Unexpected release draft or asset digests")
 
 
 def output(*args):
@@ -111,24 +133,34 @@ def publish(tag):
         sp.run(["make", "BLOOD=blood --frozen", "BLOOD_OFFLINE=1", target], cwd=ROOT, check=True)
     sp.run([sys.executable, "scripts/package.py", "--preview", "--ref", commit], cwd=ROOT, check=True)
     assets = verified_assets(ROOT / "build" / "previews" / commit, tag)
-    # Builds take minutes. Refuse a moved main or a competing tag before the first GitHub write.
+    data = action_pins(tag, assets)
+    pinned = release_commit(commit, tag, data)
+    # Keep the pin commit reachable for draft creation and the follow-up merge.
     check_source(commit, tag)
-    sp.run(["gh", "release", "create", tag, "--repo", REPO, "--target", commit,
-            "--prerelease", "--latest=false", "--notes-file", notes,
-            "--title", f"blood-dav {tag} · Experimental developer preview", *assets], cwd=ROOT, check=True)
+    branch = f"refs/heads/release/{tag}"
+    sp.run(["git", "push", f"--force-with-lease={branch}:", f"https://github.com/{REPO}.git",
+            f"{pinned}:{branch}"], cwd=ROOT, check=True)
+    sp.run(["gh", "release", "create", tag, "--repo", REPO, "--target", pinned,
+            "--draft", "--notes-file", notes, "--title", f"blood-dav {tag} · Experimental developer preview",
+            *assets], cwd=ROOT, check=True)
+    release_id = output("gh", "release", "view", tag, "--repo", REPO, "--json", "databaseId", "--jq", ".databaseId")
+    endpoint = f"repos/{REPO}/releases/{int(release_id)}"
+    draft = json.loads(output("gh", "api", endpoint))
+    verify_upload(draft, pinned, assets)
+    if draft["tag_name"] != tag or action_pins(tag, verified_assets(assets[0].parent, tag)) != data:
+        raise ValueError("Release tag or packaged files changed")
+    check_source(commit, tag)
+    print(output("gh", "api", "--method", "PATCH", endpoint, "-F", "draft=false", "--jq", ".html_url"))
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(required=True, dest="command")
     commands.add_parser("check")
-    commands.add_parser("pin-action")
     commands.add_parser("bump").add_argument("version")
     commands.add_parser("publish").add_argument("tag")
     args = parser.parse_args()
     if args.command == "publish":
         publish(args.tag)
-    elif args.command == "pin-action":
-        pin_action()
     else:
         print(versions(args.version if args.command == "bump" else None))
