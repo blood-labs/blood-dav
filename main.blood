@@ -1,6 +1,6 @@
 namespace dav
 
-priv const VERSION: str = "blood-dav 0.7.2\n"
+priv const VERSION: str = "blood-dav 0.7.3\n"
 priv const USAGE: str = "Usage: blood-dav [DIRECTORY | --memory] [--bind IPV4] [--port PORT] [--prefix PATH] [--quota BYTES] [--persist-locks] [--read-only] [--browse [--upload]] [--log | --log-compact] [--omit-etags]\n       blood-dav --help | --version\nServes the current directory on 127.0.0.1:8080 by default. Use port 0 for an ephemeral port.\nPrivate IPv4 binds require TLS and BLOOD_DAV_AUTH. Wildcard and public binds are disabled.\nUse --prefix /dav to serve the root at /dav/ instead of /.\nUse --quota BYTES to limit logical file bytes per root. The default is unlimited.\nUse --persist-locks on disk to keep unexpired locks across restarts.\nUse --browse for HTML folder listings. Add --upload to create new files from writable pages.\nRequest logging to stderr is off by default.\nUse --log for status, method, path and timing or --log-compact for method and status only.\nUse --omit-etags for client tests. Hides response ETags but keeps conditional checks.\n"
 
 priv enum Command {

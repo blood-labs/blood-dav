@@ -24,7 +24,7 @@ For a repeatability check, save the outer manifest, rerun the same command with 
 
 ## Developer preview packages
 
-Follow the [version policy](../CONTRIBUTING.md#preview-version-policy). From a clean checkout of the approved upstream `main` tip, use the Apple Silicon prerequisites above and authenticate GitHub CLI with release access. Run `python3 scripts/preview.py publish v0.7.2` with the approved tag. This command publishes publicly. It fetches locked packages, runs both check targets and packages all three executables. It stages a draft and verifies the uploaded digests before publishing one ordinary GitHub release for both the server and action. The software remains an experimental preview. If publication is interrupted, inspect GitHub for a draft or tag before retrying. Never overwrite a published version.
+Follow the [version policy](../CONTRIBUTING.md#preview-version-policy). From a clean checkout of the approved upstream `main` tip, use the Apple Silicon prerequisites above and authenticate GitHub CLI with release access. Run `python3 scripts/preview.py publish v0.7.3` with the approved tag. This command publishes publicly. It fetches locked packages, runs both check targets and packages all three executables. It stages a draft and verifies the uploaded digests before publishing one ordinary GitHub release for both the server and action. The software remains an experimental preview. If publication is interrupted, inspect GitHub for a draft or tag before retrying. Never overwrite a published version.
 
 ### Publish and verify the Marketplace listing
 
@@ -33,7 +33,7 @@ Complete these steps for each shared tag before reporting the release complete.
 
 1. Follow the release editor link printed by `publish`. Verify the existing tag and leave the assets, notes and Latest label unchanged.
 2. Select **Publish this Action to the GitHub Marketplace**. Check the action name, security contact and metadata validation. Choose **Testing** and optionally **Continuous integration**. Click **Update release** and complete GitHub verification if requested.
-3. Check the public [Setup blood-dav listing](https://github.com/marketplace/actions/setup-blood-dav). Run `python3 scripts/preview.py marketplace v0.7.2` with the published tag. The read-only check requires the expected Latest version and a link to this repository.
+3. Check the public [Blood DAV listing](https://github.com/marketplace/actions/blood-dav). Run `python3 scripts/preview.py marketplace v0.7.3` with the published tag. The read-only check requires the expected Latest version and a link to this repository.
 4. If the listing is missing or stale, recheck the saved checkbox and retry only the listing check after propagation. If GitHub changes the page format, verify the Latest badge and source manually and update the check. For persistent server errors, record the release URL and UTC time for GitHub Support. Never move a tag, re-upload assets or rerun `publish` to fix Marketplace.
 
 ### Local verification
