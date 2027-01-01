@@ -23,8 +23,21 @@ jobs:
       - name: Run unit and release lifecycle tests
         run: node --test action/test/*.test.js
       # Post hooks run in reverse order. Register this one first.
-      - name: Check cleanup after both servers stop
+      - name: Check cleanup after the action post steps
         uses: ./action/test/observer
+      - uses: ./
+        id: tools
+        with:
+          install-only: true
+      - name: Execute the installed binary in a later step
+        env:
+          BINARY: ${{ steps.tools.outputs.binary }}
+          VERSION: ${{ steps.tools.outputs.version }}
+          URL: ${{ steps.tools.outputs.url }}
+          CA: ${{ steps.tools.outputs.ca-file }}
+        run: |
+          test -z "$URL" && test -z "$CA" || exit 1
+          test "$("$BINARY" --version)" = "blood-dav ${VERSION#v}"
       - uses: ./
         id: left
         env:

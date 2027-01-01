@@ -15,7 +15,7 @@ async function check() {
   const before = JSON.parse(process.env.STATE_before);
   const remaining = readdirSync(root).filter(n => /^blood-dav-/.test(n) && !before.includes(n));
   assert.deepEqual(remaining, []);
-  console.log('Both ports refused connections and both temporary server directories are gone.');
+  console.log('Both ports refused connections and all temporary action directories are gone.');
 }
 
 check().catch(error => {

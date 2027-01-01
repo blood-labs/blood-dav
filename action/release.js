@@ -8,7 +8,7 @@ const { setTimeout: sleep } = require('node:timers/promises');
 
 // A server release is immutable. Keep its archive hashes in the action
 // checkout so installation never trusts a checksum fetched at run time.
-const { version, archives } = require('./pins.json');
+const { version, archives, binaries } = require('./pins.json');
 const targets = new Map([
   ['linux-x64', 'x86_64-linux-musl'],
   ['linux-arm64', 'aarch64-linux-musl'],
@@ -21,7 +21,7 @@ function releaseFor(platform, arch) {
   const sha256 = archives[target];
   const name = 'blood-dav-' + version + '-' + target;
   const url = 'https://github.com/blood-labs/blood-dav/releases/download/' + version + '/' + name + '.tar.gz';
-  return { name, url, sha256 };
+  return { name, url, sha256, binarySha256: binaries[target] };
 }
 
 async function download(url) {
@@ -55,6 +55,9 @@ function install(directory, release, archive) {
   const binary = execFileSync('/usr/bin/tar', ['-xzOf', '-', release.name + '/blood-dav'], {
     input: archive, maxBuffer: 8 * 1024 * 1024, env: { PATH: '/usr/bin:/bin' },
   });
+  if (createHash('sha256').update(binary).digest('hex') !== release.binarySha256) {
+    throw new Error('Executable SHA-256 mismatch for ' + release.name);
+  }
   const path = join(directory, 'blood-dav');
   writeFileSync(path, binary, { mode: 0o700, flag: 'wx' });
   return path;
