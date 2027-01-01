@@ -1,5 +1,8 @@
 """Local checks for the release gates. No network or publication."""
 from pathlib import Path
+import hashlib
+import io
+import tarfile
 import json
 import tempfile
 import unittest
@@ -53,14 +56,17 @@ class Preview(unittest.TestCase):
         pins = action / "pins.json"
         pins.write_text('{"version":"v0.6.0"}')
         guide = action / "README.md"
-        guide.write_text("setup-v0.6.0")
+        guide.write_text("setup/v0.6.0 setup-v0.6.0 server v0.6.0")
 
         def download(args, check):
             folder = Path(args[-1])
             lines = []
             for target in preview.TARGETS:
                 archive = folder / f"blood-dav-v0.7.0-{target}.tar.gz"
-                archive.write_text(target)
+                with tarfile.open(archive, "w:gz") as bundle:
+                    entry = tarfile.TarInfo(f"blood-dav-v0.7.0-{target}/blood-dav")
+                    entry.size = len(target)
+                    bundle.addfile(entry, io.BytesIO(target.encode()))
                 lines.append(f"{preview.digest(archive)}  {archive.name}\n")
             (folder / "SHA256SUMS").write_text("".join(lines))
 
@@ -69,7 +75,9 @@ class Preview(unittest.TestCase):
         data = json.loads(pins.read_text())
         self.assertEqual(data["version"], "v0.7.0")
         self.assertEqual(set(data["archives"]), set(preview.TARGETS))
-        self.assertEqual(guide.read_text(), "setup-v0.7.0")
+        for target in preview.TARGETS:
+            self.assertEqual(data["binaries"][target], hashlib.sha256(target.encode()).hexdigest())
+        self.assertEqual(guide.read_text(), "setup/v0.6.0 setup-v0.6.0 server v0.7.0")
 
     def test_source_gates(self):
         for replies in (["dirty"], ["", "moved"], ["", "head", "other"], ["", "head", "head", "tag"]):

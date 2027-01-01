@@ -1,10 +1,13 @@
 name: Setup blood-dav
-description: Start a disposable loopback WebDAV server for sync tests and stop it at the end of the job.
+description: Start a disposable loopback WebDAV server or install the executable for a custom test fixture.
 author: Blood Labs
 branding:
   icon: hard-drive
   color: red
 inputs:
+  install-only:
+    description: Install the executable without starting a server. Leave authentication inputs unset.
+    default: 'false'
   auth:
     description: Use anonymous HTTP (anonymous) or Basic over verified HTTPS (basic).
     default: anonymous
@@ -13,6 +16,8 @@ inputs:
   password:
     description: Disposable password for basic mode. Never reuse a real password.
 outputs:
+  binary:
+    description: Absolute executable path in install-only mode, available until job cleanup.
   ca-file:
     description: Path to this server's public test CA certificate in basic mode.
   url:
