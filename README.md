@@ -14,6 +14,10 @@
 </p>
 
 <p align="center">
+  <a href="https://www.producthunt.com/products/blood-dav?embed=true&amp;utm_source=badge-top-post-badge&amp;utm_medium=badge&amp;utm_campaign=badge-blood-dav"><img alt="blood-dav — #3 Product of the Day on Product Hunt" width="250" height="54" src="https://api.producthunt.com/widgets/embed-image/v1/top-post-badge.svg?post_id=1391870&amp;theme=dark&amp;period=daily&amp;t=1798802583561"></a>
+</p>
+
+<p align="center">
   <a href="https://bloodpkg.org/pkg/blood-labs/blood-dav/"><img src="https://bloodpkg.org/badge/blood-labs/blood-dav.svg" alt="blood-dav on BloodPkg"></a>
 </p>
 
