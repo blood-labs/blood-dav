@@ -98,6 +98,24 @@ class Preview(unittest.TestCase):
             with self.assertRaises(ValueError):
                 preview.verify_upload(draft | edit, "pin", [path])
 
+    def test_marketplace_requires_source_and_latest_label(self):
+        listing = b'<span>v0.7.2</span> <span>Latest</span><a href="/blood-labs/blood-dav">View source code</a>'
+        with patch.object(preview, "urlopen", return_value=io.BytesIO(listing)), patch("builtins.print"):
+            preview.marketplace("v0.7.2")
+        for page in (listing.replace(b"blood-labs", b"other"), listing.replace(b"Latest", b"Old"),
+                     b'<script>v0.7.2</script>' + listing.replace(b"v0.7.2", b"v0.7.1") + b"v0.7.2"):
+            with patch.object(preview, "urlopen", return_value=io.BytesIO(page)), self.assertRaises(SystemExit):
+                preview.marketplace("v0.7.2")
+        with patch.object(preview, "urlopen", side_effect=preview.URLError("404")), self.assertRaises(SystemExit):
+            preview.marketplace("v0.7.2")
+
+    def test_marketplace_handoff_matches_published_tag(self):
+        with patch("builtins.print") as log:
+            preview.marketplace_step("v0.7.3")
+        output = str(log.call_args_list)
+        self.assertIn("blood-labs/blood-dav/releases/edit/v0.7.3", output)
+        self.assertIn("preview.py marketplace v0.7.3", output)
+
     def test_source_gates(self):
         for replies in (["dirty"], ["", "moved"], ["", "head", "other"], ["", "head", "head", "tag"]):
             with patch.object(preview, "output", side_effect=replies), self.assertRaises(ValueError):
