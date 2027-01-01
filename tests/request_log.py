@@ -41,9 +41,12 @@ class RequestLog(unittest.TestCase):
             self.assertEqual((proc.returncode, out), (0, b""))
             self.stderr = err
 
-    def check_lines(self, *expected):
+    def check_lines(self, *expected, separate_connections=False):
         lines = self.stderr.decode().splitlines()
         self.assertEqual(len(lines), len(expected), lines)
+        if separate_connections:
+            lines.sort()
+            expected = sorted(expected)
         for line, fields in zip(lines, expected):
             prefix, duration = line.rsplit(" ", 1)
             self.assertEqual(prefix, fields)
@@ -137,6 +140,7 @@ class RequestLog(unittest.TestCase):
             conn.request("OPTIONS", "*")
             with conn.getresponse() as r:
                 self.assertEqual(r.status, 401)
+                self.assertTrue(r.will_close)
                 auth = Digest(r.headers["WWW-Authenticate"], account)
                 r.read()
             path = f"http://127.0.0.1:{conn.port}/file?key=hidden"
@@ -147,9 +151,11 @@ class RequestLog(unittest.TestCase):
 
     def test_challenge_and_routed_uri(self):
         self.challenge_and_routed_uri("--log")
-        self.check_lines("401 OPTIONS *", "201 PUT /file")
+        # The challenge closes its socket. Separate workers can finish logging
+        # in either order, but both exact records must appear once.
+        self.check_lines("401 OPTIONS *", "201 PUT /file", separate_connections=True)
         self.challenge_and_routed_uri("--log-compact")
-        self.assertEqual(self.stderr, b"OPTIONS 401\nPUT 201\n")
+        self.assertCountEqual(self.stderr.splitlines(keepends=True), [b"OPTIONS 401\n", b"PUT 201\n"])
 
     def early_failure_and_unparsed_input(self, mode):
         with self.running("--memory", mode) as conn:
