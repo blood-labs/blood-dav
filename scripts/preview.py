@@ -1,6 +1,8 @@
 """Prepare or publish a blood-dav developer preview on Apple Silicon."""
 import argparse
+import hashlib
 import json
+import tarfile
 import tempfile
 from pathlib import Path
 import re
@@ -60,15 +62,26 @@ def pin_action():
     with tempfile.TemporaryDirectory() as tmp:
         sp.run(["gh", "release", "download", tag, "--repo", REPO, "--dir", tmp], check=True)
         assets = verified_assets(Path(tmp), tag)
-        pins = {"version": tag, "archives": {target: digest(path)
-                for target, path in zip(TARGETS, assets[:-1], strict=True)}}
+        pins = {"version": tag, "archives": {}, "binaries": {}}
+        for target, path in zip(TARGETS, assets[:-1], strict=True):
+            pins["archives"][target] = digest(path)
+            # Derive both pins from the verified archive without unpacking paths.
+            member = f"blood-dav-{tag}-{target}/blood-dav"
+            with tarfile.open(path, "r:gz") as archive:
+                entries = [item for item in archive if item.name == member]
+                if len(entries) != 1 or not entries[0].isfile() or not 0 < entries[0].size <= 8 * 1024 * 1024:
+                    raise ValueError(f"Expected one executable for {target}")
+                with archive.extractfile(entries[0]) as binary:
+                    pins["binaries"][target] = hashlib.file_digest(binary, "sha256").hexdigest()
 
     path = ROOT / "action" / "pins.json"
     guide = ROOT / "action" / "README.md"
     previous = json.loads(path.read_text())["version"]
-    guide.write_text(guide.read_text().replace(previous, tag))
+    # Keep both the action examples and the original setup tag in the migration guide.
+    guide.write_text(re.sub(r"(?<!setup/)(?<!setup-)" + re.escape(previous) + r"(?![0-9])",
+                            tag, guide.read_text()))
     path.write_text(json.dumps(pins, indent=2) + "\n")
-    print(f"Review action/pins.json and action/README.md, then run the action checks for setup-{tag}.")
+    print(f"Review the {tag} pins and run the action checks before tagging a new setup version.")
 
 
 def output(*args):

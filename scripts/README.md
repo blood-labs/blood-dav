@@ -54,6 +54,8 @@ The macOS archive was also checked with curl on both backends. This is a local, 
 
 ## GitHub Action pins
 
-The [root action](../action/README.md) installs a published server. Its archive digests depend on the server release commit, so the action pin follows publication. On an integration task branch run `python3 scripts/preview.py pin-action` with GitHub CLI. It downloads the release matching the project version, checks all three archives against the manifest and updates the action pins and examples. Review the digests against the original build.
+The [root action](../action/README.md) installs a published server. Its archive digests depend on the server release commit, so the action pin follows publication. On an integration task branch run `python3 scripts/preview.py pin-action` with GitHub CLI. It downloads the release matching the project version, checks all three archives against the manifest and updates the archive and executable pins and server references. Review the digests against the original build.
 
-Run `node --test action/test/*.test.js` and merge through the normal integration process. After the three action jobs pass on main, tag that exact commit with `setup-` followed by the server tag (for example, `setup-v0.7.1`). Never move an existing tag. The action has no separate server build or binary release.
+Version the action independently so changes to its interface can ship without republishing the server. Update the examples in the action guide with the next `setup/vX.Y.Z` tag. Use a patch for compatible fixes or pin refreshes, a minor for new optional behavior and a major for breaking changes. The first namespaced tag is `setup/v1.1.0`. Keep the earlier `setup-v0.7.1` tag unchanged.
+
+Run `node --test action/test/*.test.js` and merge through the normal integration process. After the three action jobs pass on main, tag that exact commit and verify the remote reference in a consumer workflow. Never move an existing tag. The action has no separate server build or binary release.

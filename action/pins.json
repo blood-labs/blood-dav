@@ -4,5 +4,10 @@
     "aarch64-linux-musl": "a61c6b40ca3bc1e5107384ef2bce8620a42692dfb5df468dd8f03348f04a0f73",
     "macos-arm64": "6e747b01401d1dad31c34742726e8014d9ac21236a6951c0153444ac3f4ea810",
     "x86_64-linux-musl": "138d45b8b10d87c1fc4a3eabcf41587fc9f8cda13f96ac2f7034e509f4e7d148"
+  },
+  "binaries": {
+    "aarch64-linux-musl": "400b661d10651c5002d091afef6c157ddbc1871a8ba7ee158fe30e5ff26985d0",
+    "macos-arm64": "6c2a434e3829fbcfd393317661bd7f6d39e78c63f305258a60930c9c1dea67ef",
+    "x86_64-linux-musl": "e3dd9ef65f4ed3ca1a368ba3eb55e19328063fa850677bebe958e3fb2cb271de"
   }
 }
