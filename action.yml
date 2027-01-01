@@ -1,4 +1,4 @@
-name: Setup blood-dav
+name: Blood DAV
 description: Start a disposable loopback WebDAV server or install the executable for a custom test fixture.
 author: Blood Labs
 branding:
