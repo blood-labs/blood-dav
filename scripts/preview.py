@@ -1,6 +1,7 @@
 """Prepare or publish a blood-dav developer preview on Apple Silicon."""
 import argparse
 import hashlib
+from html.parser import HTMLParser
 import json
 import tarfile
 import tempfile
@@ -8,10 +9,13 @@ from pathlib import Path
 import re
 import subprocess as sp
 import sys
+from urllib.error import URLError
+from urllib.request import urlopen
 
 from linux.build import ROOT, digest, project_version
 
 REPO = "blood-labs/blood-dav"
+MARKETPLACE = "https://github.com/marketplace/actions/setup-blood-dav"
 TARGETS = ("aarch64-linux-musl", "macos-arm64", "x86_64-linux-musl")
 
 
@@ -119,6 +123,57 @@ def check_source(commit, tag):
         raise ValueError(f"{tag} already exists")
 
 
+class Listing(HTMLParser):
+    """Read the public Latest label and source link, ignoring embedded page data."""
+
+    def __init__(self):
+        super().__init__()
+        self.previous = self.latest = None
+        self.source = False
+        self.skip = False
+
+    def handle_starttag(self, name, attrs):
+        if name in ("script", "style"):
+            self.skip = True
+        if name == "a" and dict(attrs).get("href") in (f"/{REPO}", f"https://github.com/{REPO}"):
+            self.source = True
+
+    def handle_endtag(self, name):
+        if name in ("script", "style"):
+            self.skip = False
+
+    def handle_data(self, data):
+        text = data.strip()
+        if text and not self.skip:
+            if text == "Latest" and self.latest is None:
+                self.latest = self.previous
+            self.previous = text
+
+
+def marketplace(tag):
+    """Safe to repeat after publication. Never recreate a release to fix a listing."""
+    if not re.fullmatch(r"v[0-9]+[.][0-9]+[.][0-9]+", tag):
+        raise ValueError("Expected a release tag such as v0.7.2")
+    page = Listing()
+    try:
+        with urlopen(MARKETPLACE, timeout=20) as response:
+            page.feed(response.read().decode())
+        page.close()
+    except (URLError, TimeoutError) as error:
+        raise SystemExit(f"Could not verify {MARKETPLACE} ({error}). Retry only the marketplace check.") from error
+    if page.latest != tag or not page.source:
+        raise SystemExit(f"Expected {REPO} {tag} as Latest at {MARKETPLACE}. Check the public listing.")
+    print(f"Verified {REPO} {tag} as Latest at {MARKETPLACE}")
+
+
+def marketplace_step(tag):
+    # The release API does not expose the Marketplace checkbox.
+    print(f"Release published. Marketplace verification pending for {tag}.")
+    print(f"Edit https://github.com/{REPO}/releases/edit/{tag}")
+    print("Select Publish this Action to the GitHub Marketplace, choose Testing and update the release.")
+    print(f"Verify with python3 scripts/preview.py marketplace {tag}. Do not rerun publish.")
+
+
 def publish(tag):
     if tag != f"v{versions()}":
         raise ValueError("Requested tag does not match the source version")
@@ -151,6 +206,7 @@ def publish(tag):
         raise ValueError("Release tag or packaged files changed")
     check_source(commit, tag)
     print(output("gh", "api", "--method", "PATCH", endpoint, "-F", "draft=false", "--jq", ".html_url"))
+    marketplace_step(tag)
 
 
 if __name__ == "__main__":
@@ -159,8 +215,11 @@ if __name__ == "__main__":
     commands.add_parser("check")
     commands.add_parser("bump").add_argument("version")
     commands.add_parser("publish").add_argument("tag")
+    commands.add_parser("marketplace", help="verify an existing public listing").add_argument("tag")
     args = parser.parse_args()
     if args.command == "publish":
         publish(args.tag)
+    elif args.command == "marketplace":
+        marketplace(args.tag)
     else:
         print(versions(args.version if args.command == "bump" else None))
