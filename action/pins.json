@@ -1,13 +1,13 @@
 {
-  "version": "v0.7.2",
+  "version": "v0.7.3",
   "archives": {
-    "aarch64-linux-musl": "8883e9aca1fa9db5169d7b9503c79b6dbf3a53d19cd8dbeba9dc62651d7c30d1",
-    "macos-arm64": "82be50daf2202629096b4e2c4810fd51135ca548982094affe2e8526e8cd67f7",
-    "x86_64-linux-musl": "a696486c8c3d4da8153e5af04cb55ccc75abdc17c84bf1802a35a96bdabc31fb"
+    "aarch64-linux-musl": "4b9245efa10b2ed89fc28fd369b7d57fe3fc7cd862c8f648c4e469f4627d4b1e",
+    "macos-arm64": "52d6012c2ddacd3bc87b8f956985936501a962044ab4cb2ae293b3de530fb550",
+    "x86_64-linux-musl": "d659f9a2a885a8f8e70e9a9006390af6f57ae6ce85ecd2be0e8db67e58130511"
   },
   "binaries": {
-    "aarch64-linux-musl": "ef069980f8e61338e815442ebfed1bb54f18e2f6b8ce7c723ba012efe284932d",
-    "macos-arm64": "9bb9244f9650158e675002a7c501489991ba1ebc90b31659f79ff1c1290a0f29",
-    "x86_64-linux-musl": "7781e628f375eb4bceb13e4a9f424abf7cdaf8d48238a1ded6a214d93640aff2"
+    "aarch64-linux-musl": "5a56307a81fa2ddf38fd86c175aa529b44646a9c25a018a0ed7c3785f9e111a7",
+    "macos-arm64": "d418d95f397cdb0a6b3b7daec59d08b85553940c2e6c4c00925a799919459c66",
+    "x86_64-linux-musl": "24a31ebe050f1c7fcf964c4c93d2d2d5a254d780c04352e9f30a732a0e8c0e95"
   }
 }
