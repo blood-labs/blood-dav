@@ -41,7 +41,7 @@ stars.forEach(([x,y],n) => {
   sky.append(point);
 });
 
-// benchmarks/hosted/52751184289, ordered blood-dav v0.7.0, Apache, rclone.
+// benchmarks/hosted/52751184289, ordered blood-dav, Apache, rclone.
 // Medians except full-run p95. Times in ms, peak RSS in MiB.
 const measurements = {
   x86: {
