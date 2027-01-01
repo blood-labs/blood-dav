@@ -61,7 +61,7 @@ Expect four passes covering disk and memory at both `192.168.43.2` and `100.80.4
 
 Use a patch for compatible fixes, such as 0.7.0 to 0.7.1. Use a minor version for new capabilities or any incompatible change during the 0.x preview. Explain incompatible behavior, migration and rollback in the release notes. Reserve 1.0.0 for an explicit stability decision. Never replace published tags or assets.
 
-On a task branch from `integration`, run `python3 scripts/preview.py bump 0.7.1` with the next version. Add `docs/releases/v0.7.1.md` for that version. The command updates the package, CLI and README download pins together. Leave past benchmarks and compatibility reports tied to the measured versions. Both Linux jobs run the consistency check through `make check`.
+On a task branch from `integration`, run `python3 scripts/preview.py bump 0.7.2` with the next version. Add `docs/releases/v0.7.2.md` for that version. The command updates the package, CLI and README download pins and action examples together. Leave past benchmarks and compatibility reports tied to the measured versions. Both Linux jobs run the consistency check through `make check`.
 
 Follow the integration process below. After the release commit reaches `main`, use the [preview publisher](scripts/README.md#developer-preview-packages) only when distribution is approved.
 

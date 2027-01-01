@@ -24,7 +24,7 @@ For a repeatability check, save the outer manifest, rerun the same command with 
 
 ## Developer preview packages
 
-Follow the [version policy](../CONTRIBUTING.md#preview-version-policy). From a clean checkout of the approved upstream `main` tip, use the Apple Silicon prerequisites above and authenticate GitHub CLI with release access. Run `python3 scripts/preview.py publish v0.7.1` with the approved tag. This command publishes publicly. It fetches locked packages, runs both check targets and packages all three executables. It verifies the manifest, rechecks the source and creates a GitHub prerelease at that commit with the matching notes. If publication is interrupted, inspect GitHub for a draft or tag before retrying. Never overwrite a published version.
+Follow the [version policy](../CONTRIBUTING.md#preview-version-policy). From a clean checkout of the approved upstream `main` tip, use the Apple Silicon prerequisites above and authenticate GitHub CLI with release access. Run `python3 scripts/preview.py publish v0.7.2` with the approved tag. This command publishes publicly. It fetches locked packages, runs both check targets and packages all three executables. It stages a draft and verifies the uploaded digests before publishing one ordinary GitHub release for both the server and action. The software remains an experimental preview. If publication is interrupted, inspect GitHub for a draft or tag before retrying. Never overwrite a published version.
 
 For local verification without publication, run the checks above in a clean checkout of the exact release commit and use these commands in place of the snapshot packaging commands.
 
@@ -54,8 +54,13 @@ The macOS archive was also checked with curl on both backends. This is a local, 
 
 ## GitHub Action pins
 
-The [root action](../action/README.md) installs a published server. Its archive digests depend on the server release commit, so the action pin follows publication. On an integration task branch run `python3 scripts/preview.py pin-action` with GitHub CLI. It downloads the release matching the project version, checks all three archives against the manifest and updates the archive and executable pins and server references. Review the digests against the original build.
+Starting with v0.7.2 the [root action](../action/README.md) and server use the same tag.
+Each archive identifies its source commit. The publisher builds once, then creates a child
+commit changing only `action/pins.json` with the archive and executable SHA-256 values.
+It pushes this commit to a fresh `release/vX.Y.Z` branch and targets the draft at that commit.
+The tag appears on publication, after the uploaded files and upstream source pass verification.
 
-Version the action independently so changes to its interface can ship without republishing the server. Update the examples in the action guide with the next `setup/vX.Y.Z` tag. Use a patch for compatible fixes or pin refreshes, a minor for new optional behavior and a major for breaking changes. The first namespaced tag is `setup/v1.1.0`. Keep the earlier `setup-v0.7.1` tag unchanged.
-
-Run `node --test action/test/*.test.js` and merge through the normal integration process. After the three action jobs pass on main, tag that exact commit and verify the remote reference in a consumer workflow. Never move an existing tag. The action has no separate server build or binary release.
+Merge the generated branch through integration into main to refresh the development pins.
+Until then branch checks exercise the previous published server. Verify the tagged action on
+all three runners, including both server modes, install-only and cleanup. Keep historical
+tags unchanged. Consumers switching from `setup/` must move to a shared tag once.
