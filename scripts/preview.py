@@ -15,7 +15,7 @@ from urllib.request import urlopen
 from linux.build import ROOT, digest, project_version
 
 REPO = "blood-labs/blood-dav"
-MARKETPLACE = "https://github.com/marketplace/actions/setup-blood-dav"
+MARKETPLACE = "https://github.com/marketplace/actions/blood-dav"
 TARGETS = ("aarch64-linux-musl", "macos-arm64", "x86_64-linux-musl")
 
 
