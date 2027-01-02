@@ -185,6 +185,14 @@ Save a file, edit it, then make an unconditional GET and compare the bytes with 
 - The server still evaluates HTTP preconditions, WebDAV `If`, range validators and concurrent PATCH requests against the stored revision. A duplicate `If-None-Match: *` create still returns `412` and preserves the file.
 - `Last-Modified` and `DAV:getlastmodified` remain available. Two edits can share a timestamp within one second, so a date alone cannot confirm identical content.
 
+## Test a lost PUT response
+
+For development and CI, run `./build/blood-dav --memory --port 0 --drop-after-put` from a [source build](../CONTRIBUTING.md#build-from-source). For disk storage, replace `--memory` with an empty temporary directory.
+
+The first successful PUT saves the file and closes its connection before sending the final 201 or 204 response. This happens once per server process, across all connections. Rejected writes and other methods leave the flag armed. Restart with the flag to repeat the test.
+
+After the disconnect, GET the file on a new connection and compare its bytes before deciding whether to retry. Use the current ETag with `If-Match` for the next edit. The [loopback tests](../tests/drop_after_put.py) check both storage modes.
+
 ## Two editors
 
 Each client reads the same ETag then submits its new bytes with If-Match. Exactly one PUT replaces the file and returns 204. The other receives 412, rereads the new bytes and must reconcile before retrying. For a new file use `If-None-Match: *`. The winner gets 201. A DELETE guarded by the same tag can also race with a PUT. Only the winner takes effect. Recreating the same bytes after deletion gives a new ETag.

@@ -1,11 +1,11 @@
 namespace dav
 
 priv const VERSION: str = "blood-dav 0.7.3\n"
-priv const USAGE: str = "Usage: blood-dav [DIRECTORY | --memory] [--bind IPV4] [--port PORT] [--prefix PATH] [--quota BYTES] [--persist-locks] [--read-only] [--browse [--upload]] [--log | --log-compact] [--omit-etags]\n       blood-dav --help | --version\nServes the current directory on 127.0.0.1:8080 by default. Use port 0 for an ephemeral port.\nPrivate IPv4 binds require TLS and BLOOD_DAV_AUTH. Wildcard and public binds are disabled.\nUse --prefix /dav to serve the root at /dav/ instead of /.\nUse --quota BYTES to limit logical file bytes per root. The default is unlimited.\nUse --persist-locks on disk to keep unexpired locks across restarts.\nUse --browse for HTML folder listings. Add --upload to create new files from writable pages.\nRequest logging to stderr is off by default.\nUse --log for status, method, path and timing or --log-compact for method and status only.\nUse --omit-etags for client tests. Hides response ETags but keeps conditional checks.\n"
+priv const USAGE: str = "Usage: blood-dav [DIRECTORY | --memory] [--bind IPV4] [--port PORT] [--prefix PATH] [--quota BYTES] [--persist-locks] [--read-only] [--browse [--upload]] [--log | --log-compact] [--omit-etags] [--drop-after-put]\n       blood-dav --help | --version\nServes the current directory on 127.0.0.1:8080 by default. Use port 0 for an ephemeral port.\nPrivate IPv4 binds require TLS and BLOOD_DAV_AUTH. Wildcard and public binds are disabled.\nUse --prefix /dav to serve the root at /dav/ instead of /.\nUse --quota BYTES to limit logical file bytes per root. The default is unlimited.\nUse --persist-locks on disk to keep unexpired locks across restarts.\nUse --browse for HTML folder listings. Add --upload to create new files from writable pages.\nRequest logging to stderr is off by default.\nUse --log for status, method, path and timing or --log-compact for method and status only.\nUse --omit-etags for client tests. Hides response ETags but keeps conditional checks.\nUse --drop-after-put for client tests. Close without a final reply after the first successful PUT.\n"
 
 priv enum Command {
     Help, Version, Invalid,
-    Serve { root: str, ip: std.sys.Ipv4Addr, port: u16, prefix: str, quota: Option<u64>, persist_locks: bool, read_only: bool, logging: dav.server.LogMode, index: dav.app.DirectoryIndex, tags: dav.app.EntityTags },
+    Serve { root: str, ip: std.sys.Ipv4Addr, port: u16, prefix: str, quota: Option<u64>, persist_locks: bool, read_only: bool, logging: dav.server.LogMode, index: dav.app.DirectoryIndex, tags: dav.app.EntityTags, drop_after_put: bool },
 }
 
 priv fn command(args: [str]) -> Command {
@@ -26,6 +26,7 @@ priv fn command(args: [str]) -> Command {
     let index = dav.app.DirectoryIndex.Disabled
     let upload = false
     let tags = dav.app.EntityTags.Send
+    let drop_after_put = false
     let i: u64 = 0
     while i < args.len() {
         let flag = args[i]
@@ -70,6 +71,9 @@ priv fn command(args: [str]) -> Command {
         } else if flag == "--persist-locks" {
             if persist_locks { return .Invalid }
             persist_locks = true
+        } else if flag == "--drop-after-put" {
+            if drop_after_put { return .Invalid }
+            drop_after_put = true
         } else if flag == "--omit-etags" {
             if tags is .Omit { return .Invalid }
             tags = .Omit
@@ -93,14 +97,14 @@ priv fn command(args: [str]) -> Command {
         if index is .Disabled { return .Invalid }
         index = .Upload
     }
-    .Serve { root, ip, port, prefix, quota, persist_locks, read_only, logging, index, tags }
+    .Serve { root, ip, port, prefix, quota, persist_locks, read_only, logging, index, tags, drop_after_put }
 }
 
 pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Poll, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Signals } fails { std.sys.IoError } {
     let args = std.os.args()
     match command(args) {
-        .Serve { root, ip, port, prefix, quota, persist_locks, read_only, logging, index, tags } => provide { std.tasks.PoolTasks } {
-            return dav.server.run(ip, port, root, prefix, dav.server.Options { read_only, logging, index, tags, quota, persist_locks })?
+        .Serve { root, ip, port, prefix, quota, persist_locks, read_only, logging, index, tags, drop_after_put } => provide { std.tasks.PoolTasks } {
+            return dav.server.run(ip, port, root, prefix, dav.server.Options { read_only, logging, index, tags, quota, persist_locks, drop_after_put })?
         },
         .Version => std.sys.Stdio.write_out(VERSION)?,
         .Help => std.sys.Stdio.write_out(USAGE)?,
