@@ -41,6 +41,12 @@ priv fn stream(mut conn: Connection, file: std.os.Fd, offset: u64, size: u64, st
     }
 }
 
+priv fn consume_drop(mut armed: bool, is_put: bool, status: u16) -> bool {
+    if !armed || !is_put || (status != 201 && status != 204) { return false }
+    armed = false
+    true
+}
+
 priv fn exchange(mut conn: Connection, mut buf: std.bytes.Bytes, app: std.sync.Mutex<dav.app.Server>, last: bool, stop: std.tasks.CancelToken, mut target: ReplyTo)
     -> (bool, u16) needs { std.sys.Poll, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks }
     fails { std.sys.IoError, dav.protocol.Rejected } {
@@ -98,6 +104,7 @@ priv fn exchange(mut conn: Connection, mut buf: std.bytes.Bytes, app: std.sync.M
         let .Ok(file) = try dav.storage.stage(folder) else { fail dav.protocol.Rejected { status: 507 } }
         .Some(move file)
     } else { .None }
+    let drop_reply = false
     // Finish stage cleanup before any final response, including rejected writes.
     let prepared: (dav.Response, Option<std.os.Fd>) = {
         defer { if path is .Some(file) { std.sys.Fs.remove(file) ?? () } }
@@ -113,11 +120,17 @@ priv fn exchange(mut conn: Connection, mut buf: std.bytes.Bytes, app: std.sync.M
             head.request.body = if path is .Some(file) {
                 .Staged { path: file.clone() }
             } else { .Buffered { bytes: move bytes } }
-            app.with { mut state => prepare(mut state.roots[index], head.request) }
+            app.with { mut state =>
+                let (response, file) = prepare(mut state.roots[index], head.request)
+                // Claim the first committed PUT while the shared transaction lock is held.
+                drop_reply = consume_drop(mut state.drop_after_put, is_put, response.status)
+                (response, move file)
+            }
         }
     }
     let (reply, source) = move prepared
     defer { if move source is .Some(file) { std.sys.Fs.close_quiet(move file) } }
+    if drop_reply { return (true, reply.status) }
     send(mut conn, reply, close, target, app)?
     if source is .Some(file) && reply.body is .File { offset, length, .. } {
         stream(mut conn, file, offset, length, stop)?

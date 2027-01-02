@@ -37,7 +37,7 @@
 - **Concurrent edits.** Check strong ETags and use shared or exclusive locks. On disk, [`--persist-locks`](docs/persistent-locks.md) keeps unexpired locks across restarts.
 - **Accounts and metadata.** Save custom WebDAV properties and assign each account a [read-only or writable folder](docs/user-roots.md).
 - **Private development networks.** Test [authenticated HTTPS](docs/authentication.md#choose-a-listener) and enable [CORS for trusted origins](docs/authentication.md#browser-access-with-cors).
-- **Client testing.** Simulate [storage quotas](docs/clients.md#test-a-storage-quota) or [missing ETags](docs/clients.md#test-a-client-without-etags). [Log just the method and status](docs/request-logging.md#method-and-status-only) to keep test output short.
+- **Client testing.** Simulate [storage quotas](docs/clients.md#test-a-storage-quota), [missing ETags](docs/clients.md#test-a-client-without-etags) or [a lost PUT response](docs/clients.md#test-a-lost-put-response) (source build). [Log just the method and status](docs/request-logging.md#method-and-status-only) to keep test output short.
 
 [Compare seven WebDAV servers](docs/comparison.md)
 

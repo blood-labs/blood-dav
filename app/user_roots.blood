@@ -7,6 +7,7 @@ pub struct Server {
     pub origins: Vec<str>,
     pub prefix: str,
     pub read_only: bool,
+    pub drop_after_put: bool,
     auth: dav.auth.Config,
     assignments: Map<str, u64>,
     advertise_classes: bool,
@@ -122,5 +123,6 @@ pub fn init(root: str, options: dav.server.Options, move auth: dav.auth.Config, 
         let access: Access = if dav.auth.required(auth) { .Shared } else { .Anonymous }
         roots.push(open_root(root, read_only, options, dav.auth.names(auth), move access)?)
     }
-    Server { roots, prefix: prefix.clone(), read_only: all_read_only, origins, auth, assignments, advertise_classes }
+    Server { roots, prefix: prefix.clone(), read_only: all_read_only, origins, auth, assignments, advertise_classes,
+        drop_after_put: options.drop_after_put }
 }

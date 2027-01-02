@@ -1,0 +1,12 @@
+namespace dav.server
+
+test "only a successful PUT consumes the one-shot reply drop" {
+    for status in [201u16, 204] {
+        let armed = true
+        assert !consume_drop(mut armed, false, status)
+        assert !consume_drop(mut armed, true, 412)
+        assert !consume_drop(mut armed, true, 507)
+        assert consume_drop(mut armed, true, status)
+        assert !consume_drop(mut armed, true, status)
+    }
+}

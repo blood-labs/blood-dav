@@ -19,10 +19,16 @@ test "reject ambiguous arguments" {
     assert command(["--port", "80", "--port", "80"]) is .Invalid
 }
 
+test "drop after PUT requires one explicit flag" {
+    assert command(["--drop-after-put", "--memory"]) is .Serve { drop_after_put, .. } && drop_after_put
+    assert command(["folder", "--drop-after-put"]) is .Serve { drop_after_put, .. } && drop_after_put
+    assert command(["--drop-after-put", "--drop-after-put"]) is .Invalid
+}
+
 test "select storage and port independently" {
     let empty: Vec<str> = []
-    assert command(empty) is .Serve { root, ip, port, prefix, quota, persist_locks, read_only, logging, index, tags }
-        && root == "." && ip.text() == "127.0.0.1" && port == 8080 && prefix.is_empty() && quota.is_none() && !persist_locks && !read_only && logging is .Off && index is .Disabled && tags is .Send
+    assert command(empty) is .Serve { root, ip, port, prefix, quota, persist_locks, read_only, logging, index, tags, drop_after_put }
+        && root == "." && ip.text() == "127.0.0.1" && port == 8080 && prefix.is_empty() && quota.is_none() && !persist_locks && !read_only && logging is .Off && index is .Disabled && tags is .Send && !drop_after_put
     assert command(["--browse", "--memory", "--read-only"]) is .Serve { root, read_only, index, .. }
         && root == "" && read_only && index is .Html
     assert command(["--port", "0", "--memory"]) is .Serve { root, port, .. } && root == "" && port == 0

@@ -8,6 +8,7 @@ pub struct Options {
     pub tags: dav.app.EntityTags,
     pub quota: Option<u64> = .None,
     pub persist_locks: bool = false,
+    pub drop_after_put: bool = false,
 }
 
 priv const WORKERS: u64 = 8
